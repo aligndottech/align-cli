@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.94.1](https://github.com/aligndottech/align-cli/compare/cli-v0.94.0...cli-v0.94.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **import:** a link or command item keeps a rules section whole under either gate ([#746](https://github.com/aligndottech/align-cli/issues/746)) ([3693cdc](https://github.com/aligndottech/align-cli/commit/3693cdc209a10ddf346e9c1debc12e28843b19dd))
+* **import:** split rule lists a heading declares, keep placeholder URIs ([#744](https://github.com/aligndottech/align-cli/issues/744)) ([b24df8c](https://github.com/aligndottech/align-cli/commit/b24df8c1256df6c149c8d8938b8392311c99708f))
+
 ## [0.94.0](https://github.com/aligndottech/align-cli/compare/cli-v0.93.1...cli-v0.94.0) (2026-11-27)
 
 
