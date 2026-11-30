@@ -164,6 +164,11 @@ describe('AGENTS.md rule lists', () => {
     expect(await importAgents('## Rules\n\n- Never push.\n- Always test.\n- Never guess.\n')).toHaveLength(3);
   });
 
+  it('keeps a rules heading whole over modal commands or modal links, which the modal gate alone would split', async () => {
+    expect(await importAgents('## Rules\n\n1. Always build: `pnpm build`\n2. Always test: `pnpm test`\n3. Never skip lint: `pnpm lint`\n')).toHaveLength(1);
+    expect(await importAgents('## Rules\n\n- [Always read the guide](docs/guide.md)\n- [Never skip the checklist](docs/check.md)\n- [Always ask first](docs/ask.md)\n')).toHaveLength(1);
+  });
+
   it('counts the words of a whole rule, continuation lines included', async () => {
     const items = await importAgents('## Principles\n\n- Reproduce\n  before you fix.\n- Read\n  the code first.\n- Keep\n  changes small.\n');
     expect(items).toHaveLength(3);
