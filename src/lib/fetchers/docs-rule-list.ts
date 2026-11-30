@@ -14,8 +14,8 @@
  *    only, require), so a list of commands, options, links or changelog lines keeps the section whole.
  * Under a heading that ends in a rules word ("Core principles", "Agent rules") the last two are dropped: the
  * author has said the items are rules, so a numbered list splits, and so do rules written as plain commands
- * ("Reproduce before you fix"). Every item must still be a sentence of three or more words, and links,
- * `Label: command` lines and prose still keep the section whole.
+ * ("Reproduce before you fix"): a list passes the modal gate as before, or every item is a rule of three or more
+ * words (continuation lines count) that is not a bare link or a `Label: command` line. Prose still keeps it whole.
  * Indented continuation lines and sub-bullets stay with their parent rule.
  */
 export interface SplitRule {
@@ -47,7 +47,7 @@ const RULES_HEADING = /(?:^|\s)(?:principles|rules|guidelines|conventions|constr
 /** Under a rules heading every item must read as a sentence, so a list of tools or libraries stays whole. */
 const MIN_RULE_WORDS = 3;
 /** An item that is only a link, or a `Label: command` line: never a rule, whatever the heading says. */
-const NOT_A_RULE = /^(?:\[[^\]]*\]\([^)]*\)\s*$|[^:`]{1,40}:\s*`[^`]*`\s*$)/;
+const NOT_A_RULE = /^(?:\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))*\)\s*$|[^:`]+:\s*`[^`]*`\s*$)/;
 
 function clean(s: string): string {
   return s.replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
@@ -95,12 +95,11 @@ export function splitRuleList(rawBody: string, heading?: string): RuleList | nul
     return null;
   }
   if (!seenList || rules.length < MIN_RULES || intro.trim().length > MAX_INTRO_CHARS) return null;
-  if (declared) {
-    if (rules.some((r) => NOT_A_RULE.test(clean(r.first)) || clean(r.first).split(' ').length < MIN_RULE_WORDS)) return null;
-  } else {
-    const modal = rules.filter((r) => MODAL.test(clean(r.first))).length;
-    if (modal / rules.length < MODAL_SHARE) return null;
-  }
+  // Under a rules heading a list passes either the modal gate (what always split) or the sentence gate (rules written as
+  // plain commands). Without one, only the modal gate.
+  const modalPass = rules.filter((r) => MODAL.test(clean(r.first))).length / rules.length >= MODAL_SHARE;
+  const sentencePass = declared && rules.every((r) => !NOT_A_RULE.test(clean(r.first)) && clean(r.lines.join(' ')).split(' ').length >= MIN_RULE_WORDS);
+  if (!modalPass && !sentencePass) return null;
   return {
     rules: rules.slice(0, MAX_RULES_PER_SECTION).map((r) => ({
       text: r.first.trim(),
