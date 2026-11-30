@@ -362,7 +362,7 @@ async function readAgentRulesItems(
         seenSlugs.set(slug, seen + 1);
         anchor = `#${slug}${seen > 0 ? `-${seen + 1}` : ''}`;
       }
-      const list = section.heading ? splitRuleList(withoutComments(section.body)) : null;
+      const list = section.heading ? splitRuleList(withoutComments(section.body), section.heading) : null;
       if (list) {
         // One decision per rule. The title is the rule as written (the privacy check for --out needs it verbatim in
         // the committed file); the section travels in the text as context.
