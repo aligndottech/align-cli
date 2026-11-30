@@ -107,6 +107,87 @@ describe('AGENTS.md rule lists', () => {
     expect(await importAgents('## Install\n\n1) Clone the repo.\n2) Run the installer.\n3) Restart your shell.\n')).toHaveLength(1);
   });
 
+  // A user-reported AGENTS.md: nine numbered principles written as plain commands, so only 2 of 9
+  // carry a modal. The heading is the author saying "these are rules", which a numbered install list never says.
+  const NINE = `## Core principles
+
+1. Reproduce before you fix.
+2. Read the code before you change it.
+3. Keep changes small and reviewable.
+4. Ask when the request is ambiguous.
+5. No silent destructive actions: ask before force-pushing to main or running \`git reset --hard\`.
+6. Never commit a real secret.
+7. Leave the tree cleaner than you found it.
+8. Say what you verified and what you did not.
+9. Stop and report when a check fails.
+`;
+
+  it('splits a numbered list of imperative rules under a rules heading, one decision per rule', async () => {
+    const items = await importAgents(NINE);
+    expect(items).toHaveLength(9);
+    expect(items[0]!.title).toBe('Reproduce before you fix.');
+    expect(items[4]!.title).toContain('No silent destructive actions');
+    expect(items[5]!.title).toBe('Never commit a real secret.');
+    expect(items[4]!.raw_text).toContain('Core principles');
+  });
+
+  it('splits the same rules bulleted under a rules heading', async () => {
+    const items = await importAgents(NINE.replace(/^\d\. /gm, '- '));
+    expect(items).toHaveLength(9);
+    expect(items[8]!.title).toBe('Stop and report when a check fails.');
+  });
+
+  it('reads each rules-like heading word, and keeps the same list whole under a heading that is not one', async () => {
+    const body = '\n\n1. Reproduce before you fix.\n2. Keep changes small.\n3. Ask when unsure.\n';
+    for (const h of ['Rules', 'Guidelines', 'Conventions', 'Constraints', 'Guardrails', 'Policies', 'Standards', 'Tenets', 'Principles', 'Agent rules', 'Ground rules']) {
+      expect(await importAgents(`## ${h}${body}`), h).toHaveLength(3);
+    }
+    for (const h of ['Install', 'Setup', 'Getting started', 'Steps', 'Workflow']) {
+      expect(await importAgents(`## ${h}${body}`), h).toHaveLength(1);
+    }
+  });
+
+  it('reads the heading as a rules heading only when it ENDS in the rules word', async () => {
+    const steps = '\n\n1. Clone the repo.\n2. Run the installer.\n3. Start the server.\n';
+    for (const h of ['Rules engine', 'Business rules API', 'Standards compliance', 'Conventions used in this doc', 'Standard install', 'Standard library', 'Privacy policy']) {
+      expect(await importAgents(`## ${h}${steps}`), h).toHaveLength(1);
+    }
+  });
+
+  it('keeps a rules heading over one-word items (a tool or library list) whole, and splits sentences', async () => {
+    expect(await importAgents('## Code standards\n\n- TypeScript\n- ESLint\n- Prettier\n')).toHaveLength(1);
+    expect(await importAgents('## Code standards\n\n- Strict mode\n- No any\n- Prettier\n')).toHaveLength(1);
+    expect(await importAgents('## Code standards\n\n- Use strict mode everywhere.\n- No any in new code.\n- Run Prettier before commit.\n')).toHaveLength(3);
+  });
+
+  it('still splits a short modal list under a rules heading, exactly as before this change', async () => {
+    expect(await importAgents('## Rules\n\n- Never push.\n- Always test.\n- Never guess.\n')).toHaveLength(3);
+  });
+
+  it('counts the words of a whole rule, continuation lines included', async () => {
+    const items = await importAgents('## Principles\n\n- Reproduce\n  before you fix.\n- Read\n  the code first.\n- Keep\n  changes small.\n');
+    expect(items).toHaveLength(3);
+    expect(items[0]!.title).toBe('Reproduce');
+  });
+
+  it('keeps a rules heading whole over a long-labelled command or a link with brackets in its url', async () => {
+    const cmds = '- Build the application for the production environment: `pnpm build`\n- Run every test in the repository before you push: `pnpm test`\n- Check every type in the workspace before you merge: `pnpm typecheck`\n';
+    expect(await importAgents(`## Rules\n\n${cmds}`)).toHaveLength(1);
+    const links = '- [Read the API guide](docs/api_(v2).md)\n- Keep changes small and reviewable.\n- Ask when the request is unclear.\n';
+    expect(await importAgents(`## Rules\n\n${links}`)).toHaveLength(1);
+  });
+
+  it('still keeps a numbered or imperative list whole under a non-rules heading', async () => {
+    expect(await importAgents(NINE.replace('## Core principles', '## How we work'))).toHaveLength(1);
+    expect(await importAgents(NINE.replace('## Core principles', '## How we work').replace(/^\d\. /gm, '- '))).toHaveLength(1);
+  });
+
+  it('keeps a rules heading over prose, links or commands whole', async () => {
+    expect(await importAgents('## Rules\n\nThe rules live in CONTRIBUTING.md and change often, so read that file before you start and ask in chat when unsure.\n')).toHaveLength(1);
+    expect(await importAgents('## Rules\n\n- Build: `pnpm build`\n- Test: `pnpm test`\n- Lint: `pnpm lint`\n')).toHaveLength(1);
+    expect(await importAgents('## Rules\n\n- [FLOWS.md](FLOWS.md)\n- [EXAMPLES.md](EXAMPLES.md)\n- [SECURITY.md](SECURITY.md)\n')).toHaveLength(1);
+  });
+
   it('never splits a Label: `command` list', async () => {
     const items = await importAgents('## Commands\n\n- Build: `pnpm build`\n- Test: `pnpm test`\n- Lint: `pnpm lint`\n');
     expect(items).toHaveLength(1);

@@ -37,7 +37,8 @@ describe('the vendored secret patterns carry the shapes the server added (align-
     expect(secretsIn(fx('https://example.com/x?sec', 'ret=true'))).toEqual([]);
   });
   it('still claims the older shapes (a URL with credentials, positive control for the loader)', () => {
-    expect(secretsIn(fx('postgres://user:', 'pass@host/db'))).toContain('<URL_CREDENTIALS>');
+    // A real-looking password: `user:pass` is a placeholder pair and kept (secret-redact-url-placeholders.test.ts).
+    expect(secretsIn(fx('postgres://user:', 'hunter2pass@host/db'))).toContain('<URL_CREDENTIALS>');
   });
 });
 

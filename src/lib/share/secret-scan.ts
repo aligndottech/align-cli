@@ -41,11 +41,13 @@ export function secretsIn(text: string): string[] {
   const found: string[] = [];
   for (const c of COMPILED) {
     if (found.includes(c.placeholder)) continue;
-    if (c.placeholder !== '<CREDENTIALS>') { if (c.re.test(text)) found.push(c.placeholder); continue; }
-    // A build fingerprint or digest is not a credential (see isBuildIdentifier), so judge every match, not the first.
+    const judged = c.placeholder === '<CREDENTIALS>' || c.placeholder === '<URL_CREDENTIALS>';
+    if (!judged) { if (c.re.test(text)) found.push(c.placeholder); continue; }
+    // A digest, build id or placeholder URI is not a credential (see isExempt), so judge every match, not the first.
     const all = new RegExp(c.re.source, 'gi');
+    const replacement = c.placeholder === '<CREDENTIALS>' ? '<CREDENTIALS>' : '<URL_CREDENTIALS>';
     for (let m = all.exec(text); m; m = all.exec(text)) {
-      if (!isNotACredential(m[0], text, m.index)) { found.push(c.placeholder); break; }
+      if (!isExempt(replacement, m[0], text, m.index)) { found.push(c.placeholder); break; }
     }
   }
   // The bare AWS secret shape is only a secret near the word "aws", exactly as the server decides.
@@ -179,6 +181,36 @@ const isMailtoAddress = (text: string, offset: number, match: string): boolean =
 const isNotACredential = (match: string, text: string, offset: number): boolean =>
   DIGEST.test(match) || isBuildIdentifier(match) || isPublicFingerprint(text, offset) || isUiClass(match) || isMailtoAddress(text, offset, match);
 
+/**
+ * A URI whose username AND password are both placeholders (`scheme://user:password@host`, `<user>:<pass>`,
+ * `${DB_USER}:${DB_PASS}`) is a worked example in docs or a commit message, not a credential, and the redacted text is
+ * the only copy the graph keeps. Either half being anything else (`admin:password`, `user:S3cr3t`) is still redacted.
+ * Local only: the vendored pattern file is unchanged, so the server still redacts these, which is the safe direction.
+ */
+const PLACEHOLDER_USER = /^(?:user(?:name)?|usr|login|name|db_?user|USER(?:NAME)?)$/i;
+const PLACEHOLDER_PASS = /^(?:pass(?:word)?|passwd|pwd|secret|db_?pass(?:word)?)$/i;
+/** An env-style name: ALL_CAPS, case-sensitive, so `$Hunter2` is not one. */
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+const MASK = /^(?:%s|\*{3,}|x{3,}|X{3,}|\.{3})$/;
+/** `<x>`, `{x}`, `${x}`, `$x`: a placeholder only when x itself is a placeholder word or an env-style name. */
+const TEMPLATE_WRAP = /^(?:<([^<>\s]+)>|\{([^{}\s]+)\}|\$\{([^{}\s]+)\}|\$([^\s{}$]+))$/;
+const isTemplate = (v: string, word: RegExp): boolean => {
+  if (MASK.test(v)) return true;
+  const m = TEMPLATE_WRAP.exec(v);
+  const inner = m && (m[1] ?? m[2] ?? m[3] ?? m[4]);
+  return Boolean(inner) && (word.test(inner!) || ENV_NAME.test(inner!));
+};
+const URL_PLACEHOLDER = /:\/\/([^/\s:@]+):([^/\s:@]+)@$/;
+const isPlaceholderUrlCredential = (match: string): boolean => {
+  const m = URL_PLACEHOLDER.exec(match);
+  if (!m) return false;
+  const [, user, pass] = m as unknown as [string, string, string];
+  return (PLACEHOLDER_USER.test(user) || isTemplate(user, PLACEHOLDER_USER)) && (PLACEHOLDER_PASS.test(pass) || isTemplate(pass, PLACEHOLDER_PASS));
+};
+const isExempt = (replacement: string, match: string, text: string, offset: number): boolean =>
+  (replacement === '<CREDENTIALS>' && isNotACredential(match, text, offset)) ||
+  (replacement.includes('<URL_CREDENTIALS>') && isPlaceholderUrlCredential(match));
+
 export interface SecretMatch { placeholder: string; match: string }
 
 /**
@@ -192,7 +224,7 @@ export function secretMatches(text: string): SecretMatch[] {
     re.lastIndex = 0;
     for (let m = re.exec(text); m; m = re.exec(text)) {
       if (m[0] === '') { re.lastIndex += 1; continue; }
-      if (w.replacement === '<CREDENTIALS>' && isNotACredential(m[0], text, m.index)) continue;
+      if (isExempt(w.replacement, m[0], text, m.index)) continue;
       out.push({ placeholder: placeholderOf(w.replacement), match: m[0] });
     }
   }
@@ -207,11 +239,9 @@ export function redactSecrets(text: string): Redaction {
   let out = text;
   for (const w of REWRITES) {
     out = out.replace(w.re, (...args: unknown[]) => {
-      if (w.replacement === '<CREDENTIALS>') {
-        const offset = args.find((a, i) => i > 0 && typeof a === 'number') as number;
-        const whole = args[args.length - 1] as string;
-        if (isNotACredential(args[0] as string, whole, offset)) return args[0] as string;
-      }
+      const offset = args.find((a, i) => i > 0 && typeof a === 'number') as number;
+      const whole = args[args.length - 1] as string;
+      if (isExempt(w.replacement, args[0] as string, whole, offset)) return args[0] as string;
       count += 1;
       // replace() passes the match, then each capture group, then the offset (the first number).
       const groups = args.slice(1, args.findIndex((a, i) => i > 0 && typeof a === 'number'));
