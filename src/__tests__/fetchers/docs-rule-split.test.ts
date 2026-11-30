@@ -147,6 +147,19 @@ describe('AGENTS.md rule lists', () => {
     }
   });
 
+  it('reads the heading as a rules heading only when it ENDS in the rules word', async () => {
+    const steps = '\n\n1. Clone the repo.\n2. Run the installer.\n3. Start the server.\n';
+    for (const h of ['Rules engine', 'Business rules API', 'Standards compliance', 'Conventions used in this doc', 'Standard install', 'Standard library', 'Privacy policy']) {
+      expect(await importAgents(`## ${h}${steps}`), h).toHaveLength(1);
+    }
+  });
+
+  it('keeps a rules heading over one-word items (a tool or library list) whole, and splits sentences', async () => {
+    expect(await importAgents('## Code standards\n\n- TypeScript\n- ESLint\n- Prettier\n')).toHaveLength(1);
+    expect(await importAgents('## Code standards\n\n- Strict mode\n- No any\n- Prettier\n')).toHaveLength(1);
+    expect(await importAgents('## Code standards\n\n- Use strict mode everywhere.\n- No any in new code.\n- Run Prettier before commit.\n')).toHaveLength(3);
+  });
+
   it('still keeps a numbered or imperative list whole under a non-rules heading', async () => {
     expect(await importAgents(NINE.replace('## Core principles', '## How we work'))).toHaveLength(1);
     expect(await importAgents(NINE.replace('## Core principles', '## How we work').replace(/^\d\. /gm, '- '))).toHaveLength(1);

@@ -39,6 +39,11 @@ describe('a URI whose username and password are both placeholders is not a crede
     redacted(fx('postgres://', 'svc_app:', 'password', '@db.example.com'), 'svc_app:password'); // real user, placeholder password
     redacted(fx('redis://', '<user>:', 'Xk9dL2mQ7pRs', '@cache'), 'Xk9dL2mQ7pRs');
     redacted(fx('postgres://', '${DB_USER}:', 'p4ssw0rd123', '@db'), 'p4ssw0rd123');
+    // A real-looking value inside template brackets, or a mixed-case `$` name, is not a placeholder.
+    redacted(fx('postgres://', 'user:{', 'S3cr3tReal', '}@h'), 'S3cr3tReal');
+    redacted(fx('postgres://', 'user:<', 'S3cr3tReal', '>@h'), 'S3cr3tReal');
+    redacted(fx('postgres://', 'user:${', 'S3cr3tReal', '}@h'), 'S3cr3tReal');
+    redacted(fx('postgres://', 'user:$', 'Hunter2', '@h'), 'Hunter2');
   });
 
   it('judges each URI in a text on its own', () => {

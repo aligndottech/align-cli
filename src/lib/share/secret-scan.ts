@@ -189,13 +189,23 @@ const isNotACredential = (match: string, text: string, offset: number): boolean 
  */
 const PLACEHOLDER_USER = /^(?:user(?:name)?|usr|login|name|db_?user|USER(?:NAME)?)$/i;
 const PLACEHOLDER_PASS = /^(?:pass(?:word)?|passwd|pwd|secret|db_?pass(?:word)?)$/i;
-const TEMPLATE = /^(?:<[^<>\s]+>|\{[^{}\s]+\}|\$\{[^{}\s]+\}|\$[A-Z_][A-Z0-9_]*|%s|\*{3,}|x{3,}|\.{3})$/i;
+/** An env-style name: ALL_CAPS, case-sensitive, so `$Hunter2` is not one. */
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+const MASK = /^(?:%s|\*{3,}|x{3,}|X{3,}|\.{3})$/;
+/** `<x>`, `{x}`, `${x}`, `$x`: a placeholder only when x itself is a placeholder word or an env-style name. */
+const TEMPLATE_WRAP = /^(?:<([^<>\s]+)>|\{([^{}\s]+)\}|\$\{([^{}\s]+)\}|\$([^\s{}$]+))$/;
+const isTemplate = (v: string, word: RegExp): boolean => {
+  if (MASK.test(v)) return true;
+  const m = TEMPLATE_WRAP.exec(v);
+  const inner = m && (m[1] ?? m[2] ?? m[3] ?? m[4]);
+  return Boolean(inner) && (word.test(inner!) || ENV_NAME.test(inner!));
+};
 const URL_PLACEHOLDER = /:\/\/([^/\s:@]+):([^/\s:@]+)@$/;
 const isPlaceholderUrlCredential = (match: string): boolean => {
   const m = URL_PLACEHOLDER.exec(match);
   if (!m) return false;
   const [, user, pass] = m as unknown as [string, string, string];
-  return (PLACEHOLDER_USER.test(user) || TEMPLATE.test(user)) && (PLACEHOLDER_PASS.test(pass) || TEMPLATE.test(pass));
+  return (PLACEHOLDER_USER.test(user) || isTemplate(user, PLACEHOLDER_USER)) && (PLACEHOLDER_PASS.test(pass) || isTemplate(pass, PLACEHOLDER_PASS));
 };
 const isExempt = (replacement: string, match: string, text: string, offset: number): boolean =>
   (replacement === '<CREDENTIALS>' && isNotACredential(match, text, offset)) ||
