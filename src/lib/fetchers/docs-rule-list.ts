@@ -97,8 +97,11 @@ export function splitRuleList(rawBody: string, heading?: string): RuleList | nul
   if (!seenList || rules.length < MIN_RULES || intro.trim().length > MAX_INTRO_CHARS) return null;
   // Under a rules heading a list passes either the modal gate (what always split) or the sentence gate (rules written as
   // plain commands). Without one, only the modal gate.
+  // A bare link or a `Label: command` item is never a rule, so under a rules heading it keeps the section whole whichever
+  // gate the list passes.
+  if (declared && rules.some((r) => NOT_A_RULE.test(clean(r.first)))) return null;
   const modalPass = rules.filter((r) => MODAL.test(clean(r.first))).length / rules.length >= MODAL_SHARE;
-  const sentencePass = declared && rules.every((r) => !NOT_A_RULE.test(clean(r.first)) && clean(r.lines.join(' ')).split(' ').length >= MIN_RULE_WORDS);
+  const sentencePass = declared && rules.every((r) => clean(r.lines.join(' ')).split(' ').length >= MIN_RULE_WORDS);
   if (!modalPass && !sentencePass) return null;
   return {
     rules: rules.slice(0, MAX_RULES_PER_SECTION).map((r) => ({
