@@ -132,4 +132,18 @@ describe('local client listDecisions reads links only for rows it can return', (
     const superseded = await linkReads({ all: true, status: 'superseded', limit: 1 });
     expect(superseded.rows.map((r) => [r.title, r.status])).toEqual([['Use REST', 'superseded']]);
   });
+
+  it('keeps the earliest conflict when an incoming conflict was inserted before an outgoing one', async () => {
+    const db = createLocalDb(dbPath);
+    const a = db.insertDecision({ title: 'First conflict', summary: 'a', sourceUrl: null, platform: 'cli' });
+    const b = db.insertDecision({ title: 'Second conflict', summary: 'b', sourceUrl: null, platform: 'cli' });
+    const d = db.insertDecision({ title: 'Target decision', summary: 'd', sourceUrl: null, platform: 'cli' });
+    db.insertLink({ sourceId: a, targetId: d, relation: 'contradicts', confidence: 0.9 });
+    db.insertLink({ sourceId: d, targetId: b, relation: 'contradicts', confidence: 0.9 });
+    db.close();
+    const { rows } = await linkReads({ all: true, limit: 10 });
+    const target = rows.find((r) => r.id === d);
+    expect(target?.status).toBe('conflicted');
+    expect(target?.conflicts_with?.id).toBe(a);
+  });
 });

@@ -856,6 +856,9 @@ export function createLocalDb(dbPath: string) {
       if (filter?.relation) { sql += ` AND relation = ?`; params.push(filter.relation); }
       if (filter?.decisionId) { sql += ` AND (source_id = ? OR target_id = ?)`; params.push(filter.decisionId, filter.decisionId); }
       if (filter?.createdBefore) { sql += ` AND julianday(created_at) < julianday(?)`; params.push(filter.createdBefore); }
+      // Preserve insertion order even when SQLite answers source_id = ? OR target_id = ? via MULTI-INDEX OR,
+      // which otherwise visits outgoing matches before incoming ones regardless of which link was stored first.
+      sql += ` ORDER BY rowid`;
       return db.prepare(sql).all(...params) as unknown as LinkRow[];
     },
 

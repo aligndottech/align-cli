@@ -200,7 +200,7 @@ describe('decision_links lookup by target', () => {
   const planFor = (dbPath: string): string[] => {
     const raw = new DatabaseSync(dbPath);
     try {
-      return (raw.prepare('EXPLAIN QUERY PLAN SELECT id FROM decision_links WHERE source_id = ? OR target_id = ?').all('a', 'b') as Array<{ detail: string }>)
+      return (raw.prepare('EXPLAIN QUERY PLAN SELECT id FROM decision_links WHERE source_id = ? OR target_id = ? ORDER BY rowid').all('a', 'b') as Array<{ detail: string }>)
         .map((r) => r.detail);
     } finally {
       raw.close();
@@ -233,5 +233,20 @@ describe('decision_links lookup by target', () => {
     createLocalDb(dbPath).close();
     expect(planFor(dbPath).join('\n')).not.toMatch(/SCAN decision_links/);
     expect(userVersion(dbPath)).toBe(SCHEMA_VERSION);
+  });
+
+  it('listLinks keeps insertion order when an incoming link precedes an outgoing link', () => {
+    const dbPath = path.join(dir, 'graph.db');
+    const db = createLocalDb(dbPath);
+    try {
+      const a = db.insertDecision({ title: 'A', summary: 'a', sourceUrl: null, platform: 'cli' });
+      const b = db.insertDecision({ title: 'B', summary: 'b', sourceUrl: null, platform: 'cli' });
+      const d = db.insertDecision({ title: 'D', summary: 'd', sourceUrl: null, platform: 'cli' });
+      db.insertLink({ sourceId: a, targetId: d, relation: 'contradicts', confidence: 0.9 });
+      db.insertLink({ sourceId: d, targetId: b, relation: 'contradicts', confidence: 0.9 });
+      expect(db.listLinks({ decisionId: d }).map((l) => [l.sourceId, l.targetId])).toEqual([[a, d], [d, b]]);
+    } finally {
+      db.close();
+    }
   });
 });
