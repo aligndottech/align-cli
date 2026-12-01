@@ -5,6 +5,7 @@ import ora from 'ora';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { renderTable } from '../lib/table.js';
+import { teamCtaLine } from '../lib/team-cta.js';
 
 const SEVERITY_COLOR: Record<string, (s: string) => string> = {
   critical: chalk.bgRed.white,
@@ -48,7 +49,7 @@ export function registerDriftCommand(program: Command): void {
           }),
         );
         console.log(chalk.dim('\n  Drift caught early. Teams get this as an automated CI gate with align check.'));
-        console.log(chalk.dim('  https://align.tech/pricing\n'));
+        console.log(chalk.dim(`  ${teamCtaLine()}\n`));
       } catch (err) {
         spinner.fail(chalk.red((err as Error).message));
         process.exit(1);
