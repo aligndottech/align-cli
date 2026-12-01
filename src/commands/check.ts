@@ -342,7 +342,7 @@ export function registerCheckCommand(program: Command): void {
           // LM: stdout is the machine contract (notes ride in the JSON); a person reading the CI log sees them on stderr.
           for (const note of result.notes ?? []) process.stderr.write(`${note}\n`);
           process.stdout.write(`${JSON.stringify(result)}\n`);
-          // ALI-2170: only a conflict that may refuse fails the check; a model's verdict is a question for the owner (exit 0).
+          // only a conflict that may refuse fails the check; a model's verdict is a question for the owner (exit 0).
           if (result.status === 'conflicting' && (result.conflicts ?? []).some(mayRefuse)) process.exit(EXIT_CONFLICT);
           // CI is where a silent green costs the most: a check that could not run
           // must not be indistinguishable from a check that found nothing.
@@ -384,7 +384,7 @@ export function registerCheckCommand(program: Command): void {
           }
         } else if (result.status === 'conflicting' || result.status === 'question') {
           const conflicts = result.conflicts ?? [];
-          // ALI-2170: a model's verdict is a question for the decision's owner, never a refusal. Said as such, in yellow, and
+          // a model's verdict is a question for the decision's owner, never a refusal. Said as such, in yellow, and
           // never as CRITICAL: only a program-found conflict against a ratified rule may fail this check.
           const refusing = conflicts.some(mayRefuse);
           console.log(refusing

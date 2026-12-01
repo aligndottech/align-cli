@@ -141,7 +141,7 @@ describe('align-check action fail policy', () => {
       expect(r.out).not.toContain('incomplete');
     });
 
-    // ALI-2170: `question` is exit 0 with only a model's verdict opposing the diff. A complete check, and never a failure,
+    // `question` is exit 0 with only a model's verdict opposing the diff. A complete check, and never a failure,
     // even under the strict policy. `conflicting` with exit 1 still fails (the next test in this file pins that).
     it('passes on question, a model-only verdict that is a question for the owner, even under the strict policy', async () => {
       for (const failOn of ['conflict', 'conflict-or-unknown']) {

@@ -61,7 +61,7 @@ export interface VerdictConflict {
   decision_url?: string;
   reason: string;
   severity: 'critical' | 'warning';
-  /** ALI-2170: 'model' never refuses (conflict-severity.ts mayRefuse). Kept through the store so a stored model verdict cannot deny a retry. */
+  /** 'model' never refuses (conflict-severity.ts mayRefuse). Kept through the store so a stored model verdict cannot deny a retry. */
   basis?: 'model' | 'program';
 }
 

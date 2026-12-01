@@ -99,13 +99,13 @@ export async function judgeAgainstDecisionsFile(
         ? `Reverses a recorded decision: ${rel!.reason ?? 'this change replaces it'}`
         : rel!.reason ?? `Conflicts with a decision in ${opts.file}`,
       severity: conflictSeverity(rel!.confidence, { decisionText: c.summary, changeText: diff, evidence: rel!.evidence }),
-      basis: 'model' as const, // ALI-2170
+      basis: 'model' as const, // 
     }));
   const confidence = Math.max(0, ...typed.map(({ rel }) => rel?.confidence ?? 0));
 
   if (conflicts.length) {
     return {
-      status: statusForConflicts(conflicts), // ALI-2170: a model's verdict is a question, never a refusal
+      status: statusForConflicts(conflicts), // a model's verdict is a question, never a refusal
       confidence,
       relevant_decisions,
       conflicts,

@@ -1,4 +1,4 @@
-// ALI-2170 (align-stack, Tom 30 Nov 2026): only a ratified rule with a PROGRAM match may refuse. A model's verdict is a
+// the one-model rule (Tom, 30 Nov 2026): only a ratified rule with a PROGRAM match may refuse. A model's verdict is a
 // question for the rule's owner. The gateway already follows this on /alignment/check; this is the same rule in the CLI:
 // a conflict the local model judged (`basis: 'model'`) never fails `align check`, never exits 1, and never denies an edit.
 // A conflict with no basis, or `basis: 'program'` (secret shapes, co-change rules, a gateway refusal), refuses as before.
@@ -45,7 +45,7 @@ async function runCheck(args: string[]): Promise<{ exitCode: number | undefined;
   return { exitCode: exitCodes[0], stdout, console: consoleOut };
 }
 
-describe('align check: a model verdict is a question, never a refusal (ALI-2170)', () => {
+describe('align check: a model verdict is a question, never a refusal', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
   it.each([
@@ -78,7 +78,7 @@ describe('align check: a model verdict is a question, never a refusal (ALI-2170)
   });
 });
 
-describe('buildAdvisoryOutput: only a program-found critical conflict may deny (ALI-2170)', () => {
+describe('buildAdvisoryOutput: only a program-found critical conflict may deny', () => {
   const opts = { pre: true, format: 'claude' as const, blockOnCritical: true };
 
   it('does not deny a critical model-only conflict, and says it is a question for the owner', () => {
@@ -93,7 +93,7 @@ describe('buildAdvisoryOutput: only a program-found critical conflict may deny (
   });
 });
 
-describe('the producers say `question` only when nothing may refuse (ALI-2170)', () => {
+describe('the producers say `question` only when nothing may refuse', () => {
   it('statusForConflicts: all model = question, any program or unmarked = conflicting', async () => {
     const { statusForConflicts } = await import('../lib/conflict-severity.js');
     expect(statusForConflicts([{ basis: 'model' }, { basis: 'model' }])).toBe('question');
