@@ -6,7 +6,7 @@ import { currentRepoIdentity, repoFromSourceUrl } from './repo-identity.js';
 import { createConfigStore } from './config.js';
 import { restrictFrom, type ScopeRestrict, scopeUnitOf, unitVisible } from './scope-unit.js';
 import { cosineSimilarity, EMBEDDING_MODEL_ID, getEmbedding } from './local-embeddings.js';
-import { conflictSeverity } from './conflict-severity.js';
+import { conflictSeverity, statusForConflicts } from './conflict-severity.js';
 import { classifyCandidates } from './local-candidate-classify.js';
 import { promptCutNote } from './prompt-cut-note.js';
 import { noProviderHintInline, RECOMMENDED_OLLAMA_PULL } from './local-llm.js';
@@ -1129,14 +1129,17 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const confidence = Math.max(...typed.map(t => t.confidence));
 
       if (conflicts.length) {
+        const status = statusForConflicts(conflicts);
         return {
-          status: 'conflicting',
+          status,
           confidence,
           relevant_decisions,
           conflicts,
           ...notes,
           ...(offeredFiles(files) ? { checked_files: files } : {}),
-          message: `This change conflicts with ${conflicts.length} existing decision(s) in your local graph - review before proceeding.`,
+          message: status === 'question'
+            ? `This change may conflict with ${conflicts.length} existing decision(s) in your local graph. A model's verdict is a question for the owner, not a refusal.`
+            : `This change conflicts with ${conflicts.length} existing decision(s) in your local graph - review before proceeding.`,
         };
       }
 

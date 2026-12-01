@@ -100,6 +100,7 @@ export function mcpVerdictClass(tool: string, result: unknown): AgentUse['verdic
   if (tool === 'align_check_alignment') {
     if (r.status === 'aligned') return 'aligned';
     if (r.status === 'conflicting') return 'conflicting';
+    if (r.status === 'question') return 'related'; // ALI-2170: a model's question, not a refusal and not a flag
     if (r.status === 'retrieved') return 'related';
     if (r.status === 'no-context') return 'no_context';
     return 'unknown';

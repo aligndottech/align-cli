@@ -421,7 +421,7 @@ describe('local-gateway-client', () => {
       { source_url: 'https://slack.com/x', platform: 'slack', raw_text: 'We standardised on MySQL', title: 'Standardise on MySQL' },
     ]);
     const result = await client.checkAlignment('migrate the database to Postgres');
-    expect(result.status).toBe('conflicting');
+    expect(result.status).toBe('question');
     expect(result.conflicts).toHaveLength(1);
     expect(result.conflicts![0].decision_id).toBeTruthy();
     // confidence 0.9 >= 0.8, but nothing in the change ties the verdict to the decision's text (no shared name, number
@@ -453,7 +453,7 @@ describe('local-gateway-client', () => {
       { source_url: 'https://slack.com/b', platform: 'slack', raw_text: 'Cache with Redis', title: 'Cache with Redis' },
     ]);
     const result = await client.checkAlignment('migrate the database to Postgres');
-    expect(result.status).toBe('conflicting');
+    expect(result.status).toBe('question');
     expect(result.conflicts).toHaveLength(1);
   });
 

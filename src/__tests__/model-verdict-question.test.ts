@@ -52,10 +52,12 @@ describe('align check: a model verdict is a question, never a refusal (ALI-2170)
     ['--ci', ['--ci']],
     ['interactive', []],
   ])('%s: a critical model-only conflict exits 0 and is shown as a question for the owner', async (_n, args) => {
-    mockCheckAlignment.mockResolvedValue(result([conflict({ basis: 'model' })]));
-    const { exitCode, console: out } = await runCheck(args);
+    mockCheckAlignment.mockResolvedValue({ ...result([conflict({ basis: 'model' })]), status: 'question' });
+    const { exitCode, stdout, console: out } = await runCheck(args);
     expect(exitCode).toBe(0);
     if (args.length === 0) expect(out).toMatch(/question for the owner/i);
+    // the JSON an agent reads must not say `conflicting` for a result that does not refuse
+    if (args.length > 0) expect(JSON.parse(stdout.split('\n')[0]!).status).toBe('question');
     expect(out).not.toMatch(/CRITICAL/);
   });
 
@@ -64,7 +66,9 @@ describe('align check: a model verdict is a question, never a refusal (ALI-2170)
     ['a program match', { basis: 'program' }],
   ])('%s still exits 1', async (_n, over) => {
     mockCheckAlignment.mockResolvedValue(result([conflict(over)]));
-    expect((await runCheck(['--ci'])).exitCode).toBe(1);
+    const r = await runCheck(['--ci']);
+    expect(r.exitCode).toBe(1);
+    expect(JSON.parse(r.stdout.split('\n')[0]!).status).toBe('conflicting');
     expect((await runCheck([])).exitCode).toBe(1);
   });
 
@@ -86,5 +90,14 @@ describe('buildAdvisoryOutput: only a program-found critical conflict may deny (
   it('denies a critical program-found conflict, and one with no basis', () => {
     expect((buildAdvisoryOutput([conflict({ basis: 'program' })] as never, opts) as any).hookSpecificOutput.permissionDecision).toBe('deny');
     expect((buildAdvisoryOutput([conflict()] as never, opts) as any).hookSpecificOutput.permissionDecision).toBe('deny');
+  });
+});
+
+describe('the producers say `question` only when nothing may refuse (ALI-2170)', () => {
+  it('statusForConflicts: all model = question, any program or unmarked = conflicting', async () => {
+    const { statusForConflicts } = await import('../lib/conflict-severity.js');
+    expect(statusForConflicts([{ basis: 'model' }, { basis: 'model' }])).toBe('question');
+    expect(statusForConflicts([{ basis: 'model' }, { basis: 'program' }])).toBe('conflicting');
+    expect(statusForConflicts([{ basis: 'model' }, {}])).toBe('conflicting');
   });
 });

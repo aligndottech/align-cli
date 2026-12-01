@@ -61,7 +61,7 @@ const PROSE = 'In error-status.js, keep status codes in the 1xx-3xx range instea
 describe('local align_check_alignment classifier direction', () => {
   it('puts the recorded decision in A and the change in B, so "supersedes" is a reversal', async () => {
     const r = await client.checkAlignment(PROSE, 'ctx');
-    expect(r.status).toBe('conflicting');
+    expect(r.status).toBe('question');
     expect(r.conflicts?.[0]?.reason).toMatch(/^Reverses a recorded decision/);
   });
 });

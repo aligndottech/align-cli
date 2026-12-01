@@ -14,7 +14,7 @@
  * found still wins over a candidate that could not be judged, and anything that could not be judged and
  * found no conflict is `unknown`, never `aligned`.
  */
-import { conflictSeverity } from './conflict-severity.js';
+import { conflictSeverity, statusForConflicts } from './conflict-severity.js';
 import type { AlignmentResult } from './gateway-client.js';
 import type { FileDecision } from './decisions-file.js';
 import { callChatDetailed, noProviderHintInline } from './local-llm.js';
@@ -105,11 +105,11 @@ export async function judgeAgainstDecisionsFile(
 
   if (conflicts.length) {
     return {
-      status: 'conflicting',
+      status: statusForConflicts(conflicts), // ALI-2170: a model's verdict is a question, never a refusal
       confidence,
       relevant_decisions,
       conflicts,
-      message: `This change conflicts with ${conflicts.length} decision(s) in ${opts.file}.`,
+      message: `This change may conflict with ${conflicts.length} decision(s) in ${opts.file}. A model's verdict is a question for the owner, not a refusal.`,
     };
   }
 

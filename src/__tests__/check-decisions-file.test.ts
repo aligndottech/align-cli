@@ -105,12 +105,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('--decisions-file: a conflict', () => {
-  it('the provider names decision 1 as incompatible -> exit 0 (a question, ALI-2170), JSON status conflicting, basis model, that decision cited', async () => {
+  it('the provider names decision 1 as incompatible -> exit 0 (a question, ALI-2170), JSON status question, basis model, that decision cited', async () => {
     answer(verdict(1));
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(0) // ALI-2170: a model verdict is a question for the owner, never a refusal;
     const out = json(r);
-    expect(out['status']).toBe('conflicting');
+    expect(out['status']).toBe('question');
     expect(out.conflicts).toHaveLength(1);
     expect(out.conflicts![0]).toMatchObject({ title: 'Use PostgreSQL for all persistent data', severity: 'warning', basis: 'model', url: 'https://github.com/acme/app/pull/7' });
     // warning: this diff shares no name, number or two words with the decision, so the model's 0.9 is not grounded (conflict-severity.ts)
@@ -171,7 +171,7 @@ describe('--decisions-file: never opens the graph', () => {
     answer(verdict(1));
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(0) // ALI-2170: a model verdict is a question for the owner, never a refusal;
-    expect(json(r)['status']).toBe('conflicting');
+    expect(json(r)['status']).toBe('question');
   });
 });
 

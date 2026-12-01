@@ -152,7 +152,7 @@ export async function filterAlignmentAsOf(result: AlignmentResult, guard: AsOfGu
   if (status !== 'unknown') {
     if (keptConflicts.length > 0) {
       // A conflict against a decision that predates the cutoff is still a finding.
-    } else if (status === 'conflicting') {
+    } else if (status === 'conflicting' || status === 'question') {
       status = keptRelevant.length > 0 ? 'retrieved' : 'no-context';
     } else if (keptRelevant.length === 0) {
       status = 'no-context';
@@ -165,7 +165,7 @@ export async function filterAlignmentAsOf(result: AlignmentResult, guard: AsOfGu
     status === 'unknown'
       ? `Could not check ${keptRelevant.length} related decision(s) recorded before ${guard.cutoff}. ` +
         'This is NOT a pass: treat it as unchecked and review these decisions before proceeding.'
-      : status === 'conflicting'
+      : status === 'conflicting' || status === 'question'
         ? `Potential conflict with ${keptConflicts.length} decision(s).`
         : status === 'no-context'
           ? 'No related decisions found.'

@@ -119,7 +119,7 @@ export function ciIdentityFromEnv(
 export function registerCheckCommand(program: Command): void {
   program
     .command('check')
-    .description('Check current changes against the decision graph (exit 1 = conflict found)')
+    .description('Check current changes against the decision graph (exit 1 = a conflict that refuses; a model-only verdict is a question and exits 0)')
     // `align review` is the SAME command. David Boulderstone asked for a way to ask Align
     // whether a PR is aligned with past decisions, while holding a CLI that already did it:
     // the capability was never missing, the front door was. `check` reads as "my working
@@ -382,7 +382,7 @@ export function registerCheckCommand(program: Command): void {
             if (link) console.log(chalk.dim(`    ${link}`));
             console.log('');
           }
-        } else if (result.status === 'conflicting') {
+        } else if (result.status === 'conflicting' || result.status === 'question') {
           const conflicts = result.conflicts ?? [];
           // ALI-2170: a model's verdict is a question for the decision's owner, never a refusal. Said as such, in yellow, and
           // never as CRITICAL: only a program-found conflict against a ratified rule may fail this check.
@@ -841,7 +841,7 @@ async function requestVerdict(
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), budgetMs); }),
     ]);
     if (result === null) return { kind: 'timeout' };
-    if (result.status === 'conflicting' && result.conflicts?.length) return { kind: 'conflicting', conflicts: result.conflicts };
+    if ((result.status === 'conflicting' || result.status === 'question') && result.conflicts?.length) return { kind: 'conflicting', conflicts: result.conflicts };
     if (result.status === 'aligned') return { kind: 'aligned', checked: result.relevant_decisions?.length ?? 0 };
     return { kind: 'no_verdict' };
   } catch {
@@ -946,7 +946,7 @@ async function runDeferredAdjudication(payloadFile: string, env: EnvName): Promi
     // verdict it must not suppress a retry for the full 15 minutes, or a user with no
     // provider gets a flag that is silently inert.
     const adjudicated = result.status !== 'unknown';
-    const conflicts = result.status === 'conflicting' ? (result.conflicts ?? []) : [];
+    const conflicts = result.status === 'conflicting' || result.status === 'question' ? (result.conflicts ?? []) : [];
     recordVerdict(payload.cwd, envName, {
       ts: Date.now(),
       filePath: payload.identity.filePath,

@@ -129,6 +129,11 @@ export function mayRefuse(conflict: { basis?: 'model' | 'program' }): boolean {
   return conflict.basis !== 'model';
 }
 
+/** The result status for a set of conflicts: `conflicting` if any may refuse, else `question` (ALI-2170). */
+export function statusForConflicts(conflicts: Array<{ basis?: 'model' | 'program' }>): 'conflicting' | 'question' {
+  return conflicts.some(mayRefuse) ? 'conflicting' : 'question';
+}
+
 export function conflictSeverity(confidence: number, g: Grounding): 'critical' | 'warning' {
   return confidence >= CRITICAL_CONFIDENCE && isGrounded(g) ? 'critical' : 'warning';
 }

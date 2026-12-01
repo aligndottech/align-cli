@@ -188,7 +188,7 @@ describe('judgeAgainstDecisionsFile uses the same rule', () => {
     });
   it('a hedged 0.9 conflict on an ungrounded rule is a warning, and still a conflict', async () => {
     const r = await run(0.9, UNRELATED);
-    expect(r.status).toBe('conflicting');
+    expect(r.status).toBe('question');
     expect(r.conflicts[0]!.severity).toBe('warning');
   });
   it('the same verdict on a rule naming 365 days is critical', async () => {

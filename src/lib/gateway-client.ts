@@ -247,7 +247,9 @@ export interface AlignmentResult {
    * cannot mistake "could not check" for "checked, no conflict".
    */
   // 'retrieved' = related decisions only, NOT adjudicated (gateway #1415, depth:'related').
-  status: 'aligned' | 'conflicting' | 'no-context' | 'unknown' | 'retrieved';
+  // ALI-2170: 'question' = the only conflicts are a model's verdict (basis 'model'). Exit 0, never a refusal: a question for the
+  // decision's owner. 'conflicting' is kept for a result that refuses, so a reader that stops on it stops only on a real refusal.
+  status: 'aligned' | 'conflicting' | 'question' | 'no-context' | 'unknown' | 'retrieved';
   /** Populated only when `status` is `unknown`. */
   reason?: UnknownReason;
   /**

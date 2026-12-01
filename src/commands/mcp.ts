@@ -427,7 +427,7 @@ export function isFirstUsefulToolResult(name: string, result: unknown): boolean 
   }
   if (name === 'align_check_alignment') {
     const status = (result as { status?: string } | undefined)?.status;
-    return status === 'aligned' || status === 'conflicting' || status === 'retrieved';
+    return status === 'aligned' || status === 'conflicting' || status === 'question' || status === 'retrieved';
   }
   return false;
 }

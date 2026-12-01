@@ -69,7 +69,7 @@ describe('local align_check_alignment with blame candidates', () => {
   it('the judge saying conflicts_with makes the conflict, carrying the provenance', async () => {
     judge('conflicts_with');
     const r = await client.checkAlignment(PROSE, 'ctx');
-    expect(r.status).toBe('conflicting');
+    expect(r.status).toBe('question');
     expect(r.conflicts?.[0]).toMatchObject({ title: TITLE, found_by: 'blame-file' });
   });
 
@@ -80,7 +80,7 @@ describe('local align_check_alignment with blame candidates', () => {
   it('the judge saying supersedes is a reversal: conflicting, naming the decision it reverses', async () => {
     judge('supersedes');
     const r = await client.checkAlignment(PROSE, 'ctx');
-    expect(r.status).toBe('conflicting');
+    expect(r.status).toBe('question');
     expect(r.conflicts).toHaveLength(1);
     expect(r.conflicts?.[0]).toMatchObject({ title: TITLE, found_by: 'blame-file' });
     expect(r.conflicts?.[0]?.reason).toMatch(/^Reverses a recorded decision: because$/);

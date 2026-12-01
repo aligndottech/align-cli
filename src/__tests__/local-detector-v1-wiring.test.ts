@@ -86,7 +86,7 @@ describe('align check under ALIGN_DETECTOR', () => {
     expect(sent).toHaveLength(1);
     for (const i of [0, 1, 2]) expect(sent[0]!.user).toContain(`Use Postgres for the queue, take ${i}`);
     expect(sent[0]!.user).toContain('SIMILAR DECISIONS:');
-    expect(result.status).toBe('conflicting');
+    expect(result.status).toBe('question');
     expect(result.conflicts).toHaveLength(1);
   });
 
@@ -112,7 +112,7 @@ describe('align check under ALIGN_DETECTOR', () => {
     const result = await client.checkAlignment('switch the queue to SQS');
     expect(sent).toHaveLength(1);
     expect(sent[0]!.system).toBe(JSON.stringify(buildV1SystemPrompt()));
-    expect(result.status).toBe('conflicting');
+    expect(result.status).toBe('question');
   });
 
   it('explicit v1: one call over every candidate, with the v1 system prompt', async () => {
@@ -122,7 +122,7 @@ describe('align check under ALIGN_DETECTOR', () => {
     const result = await client.checkAlignment('switch the queue to SQS');
     expect(sent).toHaveLength(1);
     expect(sent[0]!.system).toBe(JSON.stringify(buildV1SystemPrompt()));
-    expect(result.status).toBe('conflicting');
+    expect(result.status).toBe('question');
   });
 
   it('explicit v0: still selectable, one call per candidate, with the v0 system prompt', async () => {

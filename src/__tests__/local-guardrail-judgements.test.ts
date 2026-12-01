@@ -217,7 +217,7 @@ describe('local guardrail honours local judgements', () => {
     it('one decision dropped: the singular summary, and the other hit still blocks', async () => {
       mark({ action: 'not-a-decision', id: a });
       const r = await client.checkAlignment(diffOf('db.ts'));
-      expect(r.status).toBe('conflicting');
+      expect(r.status).toBe('question');
       expect(hitIds(r)).toEqual([b]);
       expect(r.notes?.join('\n')).toContain('"Use Postgres for persistence" was left out of this check');
       mark({ action: 'not-a-decision', id: b });
