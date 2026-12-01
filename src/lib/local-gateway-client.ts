@@ -501,7 +501,8 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
     // pushed) falls back to the CURRENT repo - that fallback is deliberately narrow: a
     // Jira ticket or Slack thread imported from inside a repo is not that repo's, and
     // widening the fallback to every platform would misattribute them.
-    const repo = repoFromSourceUrl(sourceUrl) ?? (platform === 'git' || platform === 'docs' ? await getCurrentRepo() : null);
+    const repo = repoFromSourceUrl(sourceUrl)
+      ?? (opts.repo !== undefined ? opts.repo : platform === 'git' || platform === 'docs' ? await getCurrentRepo() : null);
     // The part of a connector it came from (a Jira project, a Linear team, a Confluence space), so a repo that chose other parts does not see it.
     const scopeUnit = scopeUnitOf(platform, sourceUrl);
 
@@ -695,7 +696,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
         } else if (row.sourceUrl === null) {
           out.skipped += 1;
         } else {
-          await ingestOne(row.summary, row.platform, { titleOverride: row.title, sourceUrlOverride: row.sourceUrl, createdAt: row.decidedAt ?? undefined, classify: false, keyed,
+          await ingestOne(row.summary, row.platform, { titleOverride: row.title, sourceUrlOverride: row.sourceUrl, createdAt: row.decidedAt ?? undefined, classify: false, keyed, repo: row.repo,
             // The stored flag, passed through: a re-ingest that says nothing resets a row still waiting for its discussion.
             detailPending: pending === true }, session);
           out.embedded += 1;

@@ -35,6 +35,8 @@ export interface IngestOptions {
   keyed?: boolean;
   /** L3: the item's discussion has not been fetched yet (GitHub items-first). Stored, never inferred. */
   detailPending?: boolean;
+  /** The repo a stored row already carries, for a re-ingest run from another folder: a hosted URL still names its own repo first, and the folder it runs in is never stamped over it. */
+  repo?: string | null;
 }
 
 /** State shared by the ingests of ONE run (ingestBatch). `matrix` is the graph's embeddings,

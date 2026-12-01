@@ -28,16 +28,8 @@ import { rmDir } from './helpers/rm-dir.js';
 
 vi.setConfig({ testTimeout: process.platform === 'win32' ? 60_000 : 30_000 });
 
-const GIT_ENV_SCRUB = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'];
-
-function cleanGitEnv(): Record<string, string | undefined> {
-  const env = { ...process.env };
-  for (const key of GIT_ENV_SCRUB) delete env[key];
-  return env;
-}
-
 function git(args: string[], cwd: string): string {
-  return execFileSync('git', args, { cwd, env: cleanGitEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
 function initRepo(dir: string, remote: string | null, agentsBody: string): void {
@@ -54,13 +46,19 @@ function initRepo(dir: string, remote: string | null, agentsBody: string): void 
 describe('remoteless repo docs scoping and collision safety', () => {
   let root: string;
   let dbPath: string;
+  let savedGitEnv: Array<[string, string | undefined]>;
 
+  // The fixtures commit and the code under test runs git in this process, so a GIT_DIR or GIT_WORK_TREE
+  // inherited from a hook would aim both at the invoking repo whatever the cwd.
   beforeEach(() => {
+    savedGitEnv = Object.entries(process.env).filter(([key]) => key.startsWith('GIT_'));
+    for (const [key] of savedGitEnv) delete process.env[key];
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'align-remoteless-docs-'));
     dbPath = path.join(root, 'local.db');
   });
 
   afterEach(() => {
+    for (const [key, value] of savedGitEnv) process.env[key] = value;
     rmDir(root);
   });
 
@@ -150,8 +148,7 @@ describe('remoteless repo docs scoping and collision safety', () => {
     initRepo(mainDir, null, '# Main\n\n## Policy\n\nAlways validate inputs at the boundary.\n');
     git(['worktree', 'add', '-b', 'feature', wtDir], mainDir);
 
-    // Put both on the same branch name by switching main checkout? No, worktrees cannot share a branch,
-    // so check that the local scope segment in the URL and the stamped repo identity match!
+    // Worktrees cannot share a branch, so only the scope segment of the URL and the repo identity are compared.
     const mainDocs = await fetchDocsItems({ limit: 50, cwd: mainDir });
     const wtDocs = await fetchDocsItems({ limit: 50, cwd: wtDir });
 
@@ -226,5 +223,45 @@ describe('remoteless repo docs scoping and collision safety', () => {
     fs.mkdirSync(bareDir, { recursive: true });
     git(['init', '--bare', '-q'], bareDir);
     expect(await currentRepoIdentity({ cwd: bareDir })).toBeNull();
+  });
+
+  it('keeps the repo of a remoteless docs row when a sync from another repo finishes its unfinished ingest', async () => {
+    const repoA = path.join(root, 'repo-alpha');
+    const repoHosted = path.join(root, 'repo-hosted');
+    initRepo(repoA, null, '# Alpha\n\n## Testing\n\nAlpha requires pytest with -x and no network mocks.\n');
+    initRepo(repoHosted, 'https://github.com/example/hosted-app.git', '# Hosted\n\n## Deployment\n\nDeploy only from tagged release branches.\n');
+
+    const { items } = await fetchDocsItems({ limit: 50, cwd: repoA });
+    const importer = createLocalGatewayClient(dbPath, { cwd: repoA });
+    try {
+      await importer.ingestBatch(items, { classify: false });
+    } finally {
+      importer.close();
+    }
+
+    const raw = new DatabaseSync(dbPath);
+    let stored: Array<{ id: string; repo: string | null }>;
+    try {
+      raw.exec('UPDATE decisions SET enriched_at = NULL; DELETE FROM decision_embeddings;');
+      stored = raw.prepare('SELECT id, repo FROM decisions').all() as typeof stored;
+    } finally {
+      raw.close();
+    }
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.repo).toBe(await currentRepoIdentity({ cwd: repoA }));
+
+    const sync = createLocalGatewayClient(dbPath, { cwd: repoHosted });
+    try {
+      expect(await sync.relinkUnfinished([{ id: stored[0]!.id, keyed: false }])).toMatchObject({ embedded: 1 });
+    } finally {
+      sync.close();
+    }
+
+    const after = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      expect(after.prepare('SELECT repo FROM decisions WHERE id = ?').get(stored[0]!.id)).toEqual({ repo: stored[0]!.repo });
+    } finally {
+      after.close();
+    }
   });
 });
