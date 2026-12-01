@@ -119,6 +119,16 @@ export function isGrounded(g: Grounding): boolean {
   return plain.filter((t) => hasToken(g.decisionText, t)).length >= 2;
 }
 
+/**
+ * ALI-2170 (Tom, 30 Nov 2026): only a ratified rule with a program match may refuse. In the CLI a model's verdict is
+ * tagged `basis: 'model'` where it is produced (the local graph check, --decisions-file), and that is a question for the
+ * decision's owner, never a refusal. Everything else refuses as it did: secret shapes and co-change rules are
+ * `basis: 'program'`, and a conflict with no basis came from a gateway that already applied this rule.
+ */
+export function mayRefuse(conflict: { basis?: 'model' | 'program' }): boolean {
+  return conflict.basis !== 'model';
+}
+
 export function conflictSeverity(confidence: number, g: Grounding): 'critical' | 'warning' {
   return confidence >= CRITICAL_CONFIDENCE && isGrounded(g) ? 'critical' : 'warning';
 }

@@ -41,6 +41,7 @@ import type { ChangeSource } from '../lib/co-change-check.js';
 import type { CoChangeViolation } from '../lib/co-change.js';
 import type { FileDecision } from '../lib/decisions-file.js';
 import { intentLine } from '../lib/edit-intent-line.js';
+import { mayRefuse } from '../lib/conflict-severity.js';
 
 // The hook budget on EVERY host is <=10s (Claude Code HOOK_TIMEOUT_SECONDS, and the 10s
 // execFile timeout in the pi and OpenCode shims). Adjudication measured ~11s whenever
@@ -341,7 +342,8 @@ export function registerCheckCommand(program: Command): void {
           // LM: stdout is the machine contract (notes ride in the JSON); a person reading the CI log sees them on stderr.
           for (const note of result.notes ?? []) process.stderr.write(`${note}\n`);
           process.stdout.write(`${JSON.stringify(result)}\n`);
-          if (result.status === 'conflicting') process.exit(EXIT_CONFLICT);
+          // ALI-2170: only a conflict that may refuse fails the check; a model's verdict is a question for the owner (exit 0).
+          if (result.status === 'conflicting' && (result.conflicts ?? []).some(mayRefuse)) process.exit(EXIT_CONFLICT);
           // CI is where a silent green costs the most: a check that could not run
           // must not be indistinguishable from a check that found nothing.
           // `retrieved` joins `unknown` here: decisions came back unadjudicated, so nothing
@@ -382,11 +384,18 @@ export function registerCheckCommand(program: Command): void {
           }
         } else if (result.status === 'conflicting') {
           const conflicts = result.conflicts ?? [];
-          console.log(chalk.red(`\n  ${conflicts.length} conflict${conflicts.length > 1 ? 's' : ''} with your decision graph:\n`));
+          // ALI-2170: a model's verdict is a question for the decision's owner, never a refusal. Said as such, in yellow, and
+          // never as CRITICAL: only a program-found conflict against a ratified rule may fail this check.
+          const refusing = conflicts.some(mayRefuse);
+          console.log(refusing
+            ? chalk.red(`\n  ${conflicts.length} conflict${conflicts.length > 1 ? 's' : ''} with your decision graph:\n`)
+            : chalk.yellow(`\n  ${conflicts.length} question${conflicts.length > 1 ? 's' : ''} for the owner of your decision graph. A model's verdict is advice, not a refusal:\n`));
           for (const c of conflicts) {
-            const badge = c.severity === 'critical'
-              ? chalk.bgRed.white(' CRITICAL ')
-              : chalk.bgYellow.black(' WARNING  ');
+            const badge = !mayRefuse(c)
+              ? chalk.bgYellow.black(' QUESTION ')
+              : c.severity === 'critical'
+                ? chalk.bgRed.white(' CRITICAL ')
+                : chalk.bgYellow.black(' WARNING  ');
             console.log(`  ${badge}  ${chalk.bold(c.title)}`);
             if (c.summary) {
               const snippet = c.summary.slice(0, 160).replace(/\n/g, ' ');
@@ -416,9 +425,9 @@ export function registerCheckCommand(program: Command): void {
               console.log(chalk.dim('  (Could not record resolution - continuing)'));
             }
           }
-          const hasCritical = conflicts.some(c => c.severity === 'critical');
+          const hasCritical = conflicts.some(c => c.severity === 'critical' && mayRefuse(c));
           if (opts.hook && !hasCritical) process.exit(0);
-          process.exit(EXIT_CONFLICT);
+          process.exit(refusing ? EXIT_CONFLICT : 0);
         } else if (result.status === 'unknown') {
           // The check did not run. Never a green header, and never the
           // "no related decisions" line - the decisions may well be there, we just
@@ -1305,10 +1314,13 @@ function conflictContext(conflicts: AdvisoryConflict[], closing: string): string
     const reason = c.reason && c.reason !== 'Conflicts with an existing team decision' ? ` - ${c.reason}` : '';
     const link = decisionLinkFor(c);
     const url = link ? ` (${link})` : '';
-    return `- [${c.severity}] ${c.title}${reason}${url}`;
+    return `- [${mayRefuse(c) ? c.severity : 'question'}] ${c.title}${reason}${url}`;
   });
+  const asked = conflicts.length > 0 && conflicts.every((c) => !mayRefuse(c));
   return [
-    `Align decision graph: this change may conflict with ${conflicts.length} prior decision${conflicts.length > 1 ? 's' : ''}:`,
+    asked
+      ? `Align decision graph: a question for the owner of ${conflicts.length} prior decision${conflicts.length > 1 ? 's' : ''}, from a model's verdict (not a refusal):`
+      : `Align decision graph: this change may conflict with ${conflicts.length} prior decision${conflicts.length > 1 ? 's' : ''}:`,
     ...lines,
     closing,
   ].join('\n');
@@ -1363,7 +1375,7 @@ export function buildAdvisoryOutput(
     ? 'Reconcile with these decisions or confirm with the user before writing this change.'
     : 'Reconcile with these decisions or confirm with the user before continuing.';
   const summary = conflictContext(conflicts, closing);
-  const blocking = opts.pre && opts.blockOnCritical && conflicts.some((c) => c.severity === 'critical');
+  const blocking = opts.pre && opts.blockOnCritical && conflicts.some((c) => c.severity === 'critical' && mayRefuse(c));
 
   return renderForHost(summary, opts, blocking);
 }

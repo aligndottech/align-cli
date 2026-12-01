@@ -312,6 +312,12 @@ export interface AlignmentResult {
     severity: 'warning' | 'critical';
     /** LM, local only: this person marked this decision a false alarm once, for another set of files. */
     note?: string;
+    /**
+     * ALI-2170: what found this conflict. 'model' is a model's verdict, which never refuses: it is a question for the
+     * decision's owner. 'program' is a deterministic rule (a secret shape, a co-change rule). Absent means a gateway that
+     * already decided (it only returns program-found refusals) or one that predates the field, and refuses as before.
+     */
+    basis?: 'model' | 'program';
   }>;
   /** LM, local only: what this person's marks did to the result (a hit hidden, a hit annotated). */
   notes?: string[];

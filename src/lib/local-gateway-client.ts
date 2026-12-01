@@ -1110,6 +1110,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
             ? `Reverses a recorded decision: ${t.reason ?? 'this change replaces it'}`
             : t.reason ?? 'Conflicts with an existing decision in your local graph',
           severity: conflictSeverity(t.confidence, { decisionText: t.decisionText, changeText: diff, evidence: t.evidence }),
+          basis: 'model' as const, // ALI-2170: a model's verdict is a question for the owner, never a refusal
         }));
       // LM: this person's false-alarm marks hide a hit for exactly this set of files, or annotate it.
       const files = filesFromDiff(diff);

@@ -180,6 +180,7 @@ function conflictFor(h: SecretHit): NonNullable<AlignmentResult['conflicts']>[nu
     summary: 'Detected from the shape of the added text, not from a decision in your graph. The value is not shown.',
     reason: `${shownPath(h.file)} line ${h.line} adds what looks like a ${h.kind}. Remove it and rotate it if it was ever real; committing a credential is never aligned.`,
     severity: 'critical',
+    basis: 'program' as const, // ALI-2170: a shape a program found
   };
 }
 
