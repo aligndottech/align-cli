@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { CanonicalSession, SessionAdapter, SessionToolCall, SessionTurn } from '../types.js';
+import { createWorkspaceMatcher } from '../workspace-match.js';
 
 /** opencode stores every session in one shared SQLite database, so a "session file" here is
  *  a composite `<dbPath>#<sessionId>` identifier rather than a real file - the split point
@@ -17,10 +18,13 @@ export function locateSessionFilesUnder(dbPath: string, cwd: string): string[] {
   if (!existsSync(dbPath)) return [];
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
+    const matcher = createWorkspaceMatcher(cwd);
     const rows = db.prepare(
-      'SELECT id FROM session WHERE directory = ? ORDER BY time_created DESC',
-    ).all(cwd) as Array<{ id: string }>;
-    return rows.map(r => `${dbPath}#${r.id}`);
+      'SELECT id, directory FROM session ORDER BY time_created DESC',
+    ).all() as Array<{ id: string; directory: string | null }>;
+    return rows
+      .filter(r => matcher.matches(r.directory))
+      .map(r => `${dbPath}#${r.id}`);
   } finally {
     db.close();
   }

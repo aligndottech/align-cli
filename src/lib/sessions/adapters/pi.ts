@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { findFilesRecursive, firstNonBlankLine, sortByMtimeDesc } from '../fs-scan.js';
 import type { CanonicalSession, SessionAdapter, SessionToolCall, SessionTurn } from '../types.js';
+import { createWorkspaceMatcher } from '../workspace-match.js';
 
 interface PiLine {
   type?: string;
@@ -35,7 +36,8 @@ function peekCwd(filePath: string): string | null {
 
 export function locateSessionFilesUnder(sessionsRoot: string, cwd: string): string[] {
   const files = findFilesRecursive(sessionsRoot, /\.jsonl$/);
-  return sortByMtimeDesc(files.filter(f => peekCwd(f) === cwd));
+  const matcher = createWorkspaceMatcher(cwd);
+  return sortByMtimeDesc(files.filter(f => matcher.matches(peekCwd(f))));
 }
 
 function extractText(content: unknown): { text: string; toolCalls: SessionToolCall[] } {

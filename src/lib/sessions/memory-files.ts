@@ -38,9 +38,10 @@
  */
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { findFilesRecursive, sortByMtimeDesc } from './fs-scan.js';
 import { claudeCodeAdapter } from './adapters/claude-code.js';
+import { canonicalPath } from './workspace-match.js';
 
 /** The four kinds Claude Code records, verbatim from the documentation. */
 export const MEMORY_TYPES = ['user', 'feedback', 'project', 'reference'] as const;
@@ -89,6 +90,24 @@ export interface MemoryDecisionCandidate {
 }
 
 /**
+ * Resolves a Claude Code transcript path back to its `<projectsRoot>/<slug>` project directory.
+ * Subagent transcripts sit at `<projectsRoot>/<slug>/<sessionId>/subagents/agent-*.jsonl`, so
+ * `dirname(file)` alone would look for `.../subagents/memory` instead of `<slug>/memory`.
+ */
+export function projectDirForClaudeSession(sessionFile: string, projectsRoot: string): string {
+  const fromRoot = (root: string, file: string): string | null => {
+    const rel = relative(root, file);
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+    const parts = rel.split(sep);
+    if (parts.length < 2 || !parts[0]) return null;
+    return join(root, parts[0]);
+  };
+  return fromRoot(projectsRoot, sessionFile)
+    ?? fromRoot(canonicalPath(projectsRoot), canonicalPath(sessionFile))
+    ?? dirname(sessionFile);
+}
+
+/**
  * Where this project's memory directory is, if anywhere.
  *
  * Resolution order, and the reason for it:
@@ -99,9 +118,8 @@ export interface MemoryDecisionCandidate {
  * 2. Otherwise, the `memory/` sibling of this project's Claude Code session files. The docs
  *    say `<project>` is derived from the git repository, and the exact slug encoding is not
  *    documented - so rather than guess at it, this reuses the cwd matching session import already
- *    proved (each session file records its own `cwd`) and takes the directory those files
- *    sit in. That is correct for worktrees and subdirectories for free, because they share
- *    one project directory.
+ *    proved (each session file records its own `cwd`) and takes the project directory those files
+ *    sit under. That is correct for worktrees, subdirectories, and subagent transcripts.
  *
  * Returns [] when the agent has never run here, which is the normal case and not an error.
  */
@@ -109,10 +127,18 @@ export function locateMemoryDirs(cwd: string): string[] {
   const configured = readAutoMemoryDirectory();
   if (configured) return [configured];
 
+  const projectsRoot = join(homedir(), '.claude', 'projects');
   const sessionFiles = claudeCodeAdapter.locateSessionFiles(cwd);
-  const dirs = new Set<string>();
-  for (const file of sessionFiles) dirs.add(join(dirname(file), 'memory'));
-  return [...dirs];
+  const dirs: string[] = [];
+  const seen = new Set<string>();
+  for (const file of sessionFiles) {
+    const memDir = join(projectDirForClaudeSession(file, projectsRoot), 'memory');
+    const key = canonicalPath(memDir);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    dirs.push(memDir);
+  }
+  return dirs;
 }
 
 /** Memory topic files for this project, newest first. `MEMORY.md` is excluded: it is an index
