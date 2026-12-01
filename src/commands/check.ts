@@ -566,11 +566,6 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
       }
     }
 
-    // Untracked gitignored files (build outputs, scratch scripts, local .env without secrets)
-    // do not belong in commit history, so checking them against repo decisions only adds noise.
-    // Runs after the secret scan so credentials written into `.env` are still denied first.
-    if (pre && context && (await isUntrackedGitignored(context))) process.exit(0);
-
     // A RATIFIED deterministic rule stops the FIRST attempt, inline. The pure
     // matcher runs first and costs nothing; the tenant's rules are fetched only when it hits,
     // so an ordinary edit pays no request. No ratified rule, an unreadable answer or local
@@ -641,6 +636,11 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
         }
       }
     }
+
+    // Untracked gitignored files (build outputs, scratch scripts, local .env without secrets)
+    // do not belong in commit history, so checking them against repo decisions only adds noise.
+    // Below every deny above: a secret, a ratified rule or a stored critical verdict still stops the edit.
+    if (pre && context && (await isUntrackedGitignored(context))) process.exit(0);
 
     // Retrieval comes first and is what the hook always has to give: it is fast and it names
     // the subject. A verdict (`depth: 'full'`, adjudicated) is requested only AFTER retrieval

@@ -14,14 +14,20 @@ import { rmDir } from './helpers/rm-dir.js';
  * tracked files even if a `.gitignore` pattern matches them.
  */
 const mockCheckAlignment = vi.fn();
+const mockGetStarterRules = vi.fn();
 const mockPayload = vi.fn();
+let envName = 'local';
 vi.mock('../lib/hook-payload.js', () => ({ readHookPayload: () => Promise.resolve(mockPayload()) }));
 vi.mock('../lib/setup-state.js', () => ({ isAlignSetUp: () => true }));
 vi.mock('../lib/config.js', () => ({
-  createConfigStore: vi.fn(() => ({ getEnvironment: vi.fn(() => ({ mode: 'local-embedded' })) })),
+  createConfigStore: vi.fn(() => ({
+    getEnvironment: vi.fn(() => (envName === 'local' ? { mode: 'local-embedded' } : { gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode: 'auth' })),
+  })),
 }));
-vi.mock('../lib/resolve-env.js', () => ({ resolveEnv: vi.fn(() => 'local') }));
-vi.mock('../lib/gateway-client.js', () => ({ createGatewayClient: vi.fn(() => ({ checkAlignment: mockCheckAlignment })) }));
+vi.mock('../lib/resolve-env.js', () => ({ resolveEnv: vi.fn(() => envName) }));
+vi.mock('../lib/gateway-client.js', () => ({
+  createGatewayClient: vi.fn(() => ({ checkAlignment: mockCheckAlignment, getStarterRules: mockGetStarterRules })),
+}));
 vi.mock('../lib/agent-use-telemetry.js', () => ({ recordAgentUse: vi.fn(() => Promise.resolve()) }));
 vi.mock('../lib/advisory-dedup.js', () => ({ dedupScope: (cwd: string) => cwd, recentlySurfaced: () => new Set<string>(), markSurfaced: vi.fn() }));
 
@@ -123,6 +129,8 @@ async function preEdit(cwd: string, filePath: string, content = 'Store sessions 
 describe('the pre-edit hook skips untracked gitignored files while preserving secret and tracked checks', () => {
   beforeEach(() => {
     delete process.env.ALIGN_RULES_ACK;
+    envName = 'local';
+    mockGetStarterRules.mockReset();
     mockCheckAlignment.mockReset();
     mockCheckAlignment.mockResolvedValue({
       status: 'retrieved',
@@ -205,6 +213,18 @@ describe('the pre-edit hook skips untracked gitignored files while preserving se
 
     const harmlessOut = await preEdit(repo, '.env', 'PORT=3000\n');
     expect(harmlessOut).toBe('');
+    expect(mockCheckAlignment).not.toHaveBeenCalled();
+  });
+
+  it('still denies a ratified deterministic rule hit written to an untracked gitignored file', async () => {
+    envName = 'prod';
+    mockGetStarterRules.mockResolvedValue([
+      { id: 'customer-data-in-tickets', version: 1, statement: 'No customer data in files', rationale: 'r', matchers: ['deterministic'], status: 'accepted', decisionId: 'd9' },
+    ]);
+    const out = await preEdit(repo, 'build/scratch/export.csv', 'name,email\nJane,jane.doe@acme-corp.io\n');
+    expect(out).toContain('"block":true');
+    expect(out).toContain('No customer data in files');
+    expect(out).not.toContain('jane.doe@acme-corp.io');
     expect(mockCheckAlignment).not.toHaveBeenCalled();
   });
 
