@@ -1124,12 +1124,14 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // A candidate we retrieved but could not classify is exactly the case
       // where we do not know - it could be the conflict. Reporting `aligned` there is
       // a fail-open, and an agent reads `aligned` as permission to proceed. A conflict
-      // we DID find still wins: it is strictly more actionable than "unknown".
+      // that may REFUSE still wins: it is strictly more actionable than "unknown". A model's
+      // `question` does not refuse, so it must not hide an unchecked candidate (CI would exit 0
+      // over a decision nobody checked): that check is incomplete, and falls through to `unknown`.
       const unclassified = typed.find(t => !t.typed);
       const confidence = Math.max(...typed.map(t => t.confidence));
+      const status = conflicts.length ? statusForConflicts(conflicts) : undefined;
 
-      if (conflicts.length) {
-        const status = statusForConflicts(conflicts);
+      if (status && !(status === 'question' && unclassified)) {
         return {
           status,
           confidence,

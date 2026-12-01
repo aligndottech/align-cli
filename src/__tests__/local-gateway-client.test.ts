@@ -440,10 +440,10 @@ describe('local-gateway-client', () => {
     expect(result.conflicts![0].severity).toBe('critical');
   });
 
-  // Second example for the aggregation rule: a found conflict is still worth
-  // surfacing even when a sibling candidate could not be typed. `conflicting` is
-  // strictly more actionable than `unknown`, so it wins.
-  it('checkAlignment reports "conflicting" when one candidate conflicts and another is unclassified', async () => {
+  // A model's conflict is a question, and a question never refuses, so it must not hide a candidate
+  // that was never checked: `align check --ci` would exit 0 over an unchecked decision. The incomplete
+  // check is `unknown`. (A complete model-only check stays `question`: the test above.)
+  it('checkAlignment reports "unknown", not "question", when one candidate conflicts and another is unclassified', async () => {
     vi.mocked(cosineSimilarity).mockReturnValue(0.6);
     vi.mocked(classifyRelationship)
       .mockResolvedValueOnce({ ok: false, reason: 'classifier_error' })
@@ -453,8 +453,10 @@ describe('local-gateway-client', () => {
       { source_url: 'https://slack.com/b', platform: 'slack', raw_text: 'Cache with Redis', title: 'Cache with Redis' },
     ]);
     const result = await client.checkAlignment('migrate the database to Postgres');
-    expect(result.status).toBe('question');
-    expect(result.conflicts).toHaveLength(1);
+    expect(result.status).toBe('unknown');
+    expect(result.reason).toBe('classifier_error');
+    // The decision the model flagged is still named, so nothing it found is lost.
+    expect(result.relevant_decisions!.map(d => d.title)).toContain('Cache with Redis');
   });
 
   it('checkDrift returns score for a known decision', async () => {
