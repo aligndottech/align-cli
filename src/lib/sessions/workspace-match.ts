@@ -64,6 +64,16 @@ function isSameOrSubdir(candidate: string, root: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+function nearestExistingAncestor(target: string): string {
+  let cur = target;
+  while (!existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) return cur;
+    cur = parent;
+  }
+  return cur;
+}
+
 interface GitMarker {
   markerPath: string;
   isFile: boolean;
@@ -181,9 +191,10 @@ export function createWorkspaceMatcher(targetCwd: string): WorkspaceMatcher {
 
   const matchesInGit = (candidateCanonical: string, gitCtx: GitWorkspaceContext): boolean => {
     const insideKnownRoot = gitCtx.checkoutRoots.some((root) => isSameOrSubdir(candidateCanonical, root));
-    if (!existsSync(candidateCanonical)) return insideKnownRoot;
+    // A deleted folder is judged by the git identity of its nearest existing ancestor.
+    const probe = nearestExistingAncestor(candidateCanonical);
 
-    const marker = findNearestGitMarker(candidateCanonical);
+    const marker = findNearestGitMarker(probe);
     if (!marker) {
       // No `.git` ancestor: covers `core.worktree` checkouts that carry no `.git` file inside.
       return insideKnownRoot;
@@ -191,8 +202,8 @@ export function createWorkspaceMatcher(targetCwd: string): WorkspaceMatcher {
 
     if (!marker.isFile && !existsSync(path.join(marker.markerPath, 'commondir'))) {
       if (marker.markerPath !== gitCtx.commonGitDir) return false;
-      if (insideKnownRoot && !isSameOrSubdir(candidateCanonical, marker.markerPath)) return true;
-      return liveWorktreeCommonGitDir(candidateCanonical) === gitCtx.commonGitDir;
+      if (insideKnownRoot && !isSameOrSubdir(probe, marker.markerPath)) return true;
+      return liveWorktreeCommonGitDir(probe) === gitCtx.commonGitDir;
     }
 
     let common = gitfileCommonCache.get(marker.markerPath);

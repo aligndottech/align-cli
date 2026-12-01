@@ -159,6 +159,8 @@ describe('all 4 session adapters match worktrees, subdirectories, pruned in-repo
       { id: 'wt-b-subdir', cwd: worktreeBSubdir, expected: true },
       { id: 'pruned-in-repo', cwd: prunedInRepoWt, expected: true },
       { id: 'deleted-subdir', cwd: deletedSubdir, expected: true },
+      { id: 'wt-a-deleted-subdir', cwd: path.join(worktreeA, 'removed'), expected: true },
+      { id: 'nested-other-deleted-subdir', cwd: path.join(nestedOtherRepo, 'removed'), expected: false },
       { id: 'sibling-prefix', cwd: siblingPrefixRepo, expected: false },
       { id: 'sibling-prefix-gone', cwd: prefixNonExistent, expected: false },
       { id: 'nested-other-repo', cwd: nestedOtherRepo, expected: false },
