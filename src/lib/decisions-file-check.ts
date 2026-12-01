@@ -99,11 +99,14 @@ export async function judgeAgainstDecisionsFile(
         ? `Reverses a recorded decision: ${rel!.reason ?? 'this change replaces it'}`
         : rel!.reason ?? `Conflicts with a decision in ${opts.file}`,
       severity: conflictSeverity(rel!.confidence, { decisionText: c.summary, changeText: diff, evidence: rel!.evidence }),
-      basis: 'model' as const, // 
+      basis: 'model' as const, // a model's verdict: a question for the owner, never a refusal
     }));
   const confidence = Math.max(0, ...typed.map(({ rel }) => rel?.confidence ?? 0));
+  const failed = typed.find(({ outcome }) => !outcome?.ok);
 
-  if (conflicts.length) {
+  // A question does not refuse, so it must not hide a decision that was cut or not classified:
+  // that check is incomplete, and falls through to `unknown` below.
+  if (conflicts.length && !((cut || failed) && statusForConflicts(conflicts) === 'question')) {
     return {
       status: statusForConflicts(conflicts), // a model's verdict is a question, never a refusal
       confidence,
@@ -124,7 +127,6 @@ export async function judgeAgainstDecisionsFile(
     };
   }
 
-  const failed = typed.find(({ outcome }) => !outcome?.ok);
   if (failed) {
     const o = failed.outcome;
     const reason = o && !o.ok ? o.reason : 'classifier_error';
