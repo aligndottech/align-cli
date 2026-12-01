@@ -176,8 +176,9 @@ search needs no key, because the agent does the reading.
 ## Teams
 
 Team graphs are by invitation: your admin sends a link, and you run `align join`. Already have a
-team graph? Run `align login`, then `align`. Starting a new one is by call for now: [book 30 minutes](https://align.tech/demo?ref=cli). A personal
-email doesn't get a cloud graph, so solo use is the local graph.
+team graph? Run `align login`, then `align`. Starting a new one is by call for now:
+[book 30 minutes](https://align.tech/demo?ref=cli). A personal email doesn't get a cloud graph, so
+solo use is the local graph.
 [Joining your team](docs/join-your-team.md).
 
 ## Does it work

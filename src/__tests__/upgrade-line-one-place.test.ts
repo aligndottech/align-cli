@@ -4,10 +4,10 @@
  * pricing link, which is a second writer of one fact.
  */
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BOOK_CALL_URL, TEAM_SIGNUP_URL } from '../lib/team-cta.js';
+import { BOOK_CALL_URL } from '../lib/team-cta.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (rel: string): string => readFileSync(join(here, '..', rel), 'utf8');
@@ -24,9 +24,21 @@ describe('one place for the upgrade line', () => {
   }
 
   it('the README Teams section links the same booking URL the CLI prints', () => {
-    const teams = readme.slice(readme.indexOf('## Teams'), readme.indexOf('## Does it work'));
+    const start = readme.indexOf('## Teams');
+    const end = readme.indexOf('\n## ', start + 1);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const teams = readme.slice(start, end);
     expect(teams).toContain(BOOK_CALL_URL);
     expect(teams).not.toMatch(/align\.tech\/pricing/);
-    expect(TEAM_SIGNUP_URL).toBeTruthy();
+  });
+
+  it('no source file other than team-cta prints a pricing link', () => {
+    const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? (e.name === '__tests__' ? [] : walk(join(dir, e.name))) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []);
+    const files = walk(join(here, '..'));
+    expect(files.length).toBeGreaterThan(50);
+    const offenders = files.filter((f) => !f.endsWith('team-cta.ts') && /align\.tech\/pricing/.test(readFileSync(f, 'utf8')));
+    expect(offenders.map((f) => f.slice(f.indexOf('src/')))).toEqual([]);
   });
 });
