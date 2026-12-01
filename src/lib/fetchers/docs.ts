@@ -2,6 +2,8 @@ import { stripLeadingHtmlComments } from './strip-leading-comments.js';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { buildBlobUrl, getCurrentBranch, getRemoteUrl, getRepoRoot } from '../git.js';
+import { repoWebBase } from '../remote-url.js';
+import { localBlobScope } from '../repo-identity.js';
 import { adrDecisionDate, GIT_CONCURRENCY, isShallowRepo, mapLimit } from './adr-date.js';
 import { ALIGN_NUDGE_END, ALIGN_NUDGE_START } from '../agent-rules.js';
 import { ALIGN_IMPORT_LINE, isGeneratedDecisionsFile } from '../decisions-context.js';
@@ -256,12 +258,12 @@ function adrScopeNote(read: AdrRead, kept: readonly AdrFile[]): string | undefin
   return parts.length > 0 ? parts.join('; ') : undefined;
 }
 
-async function adrItem(repoRoot: string, useGit: boolean, relPath: string, content: string, remoteUrl: string | null, branch: string): Promise<PersonalImportItem> {
+async function adrItem(repoRoot: string, useGit: boolean, relPath: string, content: string, remoteUrl: string | null, branch: string, localScope: string | null): Promise<PersonalImportItem> {
   const decided = await adrDecisionDate(repoRoot, relPath, content, useGit);
   // ADR rows only: in an agent-rules file a leading comment can be the instruction, so section rows keep theirs.
   const text = stripLeadingHtmlComments(content);
   return {
-    source_url: buildBlobUrl(remoteUrl, branch, relPath),
+    source_url: buildBlobUrl(remoteUrl, branch, relPath, localScope),
     platform: 'docs',
     raw_text: text,
     title: firstHeading(text) ?? humanizeFilename(relPath),
@@ -309,6 +311,7 @@ async function readAgentRulesItems(
   repoRoot: string,
   remoteUrl: string | null,
   branch: string,
+  localScope: string | null,
 ): Promise<{ items: PersonalImportItem[]; droppedShort: number; droppedRelease: number; droppedRules: Array<{ section: string; count: number }> }> {
   const items: PersonalImportItem[] = [];
   // Headed sections the length floor dropped, so the capture report can name
@@ -372,7 +375,7 @@ async function readAgentRulesItems(
         // wording stays in the graph; the importer cannot tell a reword from a new rule).
         if (list.overflow.length > 0) droppedRules.push({ section: section.heading!, count: list.overflow.length });
         const seenKeys = new Map<string, number>();
-        const base = `${buildBlobUrl(remoteUrl, branch, file)}${anchor}`;
+        const base = `${buildBlobUrl(remoteUrl, branch, file, localScope)}${anchor}`;
         for (const rule of list.rules) {
           const slug = slugify(rule.text).slice(0, 60).replace(/-+$/, '');
           const hash = createHash('sha1').update(rule.text).digest('hex').slice(0, 8);
@@ -401,7 +404,7 @@ async function readAgentRulesItems(
         continue;
       }
       items.push({
-        source_url: `${buildBlobUrl(remoteUrl, branch, file)}${anchor}`,
+        source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}${anchor}`,
         platform: 'docs',
         raw_text: section.body,
         title,
@@ -430,6 +433,7 @@ async function readConventionItems(
   repoRoot: string,
   remoteUrl: string | null,
   branch: string,
+  localScope: string | null,
 ): Promise<{ items: DocsItem[]; droppedNonRule: number; droppedShort: number }> {
   const items: DocsItem[] = [];
   let droppedNonRule = 0;
@@ -458,7 +462,7 @@ async function readConventionItems(
         seenSlugs.set(slug, seen + 1);
         const rule = await inferCoChangeRule(body, repoRoot);
         items.push({
-          source_url: `${buildBlobUrl(remoteUrl, branch, file)}#${slug}${seen > 0 ? `-${seen + 1}` : ''}`,
+          source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}#${slug}${seen > 0 ? `-${seen + 1}` : ''}`,
           platform: 'docs',
           raw_text: body,
           title: section.heading,
@@ -473,7 +477,7 @@ async function readConventionItems(
 /** Decision log files (docs-decision-log.ts): one item per entry, anchored on the entry's id so a
  *  re-import updates it. Status (retired, superseded) stays in raw_text: PersonalImportItem has no
  *  status field, and the ingest relationship analysis reads it from the text. */
-async function readDecisionLogItems(repoRoot: string, remoteUrl: string | null, branch: string): Promise<DocsItem[]> {
+async function readDecisionLogItems(repoRoot: string, remoteUrl: string | null, branch: string, localScope: string | null): Promise<DocsItem[]> {
   const items: DocsItem[] = [];
   for (const file of await findDecisionLogFiles(repoRoot)) {
     const seen = new Map<string, number>();
@@ -486,7 +490,7 @@ async function readDecisionLogItems(repoRoot: string, remoteUrl: string | null, 
       seen.set(slug, n + 1);
       const created = entryDate(entry.text);
       items.push({
-        source_url: `${buildBlobUrl(remoteUrl, branch, file)}#${slug}${n > 0 ? `-${n + 1}` : ''}`,
+        source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}#${slug}${n > 0 ? `-${n + 1}` : ''}`,
         platform: 'docs',
         raw_text: entry.text,
         title: entry.title,
@@ -518,6 +522,7 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
     getCurrentBranch(gitOpts).catch(() => 'main'),
     readAdrFiles(repoRoot, opts.extraDocsPaths),
   ]);
+  const localScope = repoWebBase(remoteUrl) ? null : await localBlobScope(gitOpts);
 
   const adrFiles = adrRead.files;
   const keptAdrFiles = adrFiles.slice(0, opts.limit);
@@ -526,7 +531,7 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
   // Once per import: a shallow clone's history says nothing true about when an ADR was added.
   const useGit = !(await isShallowRepo(repoRoot));
   const adrItems = await mapLimit(keptAdrFiles, GIT_CONCURRENCY, ({ relPath, content }) =>
-    adrItem(repoRoot, useGit, relPath, content, remoteUrl, branch));
+    adrItem(repoRoot, useGit, relPath, content, remoteUrl, branch, localScope));
 
   // ADRs alone already fill the limit: reading and stripping CLAUDE.md/AGENTS.md would be
   // work whose result gets sliced away, so skip it rather than doing it and throwing it out.
@@ -535,9 +540,9 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
   // limit was already full, so something may have been left out and nobody counted it.
   if (remaining <= 0) return { items: adrItems, scanned: adrFiles.length, capped: true, droppedShort: 0, droppedNonRule: 0, droppedRules: [], ...discovery };
 
-  const { items: agentRulesItems, droppedShort, droppedRelease, droppedRules } = await readAgentRulesItems(repoRoot, remoteUrl, branch);
-  const conventions = await readConventionItems(repoRoot, remoteUrl, branch);
-  const logItems = await readDecisionLogItems(repoRoot, remoteUrl, branch);
+  const { items: agentRulesItems, droppedShort, droppedRelease, droppedRules } = await readAgentRulesItems(repoRoot, remoteUrl, branch, localScope);
+  const conventions = await readConventionItems(repoRoot, remoteUrl, branch, localScope);
+  const logItems = await readDecisionLogItems(repoRoot, remoteUrl, branch, localScope);
   const candidates = adrFiles.length + agentRulesItems.length + conventions.items.length + logItems.length;
   return {
     items: [...adrItems, ...agentRulesItems, ...conventions.items, ...logItems].slice(0, opts.limit),

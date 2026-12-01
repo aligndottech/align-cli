@@ -5,7 +5,10 @@
  * commits too. This module is the one place identity is computed, so a decision's
  * import-time stamp and a `--repo <name>` filter can never drift apart.
  */
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
 import { CORE_BARE_ARGS, getRemoteUrl, getRepoRoot, GIT_DIRS_ARGS, gitOutput, isGitRepo } from './git.js';
 import { repoWebBase } from './remote-url.js';
 
@@ -98,6 +101,32 @@ export async function currentRepoIdentity(opts: { cwd?: string } = {}): Promise<
   const fromRemote = repoFromRemoteUrl(remote);
   if (fromRemote) return fromRemote;
   return mainRootOfLinkedWorktree(await gitOutput(GIT_DIRS_ARGS, opts), await gitOutput(CORE_BARE_ARGS, opts)) ?? getRepoRoot(opts);
+}
+
+/**
+ * Deterministic, path-free scope token for a remoteless repository's `git://blob/...` URLs.
+ * Hashes the canonical main checkout root (matching `currentRepoIdentity` for linked worktrees
+ * and symlinks) so two remoteless repos never collide on `(source_url, title)` and local
+ * filesystem paths never leak into `source_url`. Returns null outside a git repo or in a bare repo.
+ */
+export async function localBlobScope(opts: { cwd?: string } = {}): Promise<string | null> {
+  const mainRoot = mainRootOfLinkedWorktree(
+    await gitOutput(GIT_DIRS_ARGS, opts),
+    await gitOutput(CORE_BARE_ARGS, opts),
+  );
+  const raw = mainRoot ?? (await getRepoRoot(opts));
+  if (!raw || !path.isAbsolute(raw)) return null;
+  let canonical: string;
+  try {
+    const real = await realpath(raw);
+    if (!(await stat(real)).isDirectory()) return null;
+    canonical = real;
+  } catch {
+    return null;
+  }
+  let normalized = canonical.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (process.platform === 'win32') normalized = normalized.replace(/^[A-Z]:/, (m) => m.toLowerCase());
+  return `local-${createHash('sha256').update(normalized).digest('hex').slice(0, 12)}`;
 }
 
 const SHARED_DOT_GIT = '/.git';

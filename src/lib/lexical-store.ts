@@ -50,13 +50,15 @@ export interface LexicalStore {
   /** Ranked ids for weighted query terms (term -> weight), best first. Ties break on id in code units. */
   search(terms: ReadonlyMap<string, number>, limit: number): Array<{ id: string; score: number }>;
   /**
-   * The same ranking, read from the index as the last `search` left it. It builds nothing, writes nothing
+   * The same ranking, read from the index as the last `search` or `refresh` left it. It builds nothing, writes nothing
    * and takes no write lock, so a caller with a deadline (the edit hook) can afford it: on a 4,849-row graph
    * `search` in a new process costs about 220 ms of CPU to compare every row with its signature, and 3 s to
    * build an index that is not there, against 7 ms to read the stored one. A row imported since the last
-   * `search` has no terms here and is not ranked; a graph that was never searched returns nothing.
+   * refresh has no terms here and is not ranked; a graph that was never indexed returns nothing.
    */
   searchStored(terms: ReadonlyMap<string, number>, limit: number): Array<{ id: string; score: number }>;
+  /** Bring `lex_doc` and `lex_term` in line with current git and docs rows incrementally. */
+  refresh(): void;
 }
 
 export function createLexicalStore(db: DatabaseSync): LexicalStore {
@@ -127,7 +129,7 @@ export function createLexicalStore(db: DatabaseSync): LexicalStore {
         key = stamp();
         db.exec('COMMIT');
       } catch (err) {
-        db.exec('ROLLBACK');
+        if (db.isTransaction) db.exec('ROLLBACK');
         throw err;
       }
     }
@@ -168,6 +170,9 @@ export function createLexicalStore(db: DatabaseSync): LexicalStore {
       let total = 0;
       for (const r of rows) { docs.set(r.num, { id: r.decision_id, len: r.len }); total += r.len; }
       return rank({ n: docs.size, avgLen: docs.size ? total / docs.size : 0, docs }, terms, limit);
+    },
+    refresh() {
+      if (!state || state.key !== stamp()) state = refresh();
     },
   };
 }

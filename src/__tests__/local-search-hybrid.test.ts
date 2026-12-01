@@ -134,7 +134,7 @@ describe('local search on git commits: dense and lexical rankings fused', () => 
     // A graph whose lexical tables are blocked by a view of the same name: the search must still answer.
     const { DatabaseSync } = await import('node:sqlite');
     const raw = new DatabaseSync(path.join(dir, 'g.db'));
-    raw.exec('CREATE VIEW lex_doc AS SELECT 1 AS decision_id');
+    raw.exec('DROP TABLE IF EXISTS lex_term; DROP TABLE IF EXISTS lex_doc; CREATE VIEW lex_doc AS SELECT 1 AS decision_id');
     raw.close();
     const { results } = await client.searchDecisions('why did we switch to zorblax-match', 4, undefined, { all: true });
     expect(order(results)).toEqual(['a', 'b', 'c', 'd']);

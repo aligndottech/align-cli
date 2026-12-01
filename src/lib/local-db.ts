@@ -78,6 +78,50 @@ export interface DbStats {
 
 export { SCHEMA_VERSION } from './local-db-migrate.js';
 
+/** Matches a lowercase or mixed-case UUID prefix of at least 7 characters (the length printed in `(later: <id>)` tags). */
+const UUID_PREFIX_RE = /^[0-9a-f-]{7,36}$/i;
+
+/** Thrown when a short decision id prefix matches more than one row in the local graph. */
+export class AmbiguousDecisionIdError extends Error {
+  readonly prefix: string;
+  readonly matches: string[];
+
+  constructor(prefix: string, matches: string[]) {
+    super(
+      `Decision id prefix "${prefix}" is ambiguous (matches multiple decisions, including ${matches[0]} and ${matches[1]}). Use a longer prefix or the full id.`,
+    );
+    this.name = 'AmbiguousDecisionIdError';
+    this.prefix = prefix;
+    this.matches = matches;
+  }
+}
+
+/**
+ * Resolves a UUID prefix (>= 7 chars) after an exact lookup misses. Uses a B-tree range seek on
+ * the PRIMARY KEY (`id >= lower AND id < upper LIMIT 2`) so lookup is O(log N) with zero LIKE wildcard risk.
+ */
+function resolvePrefixDecisionId(db: DatabaseSync, id: string): string | null {
+  if (!UUID_PREFIX_RE.test(id)) return null;
+  const lower = id.toLowerCase();
+  if (lower.length === 36) {
+    if (lower === id) return null;
+    const hit = db.prepare('SELECT id FROM decisions WHERE id = ?').get(lower) as { id: string } | undefined;
+    return hit?.id ?? null;
+  }
+  const upper = lower.slice(0, -1) + String.fromCharCode(lower.charCodeAt(lower.length - 1) + 1);
+  const hits = db.prepare('SELECT id FROM decisions WHERE id >= ? AND id < ? ORDER BY id LIMIT 2').all(lower, upper) as Array<{ id: string }>;
+  if (hits.length === 0) return null;
+  if (hits.length > 1) throw new AmbiguousDecisionIdError(id, hits.map((h) => h.id));
+  return hits[0]!.id;
+}
+
+/** Resolves an exact id or unambiguous >= 7-char UUID prefix to the stored canonical decision id, or null. */
+export function resolveDecisionIdOnDb(db: DatabaseSync, id: string): string | null {
+  const exact = db.prepare('SELECT id FROM decisions WHERE id = ?').get(id) as { id: string } | undefined;
+  if (exact) return exact.id;
+  return resolvePrefixDecisionId(db, id);
+}
+
 /**
  * A source timestamp as this database stores it - ISO-8601 Z - or null.
  *
@@ -493,10 +537,20 @@ export function createLocalDb(dbPath: string) {
         .filter(r => !/^merge (?:pull request|branch)\b/im.test(r.summary));
     },
 
+    resolveDecisionId(id: string): string | null {
+      return resolveDecisionIdOnDb(db, id);
+    },
+
     getDecisionById(id: string): DecisionRow | null {
+      const exact = db.prepare(
+        `SELECT ${DECISION_COLUMNS} FROM decisions WHERE id = ?`
+      ).get(id) as unknown as DecisionRow | undefined;
+      if (exact) return exact;
+      const resolved = resolvePrefixDecisionId(db, id);
+      if (!resolved) return null;
       return (db.prepare(
         `SELECT ${DECISION_COLUMNS} FROM decisions WHERE id = ?`
-      ).get(id) as unknown as DecisionRow | null) ?? null;
+      ).get(resolved) as unknown as DecisionRow | undefined) ?? null;
     },
 
     /**
@@ -601,21 +655,18 @@ export function createLocalDb(dbPath: string) {
       return row.n;
     },
 
-    /** Whether any repo-docs row (an ADR, a CLAUDE.md section) came from this repo. Docs rows
-     *  carry no repo stamp, because a blob URL is not a commit/pull/issue URL, so this reads
-     *  the URL the docs importer builds: <host>/<owner>/<repo>/blob/... on GitHub and
-     *  <host>/<owner>/<repo>/-/blob/... on GitLab. The slashes on both sides keep `o/r` from
-     *  matching `xo/r` or `o/r2`; `_` and `%` are escaped because LIKE reads them as wildcards.
-     *  A repo with no hosted remote writes git://blob/... URLs that name no repo, so the answer
-     *  there is no, and its docs are re-read (a few files, idempotent). Case-insensitive, as
-     *  repo identities are. */
+    /** Whether any repo-docs row (an ADR, a CLAUDE.md section) came from this repo. Checks the
+     *  stored `repo` stamp (covering both hosted and remoteless repos) alongside the hosted blob
+     *  URL fallback for rows imported before docs carried a repo stamp. `_` and `%` are escaped
+     *  because LIKE reads them as wildcards. */
     hasDocsForRepo(repo: string): boolean {
       const literal = repo.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`);
       const row = db.prepare(
         `SELECT 1 AS hit FROM decisions WHERE platform = 'docs'
-           AND (lower(source_url) LIKE '%/' || ? || '/blob/%' ESCAPE '\\'
+           AND (repo = ?
+             OR lower(source_url) LIKE '%/' || ? || '/blob/%' ESCAPE '\\'
              OR lower(source_url) LIKE '%/' || ? || '/-/blob/%' ESCAPE '\\') LIMIT 1`,
-      ).get(literal, literal) as { hit: number } | undefined;
+      ).get(repo, literal, literal) as { hit: number } | undefined;
       return row !== undefined;
     },
 

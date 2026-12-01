@@ -437,9 +437,9 @@ export function buildCommitUrl(remoteUrl: string | null, sha: string): string {
  * a stable, non-network `git://` identifier rather than a clickable link. It is used as a
  * dedup key (source_url) as much as a link, so "not clickable" must never mean "not stable".
  */
-export function buildBlobUrl(remoteUrl: string | null, branch: string, relPath: string): string {
+export function buildBlobUrl(remoteUrl: string | null, branch: string, relPath: string, localScope?: string | null): string {
   const web = repoWebBase(remoteUrl);
-  if (!web) return `git://blob/${branch}/${relPath}`;
+  if (!web) return localScope ? `git://blob/${localScope}/${branch}/${relPath}` : `git://blob/${branch}/${relPath}`;
   return web.kind === 'gitlab'
     ? `${web.base}/-/blob/${branch}/${relPath}`
     : `${web.base}/blob/${branch}/${relPath}`;

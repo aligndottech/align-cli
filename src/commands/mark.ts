@@ -16,7 +16,8 @@ import type { Command } from 'commander';
 import chalk from 'chalk';
 import { applyJudgement, type MarkAction, MarkError, parseMarkArgs } from '../lib/curation/mark.js';
 import { agentLabel, quote } from '../lib/curation/text.js';
-import { existingTitles, type Judge, type JudgementRow, listJudgements } from '../lib/curation/judgements-db.js';
+import { existingTitles, type Judge, type JudgementRow, listJudgements, resolveDecisionIdInGraph } from '../lib/curation/judgements-db.js';
+import { AmbiguousDecisionIdError } from '../lib/local-db.js';
 import { defaultJudge } from '../lib/curation/judge.js';
 import { gitHead, type LastCheck, readLastCheck } from '../lib/curation/last-check.js';
 import { localGraphPath } from '../lib/sync/real-env.js';
@@ -70,7 +71,16 @@ export async function runMarkCommand(args: string[], opts: MarkCommandOptions, d
     if (opts.list) {
       if (!dbPath) return needsGraph();
       const judge = await deps.judge();
-      const rows = listJudgements(dbPath, judge.judgeId, args[0]);
+      let filterId = args[0];
+      if (filterId) {
+        try {
+          filterId = resolveDecisionIdInGraph(dbPath, filterId) ?? filterId;
+        } catch (e) {
+          if (e instanceof AmbiguousDecisionIdError) throw new MarkError('usage', e.message);
+          throw e;
+        }
+      }
+      const rows = listJudgements(dbPath, judge.judgeId, filterId);
       if (rows.length === 0) {
         deps.out(args[0] ? `No marks of yours name ${quote(args[0])}.` : 'No marks yet. `align mark --help` shows what you can mark.');
         return 0;
@@ -82,9 +92,18 @@ export async function runMarkCommand(args: string[], opts: MarkCommandOptions, d
     let files = opts.files && opts.files.length ? opts.files : undefined;
     const draft = parseMarkArgs(args, files);
     if (draft.action === 'check' && files === undefined) {
+      let draftId = draft.id;
+      if (dbPath) {
+        try {
+          draftId = resolveDecisionIdInGraph(dbPath, draft.id) ?? draft.id;
+        } catch (e) {
+          if (e instanceof AmbiguousDecisionIdError) throw new MarkError('usage', e.message);
+          throw e;
+        }
+      }
       // The last check is a default only for the decision it covered, in the directory it ran in.
       const last = deps.lastCheck();
-      if (last && last.decision_ids?.includes(draft.id) && last.cwd === process.cwd() && (last.head ?? null) === (await deps.head())) files = last.files;
+      if (last && last.decision_ids?.includes(draftId) && last.cwd === process.cwd() && (last.head ?? null) === (await deps.head())) files = last.files;
       else {
         deps.err(last
           ? 'The last `align check` did not cover that decision in this directory, at this commit, so its files are not a default for it. Pass the files: align mark check <id> real|false --files <file>...'
