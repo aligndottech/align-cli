@@ -31,24 +31,36 @@ export const BACKGROUND_CLASSIFY_MAX = 10;
 
 export interface Unclassified { id: string; title: string; summary: string; platform: string }
 
-export function unclassifiedItems(dbPath: string, limit: number): Unclassified[] {
+const UNCLASSIFIED = `FROM decisions d
+       WHERE EXISTS (SELECT 1 FROM decision_links l WHERE l.source_id = d.id AND l.relation = 'relates' AND l.confidence >= ? AND l.detector_version <> 'ref')
+         AND NOT EXISTS (SELECT 1 FROM decision_links t WHERE (t.source_id = d.id OR t.target_id = d.id) AND t.relation <> 'relates')
+         AND NOT EXISTS (SELECT 1 FROM decision_audit a WHERE a.decision_id = d.id AND a.action = ?)`;
+
+function readGraph<T>(dbPath: string, empty: T, read: (db: DatabaseSync) => T): T {
   tightenGraphFiles(dbPath); // owner-only on every open (private-files.ts)
   const db = new DatabaseSync(dbPath);
   try {
     db.exec('PRAGMA busy_timeout = 30000');
-    return db.prepare(
-      `SELECT d.id AS id, d.title AS title, d.summary AS summary, d.platform AS platform FROM decisions d
-       WHERE EXISTS (SELECT 1 FROM decision_links l WHERE l.source_id = d.id AND l.relation = 'relates' AND l.confidence >= ? AND l.detector_version <> 'ref')
-         AND NOT EXISTS (SELECT 1 FROM decision_links t WHERE (t.source_id = d.id OR t.target_id = d.id) AND t.relation <> 'relates')
-         AND NOT EXISTS (SELECT 1 FROM decision_audit a WHERE a.decision_id = d.id AND a.action = ?)
-       ORDER BY d.created_at DESC, d.rowid DESC LIMIT ?`,
-    ).all(RELATED_FLOOR, CLASSIFY_AUDIT_ACTION, limit) as unknown as Unclassified[];
+    return read(db);
   } catch (e) {
-    if (/no such (table|column)/i.test((e as Error).message)) return [];
+    if (/no such (table|column)/i.test((e as Error).message)) return empty;
     throw e;
   } finally {
     db.close();
   }
+}
+
+export function unclassifiedItems(dbPath: string, limit: number): Unclassified[] {
+  return readGraph(dbPath, [], (db) => db.prepare(
+    `SELECT d.id AS id, d.title AS title, d.summary AS summary, d.platform AS platform ${UNCLASSIFIED}
+       ORDER BY d.created_at DESC, d.rowid DESC LIMIT ?`,
+  ).all(RELATED_FLOOR, CLASSIFY_AUDIT_ACTION, limit) as unknown as Unclassified[]);
+}
+
+/** How many items unclassifiedItems would return with no limit, counted without reading their text. */
+function countUnclassified(dbPath: string): number {
+  return readGraph(dbPath, 0, (db) => (db.prepare(`SELECT COUNT(*) AS n ${UNCLASSIFIED}`)
+    .get(RELATED_FLOOR, CLASSIFY_AUDIT_ACTION) as { n: number }).n);
 }
 
 /**
@@ -79,7 +91,7 @@ export interface Estimate {
 }
 
 export function estimateClassify(dbPath: string, max: number): Estimate {
-  const available = unclassifiedItems(dbPath, Number.MAX_SAFE_INTEGER).length;
+  const available = countUnclassified(dbPath);
   const items = Math.min(Math.max(0, max), available);
   const configured = hasConfiguredProvider();
   const preferred = preferredProvider();

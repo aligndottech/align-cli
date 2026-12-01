@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createLocalDb } from '../lib/local-db.js';
+import { DatabaseSync } from 'node:sqlite';
+import { createLocalDb, SCHEMA_VERSION } from '../lib/local-db.js';
+import { rmDir } from './helpers/rm-dir.js';
 
 describe('local-db', () => {
   let dbPath: string;
@@ -184,5 +186,52 @@ describe('resolveRefs', () => {
     const links = db.listLinks({ decisionId: jiraDecision }).filter((l) => l.relation === 'relates');
     db.close();
     expect(links).toHaveLength(1);
+  });
+});
+
+// Every row a read shows asks for its links on either end (`source_id = ? OR target_id = ?`), and the classify
+// estimate asks for typed links on either end of every row. Only source_id led an index, so each such lookup read
+// the whole link table.
+describe('decision_links lookup by target', () => {
+  let dir: string;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'align-links-target-')); });
+  afterEach(() => rmDir(dir));
+
+  const planFor = (dbPath: string): string[] => {
+    const raw = new DatabaseSync(dbPath);
+    try {
+      return (raw.prepare('EXPLAIN QUERY PLAN SELECT id FROM decision_links WHERE source_id = ? OR target_id = ?').all('a', 'b') as Array<{ detail: string }>)
+        .map((r) => r.detail);
+    } finally {
+      raw.close();
+    }
+  };
+  const userVersion = (dbPath: string): number => {
+    const raw = new DatabaseSync(dbPath);
+    try { return (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version; } finally { raw.close(); }
+  };
+
+  it('a new graph finds a link by either end without reading the whole table', () => {
+    const dbPath = path.join(dir, 'graph.db');
+    createLocalDb(dbPath).close();
+    const plan = planFor(dbPath);
+    expect(plan.join('\n')).not.toMatch(/SCAN decision_links/);
+    expect(plan.join('\n')).toMatch(/\(target_id=\?\)/);
+  });
+
+  it('a graph written before the index gets it on open, with no schema version bump', () => {
+    const dbPath = path.join(dir, 'graph.db');
+    createLocalDb(dbPath).close();
+    const raw = new DatabaseSync(dbPath);
+    const targetIndexes = () => (raw.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'decision_links'`).all() as Array<{ name: string }>)
+      .map((r) => r.name)
+      .filter((name) => (raw.prepare(`SELECT name FROM pragma_index_info(?)`).all(name) as Array<{ name: string }>)[0]?.name === 'target_id');
+    for (const name of targetIndexes()) raw.exec(`DROP INDEX "${name}"`);
+    raw.close();
+    expect(planFor(dbPath).join('\n')).toMatch(/SCAN decision_links/);
+
+    createLocalDb(dbPath).close();
+    expect(planFor(dbPath).join('\n')).not.toMatch(/SCAN decision_links/);
+    expect(userVersion(dbPath)).toBe(SCHEMA_VERSION);
   });
 });
