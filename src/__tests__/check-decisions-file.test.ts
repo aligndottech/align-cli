@@ -105,7 +105,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('--decisions-file: a conflict', () => {
-  it('the provider names decision 1 as incompatible -> exit 0 (a question, ), JSON status question, basis model, that decision cited', async () => {
+  it('the provider names decision 1 as incompatible -> exit 0 (a question), JSON status question, basis model, that decision cited', async () => {
     answer(verdict(1));
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(0) // a model verdict is a question for the owner, never a refusal;
