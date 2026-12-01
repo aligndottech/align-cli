@@ -58,7 +58,7 @@ align connect nightshift      Import the decisions you answered in nightshift's 
 align connect adr-guard       Record which ADRs replaced which, from an ADR Guard relationships export (run align connect docs first)
                               flags: --file --limit --env
 
-align check                   Check current changes against the decision graph (exit 1 = conflict found)
+align check                   Check current changes against the decision graph (exit 1 = a conflict that refuses; a model-only verdict is a question and exits 0)
                               flags: --env --all --hook --advisory --format --block-on-critical --adjudicate-deferred --ci --json --title --base --decisions-file --depth --resolve
 align review                  same as align check
 

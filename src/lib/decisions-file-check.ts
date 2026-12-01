@@ -14,7 +14,7 @@
  * found still wins over a candidate that could not be judged, and anything that could not be judged and
  * found no conflict is `unknown`, never `aligned`.
  */
-import { conflictSeverity } from './conflict-severity.js';
+import { conflictSeverity, statusForConflicts } from './conflict-severity.js';
 import type { AlignmentResult } from './gateway-client.js';
 import type { FileDecision } from './decisions-file.js';
 import { callChatDetailed, noProviderHintInline } from './local-llm.js';
@@ -99,16 +99,20 @@ export async function judgeAgainstDecisionsFile(
         ? `Reverses a recorded decision: ${rel!.reason ?? 'this change replaces it'}`
         : rel!.reason ?? `Conflicts with a decision in ${opts.file}`,
       severity: conflictSeverity(rel!.confidence, { decisionText: c.summary, changeText: diff, evidence: rel!.evidence }),
+      basis: 'model' as const, // a model's verdict: a question for the owner, never a refusal
     }));
   const confidence = Math.max(0, ...typed.map(({ rel }) => rel?.confidence ?? 0));
+  const failed = typed.find(({ outcome }) => !outcome?.ok);
 
-  if (conflicts.length) {
+  // A question does not refuse, so it must not hide a decision that was cut or not classified:
+  // that check is incomplete, and falls through to `unknown` below.
+  if (conflicts.length && !((cut || failed) && statusForConflicts(conflicts) === 'question')) {
     return {
-      status: 'conflicting',
+      status: statusForConflicts(conflicts), // a model's verdict is a question, never a refusal
       confidence,
       relevant_decisions,
       conflicts,
-      message: `This change conflicts with ${conflicts.length} decision(s) in ${opts.file}.`,
+      message: `This change may conflict with ${conflicts.length} decision(s) in ${opts.file}. A model's verdict is a question for the owner, not a refusal.`,
     };
   }
 
@@ -123,7 +127,6 @@ export async function judgeAgainstDecisionsFile(
     };
   }
 
-  const failed = typed.find(({ outcome }) => !outcome?.ok);
   if (failed) {
     const o = failed.outcome;
     const reason = o && !o.ok ? o.reason : 'classifier_error';

@@ -85,7 +85,7 @@ export async function gateEdit(ask: ToolAsk, deps: GateDeps): Promise<GateOutcom
   // never turns a question into a silent pass, because there is none to clear.
   if (deps.canAdjudicate()) {
     const verdict = await within(deps.adjudicateMs ?? ADJUDICATE_MS, deps.client.checkAlignment(text, filePath, { depth: 'full' })).catch((): typeof TIMED_OUT => TIMED_OUT);
-    if (verdict !== TIMED_OUT && verdict.status === 'conflicting') {
+    if (verdict !== TIMED_OUT && (verdict.status === 'conflicting' || verdict.status === 'question')) {
       const cards: GateDecision[] = (verdict.conflicts ?? []).map((c) => ({ id: c.decision_id, title: c.title, why: c.reason, url: decisionLinkFor(c), via: 'verdict' }));
       return { kind: 'ask', reason: 'conflict', cards };
     }

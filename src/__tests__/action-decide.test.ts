@@ -141,6 +141,17 @@ describe('align-check action fail policy', () => {
       expect(r.out).not.toContain('incomplete');
     });
 
+    // `question` is exit 0 with only a model's verdict opposing the diff. A complete check, and never a failure,
+    // even under the strict policy. `conflicting` with exit 1 still fails (the next test in this file pins that).
+    it('passes on question, a model-only verdict that is a question for the owner, even under the strict policy', async () => {
+      for (const failOn of ['conflict', 'conflict-or-unknown']) {
+        const r = await decide('0', 'question', failOn);
+        expect(r.exitCode).toBe(0);
+        expect(r.out).toContain('outcome=pass');
+        expect(r.out).not.toContain('incomplete');
+      }
+    });
+
     // The regression guard for the above, and the reason this pair has to sit together:
     // widening what counts as complete must NOT re-open the fail-open hole that the
     // `unknown` status exists to close (align-cli#76). Same policy, same exit-0 CLI, and

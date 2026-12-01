@@ -6,7 +6,7 @@ import { currentRepoIdentity, repoFromSourceUrl } from './repo-identity.js';
 import { createConfigStore } from './config.js';
 import { restrictFrom, type ScopeRestrict, scopeUnitOf, unitVisible } from './scope-unit.js';
 import { cosineSimilarity, EMBEDDING_MODEL_ID, getEmbedding } from './local-embeddings.js';
-import { conflictSeverity } from './conflict-severity.js';
+import { conflictSeverity, statusForConflicts } from './conflict-severity.js';
 import { classifyCandidates } from './local-candidate-classify.js';
 import { promptCutNote } from './prompt-cut-note.js';
 import { noProviderHintInline, RECOMMENDED_OLLAMA_PULL } from './local-llm.js';
@@ -1110,6 +1110,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
             ? `Reverses a recorded decision: ${t.reason ?? 'this change replaces it'}`
             : t.reason ?? 'Conflicts with an existing decision in your local graph',
           severity: conflictSeverity(t.confidence, { decisionText: t.decisionText, changeText: diff, evidence: t.evidence }),
+          basis: 'model' as const, // a model's verdict is a question for the owner, never a refusal
         }));
       // LM: this person's false-alarm marks hide a hit for exactly this set of files, or annotate it.
       const files = filesFromDiff(diff);
@@ -1123,19 +1124,26 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // A candidate we retrieved but could not classify is exactly the case
       // where we do not know - it could be the conflict. Reporting `aligned` there is
       // a fail-open, and an agent reads `aligned` as permission to proceed. A conflict
-      // we DID find still wins: it is strictly more actionable than "unknown".
+      // that may REFUSE still wins: it is strictly more actionable than "unknown". A model's
+      // `question` does not refuse, so it must not hide an unchecked candidate (CI would exit 0
+      // over a decision nobody checked): that check is incomplete, and falls through to `unknown`.
       const unclassified = typed.find(t => !t.typed);
       const confidence = Math.max(...typed.map(t => t.confidence));
+      const status = conflicts.length ? statusForConflicts(conflicts) : undefined;
+      // A prompt the judge read only part of is incomplete too: a rule stated late may not have been seen.
+      const truncated = cutNote !== null;
 
-      if (conflicts.length) {
+      if (status && !(status === 'question' && (unclassified || truncated))) {
         return {
-          status: 'conflicting',
+          status,
           confidence,
           relevant_decisions,
           conflicts,
           ...notes,
           ...(offeredFiles(files) ? { checked_files: files } : {}),
-          message: `This change conflicts with ${conflicts.length} existing decision(s) in your local graph - review before proceeding.`,
+          message: status === 'question'
+            ? `This change may conflict with ${conflicts.length} existing decision(s) in your local graph. A model's verdict is a question for the owner, not a refusal.`
+            : `This change conflicts with ${conflicts.length} existing decision(s) in your local graph - review before proceeding.`,
         };
       }
 
@@ -1163,6 +1171,19 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
           message:
             `Could not check ${relevant_decisions.length} related decision(s) - the relationship classifier did not run. ` +
             `This is NOT a pass: treat it as unchecked and review these decisions before proceeding.${hint}`,
+        };
+      }
+
+      if (status === 'question' && truncated) {
+        return {
+          status: 'unknown',
+          reason: 'classifier_error',
+          confidence: 0,
+          relevant_decisions,
+          conflicts: [],
+          ...notes,
+          message: `A model flagged ${conflicts.length} decision(s), but it read only part of the text, so this change was not fully checked. ` +
+            `This is NOT a pass: treat it as unchecked and review these decisions before proceeding. ${cutNote}`,
         };
       }
 

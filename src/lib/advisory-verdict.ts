@@ -61,6 +61,8 @@ export interface VerdictConflict {
   decision_url?: string;
   reason: string;
   severity: 'critical' | 'warning';
+  /** 'model' never refuses (conflict-severity.ts mayRefuse). Kept through the store so a stored model verdict cannot deny a retry. */
+  basis?: 'model' | 'program';
 }
 
 export interface StoredVerdict {
@@ -169,6 +171,7 @@ function toConflict(raw: unknown): VerdictConflict | null {
   if (typeof r['summary'] === 'string') conflict.summary = clean(r['summary']);
   if (typeof r['url'] === 'string') conflict.url = clean(r['url']);
   if (typeof r['decision_url'] === 'string') conflict.decision_url = clean(r['decision_url']);
+  if (r['basis'] === 'model' || r['basis'] === 'program') conflict.basis = r['basis'];
   return conflict;
 }
 

@@ -14,8 +14,8 @@ detected base and says so. That fallback does not apply under `--ci` or `--hook`
 
 | Code | Meaning |
 |---|---|
-| `0` | Aligned, or nothing related found |
-| `1` | Conflict |
+| `0` | Aligned, nothing related found, or only a model's verdict opposed the change (status `question`: a question for the decision's owner, not a refusal) |
+| `1` | A conflict that refuses: a program-found conflict (a secret shape, a co-change rule) or a hosted-gateway refusal. Status `conflicting` |
 | `2` | Retrieved decisions it could not adjudicate, or could not run at all |
 
 `2` is not a pass, and it is deliberately distinguishable from a conflict. That contract is
@@ -26,7 +26,7 @@ repository also exits `1`.
 
 | Mode | Behavior |
 |------|----------|
-| (default) | Human-readable output. Exits `1` on any conflict. |
+| (default) | Human-readable output. Exits `1` on a conflict that refuses; a model-only verdict is shown as a question and exits `0`. |
 | `--hook` | Pre-commit mode. Silent when there's no context, only fails on **critical** conflicts. |
 | `--advisory` | Agent hook mode. **Always exits 0**, emits a verdict when one arrives in time (a conflict names the decision and its link), the related decisions with a "could not check in time" line when it does not, or an explicit "could not check" notice, in the host's hook shape (<code>--format claude&#124;codex&#124;cursor&#124;copilot&#124;gemini&#124;pi&#124;opencode&#124;text</code>). Fail-open. |
 | `--advisory --block-on-critical` | Opt-in deferred adjudication. See below. |

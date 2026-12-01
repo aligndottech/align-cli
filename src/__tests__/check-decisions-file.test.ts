@@ -3,7 +3,7 @@
  * (DECISIONS.md, from `align up --out`), with the user's own provider key and no graph.
  *
  * The provider is the only fake: the file parser, the prompt, the shared v1 set classifier and its
- * deterministic resolver are all real. What these tests pin is the CI contract: exit 1 for a
+ * deterministic resolver are all real. What these tests pin is the CI contract: exit 0 for a model-judged conflict (a question for the owner, not a refusal), exit 1 for a
  * conflict, exit 2 for every way the check could not run, and never 0 for a check that did not look.
  */
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -105,14 +105,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('--decisions-file: a conflict', () => {
-  it('the provider names decision 1 as incompatible -> exit 1, JSON status conflicting, that decision cited', async () => {
+  it('the provider names decision 1 as incompatible -> exit 0 (a question), JSON status question, basis model, that decision cited', async () => {
     answer(verdict(1));
     const r = await runCheck(ciArgs());
-    expect(r.exitCode).toBe(1);
+    expect(r.exitCode).toBe(0) // a model verdict is a question for the owner, never a refusal;
     const out = json(r);
-    expect(out['status']).toBe('conflicting');
+    expect(out['status']).toBe('question');
     expect(out.conflicts).toHaveLength(1);
-    expect(out.conflicts![0]).toMatchObject({ title: 'Use PostgreSQL for all persistent data', severity: 'warning', url: 'https://github.com/acme/app/pull/7' });
+    expect(out.conflicts![0]).toMatchObject({ title: 'Use PostgreSQL for all persistent data', severity: 'warning', basis: 'model', url: 'https://github.com/acme/app/pull/7' });
     // warning: this diff shares no name, number or two words with the decision, so the model's 0.9 is not grounded (conflict-severity.ts)
     expect(String(out.conflicts![0]!['reason'])).toContain('MongoDB');
   });
@@ -120,14 +120,14 @@ describe('--decisions-file: a conflict', () => {
   it('naming decision 2 instead cites decision 2, so the answer is read from the model and not fixed', async () => {
     answer(verdict(2));
     const r = await runCheck(ciArgs());
-    expect(r.exitCode).toBe(1);
+    expect(r.exitCode).toBe(0) // a model verdict is a question for the owner, never a refusal;
     expect(json(r).conflicts![0]).toMatchObject({ title: 'Never call the network from a unit test' });
   });
 
-  it('prints the conflict for a person and exits 1 outside --ci too', async () => {
+  it('prints the conflict as a question for a person and exits 0 outside --ci too', async () => {
     answer(verdict(1));
     const r = await runCheck(['--base', 'origin/main', '--decisions-file', decisionsPath]);
-    expect(r.exitCode).toBe(1);
+    expect(r.exitCode).toBe(0) // a model verdict is a question for the owner, never a refusal;
     expect(r.console).toContain('Use PostgreSQL for all persistent data');
   });
 });
@@ -159,7 +159,7 @@ describe('--decisions-file: aligned', () => {
     const r = await runCheck(ciArgs());
     // Positive control: the check did run and judge (a graph that is never reached because
     // nothing ran at all would pass the next line too).
-    expect(r.exitCode).toBe(1);
+    expect(r.exitCode).toBe(0) // a model verdict is a question for the owner, never a refusal;
     expect(mockProvider).toHaveBeenCalledTimes(1);
     expect(mockGraphCheck).not.toHaveBeenCalled();
   });
@@ -170,8 +170,8 @@ describe('--decisions-file: never opens the graph', () => {
     vi.mocked(createGatewayClient).mockImplementationOnce(() => { throw new Error('unable to open database file'); });
     answer(verdict(1));
     const r = await runCheck(ciArgs());
-    expect(r.exitCode).toBe(1);
-    expect(json(r)['status']).toBe('conflicting');
+    expect(r.exitCode).toBe(0) // a model verdict is a question for the owner, never a refusal;
+    expect(json(r)['status']).toBe('question');
   });
 });
 

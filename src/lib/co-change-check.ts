@@ -50,6 +50,7 @@ export function mergeCoChange(llm: AlignmentResult | null, llmError: unknown, vi
     ...(v.url ? { url: v.url } : {}),
     reason: reasonFor(v),
     severity: 'critical' as const,
+    basis: 'program' as const, // a rule a program evaluated
   }));
   const ruleIds = new Set(ruleConflicts.map((c) => c.decision_id));
   const judged = (llm?.conflicts ?? []).filter((c) => !ruleIds.has(c.decision_id));

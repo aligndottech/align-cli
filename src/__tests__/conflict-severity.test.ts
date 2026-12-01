@@ -188,11 +188,23 @@ describe('judgeAgainstDecisionsFile uses the same rule', () => {
     });
   it('a hedged 0.9 conflict on an ungrounded rule is a warning, and still a conflict', async () => {
     const r = await run(0.9, UNRELATED);
-    expect(r.status).toBe('conflicting');
+    expect(r.status).toBe('question');
     expect(r.conflicts[0]!.severity).toBe('warning');
   });
   it('the same verdict on a rule naming 365 days is critical', async () => {
     expect((await run(0.9, 'Reviews are due within 365 days.')).conflicts[0]!.severity).toBe('critical');
+  });
+  // A model's question does not refuse, so it must not hide a decision that was never checked:
+  // `align check --ci` would exit 0 over it. One decision conflicts, the other fails: `unknown`.
+  it('a model question beside a decision that failed classification is unknown, not question', async () => {
+    const r = await judgeAgainstDecisionsFile(CHANGE, [{ title: 'A rule', why: UNRELATED }, { title: 'Another rule', why: UNRELATED }], { file: 'DECISIONS.md' }, {
+      classify: async () => ({ version: 'v1', outcomes: [
+        { ok: true, relationship: { type: 'conflicts_with', confidence: 0.9, reason: 'opposes it' } },
+        { ok: false, reason: 'classifier_error' },
+      ] }),
+    });
+    expect(r.status).toBe('unknown');
+    expect(r.relevant_decisions!.map(d => d.title)).toEqual(['A rule', 'Another rule']);
   });
 });
 

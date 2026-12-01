@@ -50,7 +50,7 @@ inputs:
 
 outputs:
   status:
-    description: 'aligned, conflicting, unknown or error.'
+    description: 'aligned, conflicting, question, unknown or error.'
     value: ${{ steps.check.outputs.status }}
   severity:
     description: 'Highest conflict severity found: critical or warning; empty when no severity was reported or the payload could not be parsed.'
@@ -267,6 +267,7 @@ runs:
           case "$STATUS" in
             aligned)     echo "No conflicts with recorded decisions." ;;
             conflicting) echo "**Conflicts with one or more recorded decisions.**" ;;
+            question)    echo "A model's verdict raised a question for the decision owner. It does not fail the check." ;;
             unknown)     echo "Could not complete the check. This is not a pass." ;;
             *)           echo "The check did not run. This is not a pass." ;;
           esac

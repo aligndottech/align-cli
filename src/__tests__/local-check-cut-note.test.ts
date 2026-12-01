@@ -52,6 +52,24 @@ describe('local align_check_alignment: a judge that read part of the text says s
     expect(note).toContain(`"${TITLE}", 10 of 4,174 characters`);
   });
 
+  // A model's conflict is a question, which never refuses, so it must not pass a check whose judge
+  // read only part of the text: `align check --ci` would exit 0 over a rule the model never saw.
+  const conflicts = (cuts: unknown) => mockClassify.mockImplementation(async (_s: unknown, cands: unknown[]) => ({
+    outcomes: cands.map(() => ({ ok: true, relationship: { type: 'conflicts_with', confidence: 0.9, reason: 'opposes it' } })),
+    cuts,
+  }));
+  it('a model conflict on a truncated prompt is unknown, not question', async () => {
+    conflicts({ windowTokens: 8_192, subject: null, candidates: [{ kept: 10, total: 4_174 }] });
+    const r = await client.checkAlignment('Add Str.__mod__ for printf-style formatting');
+    expect(r.status).toBe('unknown');
+    expect(r.message).toContain('8,192-token window');
+  });
+  it('the same model conflict with nothing cut stays a question', async () => {
+    conflicts({ windowTokens: 32_768, subject: null, candidates: [null] });
+    const r = await client.checkAlignment('Add Str.__mod__ for printf-style formatting');
+    expect(r.status).toBe('question');
+  });
+
   it('adds no such note when nothing was cut', async () => {
     relates({ windowTokens: 32_768, subject: null, candidates: [null] });
     const r = await client.checkAlignment('Add Str.__mod__ for printf-style formatting');

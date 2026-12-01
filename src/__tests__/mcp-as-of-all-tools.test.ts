@@ -85,6 +85,22 @@ describe('align_check_alignment under an as-of cutoff', () => {
     expect(out['check_event_id']).toBe('evt-1');
   });
 
+  it('recomputes the status from what survived: a dropped program conflict leaves a model question', async () => {
+    const c = fakeClient({ old: BEFORE, new: AFTER });
+    c.checkAlignment.mockResolvedValue({
+      ...conflicting(),
+      conflicts: [
+        { decision_id: 'old', title: 'Old', reason: 'r', severity: 'warning', basis: 'model' },
+        { decision_id: 'new', title: 'New APP-391', reason: 'r', severity: 'critical', basis: 'program' },
+      ],
+    });
+
+    const out = (await dispatchTool('align_check_alignment', { diff: 'd' }, cast(c), cloud, CUTOFF)) as Record<string, unknown>;
+
+    expect((out['conflicts'] as Array<{ decision_id: string }>).map((d) => d.decision_id)).toEqual(['old']);
+    expect(out['status']).toBe('question');
+  });
+
   it('becomes no-context when every related decision postdates the cutoff', async () => {
     const c = fakeClient({ new: AFTER });
     c.checkAlignment.mockResolvedValue({

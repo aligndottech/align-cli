@@ -247,7 +247,9 @@ export interface AlignmentResult {
    * cannot mistake "could not check" for "checked, no conflict".
    */
   // 'retrieved' = related decisions only, NOT adjudicated (gateway #1415, depth:'related').
-  status: 'aligned' | 'conflicting' | 'no-context' | 'unknown' | 'retrieved';
+  // 'question' = the only conflicts are a model's verdict (basis 'model'). Exit 0, never a refusal: a question for the
+  // decision's owner. 'conflicting' is kept for a result that refuses, so a reader that stops on it stops only on a real refusal.
+  status: 'aligned' | 'conflicting' | 'question' | 'no-context' | 'unknown' | 'retrieved';
   /** Populated only when `status` is `unknown`. */
   reason?: UnknownReason;
   /**
@@ -312,6 +314,12 @@ export interface AlignmentResult {
     severity: 'warning' | 'critical';
     /** LM, local only: this person marked this decision a false alarm once, for another set of files. */
     note?: string;
+    /**
+     * what found this conflict. 'model' is a model's verdict, which never refuses: it is a question for the
+     * decision's owner. 'program' is a deterministic rule (a secret shape, a co-change rule). Absent means a gateway that
+     * already decided (it only returns program-found refusals) or one that predates the field, and refuses as before.
+     */
+    basis?: 'model' | 'program';
   }>;
   /** LM, local only: what this person's marks did to the result (a hit hidden, a hit annotated). */
   notes?: string[];

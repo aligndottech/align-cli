@@ -30,11 +30,12 @@ fi
 # Exit code alone is not enough: 1 is also what a crash produces.
 is_conflict() { [ "$CODE" = "1" ] && [ "$STATUS" = "conflicting" ]; }
 
-# A COMPLETE check is exit 0 with a status the CLI produced on purpose. There are two:
+# A COMPLETE check is exit 0 with a status the CLI produced on purpose. There are three (the third is `question`, only a
+# model's verdict opposed the diff, which is a question for the decision's owner and never fails the job):
 # `aligned` (found related decisions, none oppose the diff) and `no-context` (ran fine,
 # found nothing related). The second is an ordinary result for new work, not an outage.
 is_complete_pass() {
-  [ "$CODE" = "0" ] && { [ "$STATUS" = "aligned" ] || [ "$STATUS" = "no-context" ]; }
+  [ "$CODE" = "0" ] && { [ "$STATUS" = "aligned" ] || [ "$STATUS" = "no-context" ] || [ "$STATUS" = "question" ]; }
 }
 
 # Everything else means the check did not complete. `unknown` is the CLI saying so
