@@ -5,6 +5,7 @@ import ora from 'ora';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { renderTable } from '../lib/table.js';
+import { teamCtaLine } from '../lib/team-cta.js';
 
 const RELATION_COLORS: Record<string, (s: string) => string> = {
   conflicts_with: chalk.red,
@@ -63,7 +64,7 @@ export function registerLinksCommand(program: Command): void {
         }
         if (items.length >= 5) {
           console.log(chalk.dim('\n  Teams get this as a shared graph with CI drift detection.'));
-          console.log(chalk.dim('  https://align.tech/pricing\n'));
+          console.log(chalk.dim(`  ${teamCtaLine()}\n`));
         }
       } catch (err) {
         spinner.fail(chalk.red((err as Error).message));
