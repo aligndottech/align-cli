@@ -46,6 +46,15 @@ public behaviour, mock only at module/network boundaries).
 - The hosted decision graph + relationship detection is a separate commercial
   gateway and is not in this repo.
 
+## The free and paid line: single-player free, multiplayer paid
+
+The open-source CLI is **single-player**: one person, every repo and source their own tokens
+reach, with program rules included. The paid product is **multiplayer**: scopes across people,
+owners, tool doors, hosted cross-tool detection and the audit trail.
+
+A CLI pull request that adds multi-person scope or owners is out of bounds. Reject it, or move
+the idea to the hosted product. (Decided by Tom, 30 Nov 2026.)
+
 ## Reporting bugs / security
 
 - Bugs: open an issue with the version (`align --version`), OS, and Node version.
