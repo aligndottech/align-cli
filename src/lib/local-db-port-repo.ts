@@ -67,22 +67,23 @@ interface CandidateRow {
   source_key: string | null;
 }
 
+// A URL alone cannot prove a leak (github.com/1234/widgets/blob/blob/x reads as port/owner/repo), so only rows whose stored
+// repo carries the port segment are repaired. Every repo GITHUB_PORT_REPO accepts matches this filter; a URL filter matched
+// every ordinary commit and blob URL and read each one's summary on every open, only for isLeaked to drop it.
+const MAYBE_LEAKED = `platform IN ('git', 'docs') AND repo LIKE 'github.com/%/%/%'`;
+
 function findCandidates(db: DatabaseSync): CandidateRow[] {
   return db.prepare(
-    `SELECT id, title, summary, source_url, platform, repo, source_key
-     FROM decisions
-     WHERE platform IN ('git', 'docs')
-       AND (
-         repo LIKE 'github.com/%/%/%'
-         OR source_url LIKE 'https://github.com/%/%/%/%'
-       )
-     ORDER BY rowid`,
+    `SELECT id, title, summary, source_url, platform, repo, source_key FROM decisions WHERE ${MAYBE_LEAKED} ORDER BY rowid`,
   ).all() as unknown as CandidateRow[];
 }
 
-// A URL alone cannot prove a leak (github.com/1234/widgets/blob/blob/x reads as port/owner/repo), so only rows whose stored repo carries the port segment are repaired.
-function isLeaked(row: CandidateRow): boolean {
+function isLeaked(row: Pick<CandidateRow, 'repo'>): boolean {
   return stripPortFromRepo(row.repo) !== null;
+}
+
+function hasLeakedRows(db: DatabaseSync): boolean {
+  return (db.prepare(`SELECT DISTINCT repo FROM decisions WHERE ${MAYBE_LEAKED}`).all() as Array<{ repo: string | null }>).some(isLeaked);
 }
 
 function hasAffectedCoChange(db: DatabaseSync): boolean {
@@ -108,9 +109,7 @@ function replaceSummaryUrl(summary: string, oldUrl: string, nextUrl: string): st
  * Fast path: returns without taking a write lock when no affected rows exist.
  */
 export function repairPortPrefixedRepos(db: DatabaseSync): void {
-  const preview = findCandidates(db).filter(isLeaked);
-  const coChangeDirty = hasAffectedCoChange(db);
-  if (preview.length === 0 && !coChangeDirty) return;
+  if (!hasLeakedRows(db) && !hasAffectedCoChange(db)) return;
 
   db.exec('BEGIN IMMEDIATE');
   try {
