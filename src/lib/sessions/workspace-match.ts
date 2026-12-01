@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { mainRootOfLinkedWorktree } from '../repo-identity.js';
 
@@ -140,6 +141,15 @@ function resolveGitContext(targetCanonical: string): GitWorkspaceContext | null 
   return { commonGitDir, checkoutRoots: [...roots] };
 }
 
+function isSamePath(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function isRootedAtHome(gitCtx: GitWorkspaceContext): boolean {
+  const home = canonicalPath(homedir());
+  return gitCtx.checkoutRoots.some((root) => isSamePath(root, home));
+}
+
 function liveWorktreeCommonGitDir(dir: string): string | null {
   const out = gitSync(dir, ['rev-parse', '--is-inside-work-tree', '--git-common-dir']);
   if (!out) return null;
@@ -158,10 +168,13 @@ export interface WorkspaceMatcher {
  * Inside a git repository, matches the main checkout, linked worktrees, subdirectories,
  * and pruned in-repo worktrees or deleted subdirectories, caching git lookups per unique
  * candidate cwd and git marker so scanning thousands of transcripts stays fast.
+ * A repository rooted at the home folder matches the exact folder only.
  */
 export function createWorkspaceMatcher(targetCwd: string): WorkspaceMatcher {
   const targetCanonical = canonicalPath(targetCwd);
-  const targetGit = resolveGitContext(targetCanonical);
+  const resolvedGit = resolveGitContext(targetCanonical);
+  // A dotfiles repo at the home folder would otherwise pull in every session under home.
+  const targetGit = resolvedGit && !isRootedAtHome(resolvedGit) ? resolvedGit : null;
   const rawCache = new Map<string, boolean>();
   const canonicalCache = new Map<string, boolean>();
   const gitfileCommonCache = new Map<string, string | null>();

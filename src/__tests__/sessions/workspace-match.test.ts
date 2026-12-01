@@ -8,6 +8,7 @@ import { locateSessionFilesUnder as locatePi } from '../../lib/sessions/adapters
 import { locateSessionFilesUnder as locateClaude } from '../../lib/sessions/adapters/claude-code.js';
 import { locateSessionFilesUnder as locateCodex } from '../../lib/sessions/adapters/codex.js';
 import { locateSessionFilesUnder as locateOpencode } from '../../lib/sessions/adapters/opencode.js';
+import { locateMemoryDirs } from '../../lib/sessions/memory-files.js';
 import { rmDir } from '../helpers/rm-dir.js';
 
 /**
@@ -230,5 +231,144 @@ describe('all 4 session adapters match worktrees, subdirectories, pruned in-repo
       if (prevGitDir === undefined) delete process.env.GIT_DIR;
       else process.env.GIT_DIR = prevGitDir;
     }
+  });
+});
+
+describe('a repository rooted at the home folder matches the exact folder only', () => {
+  let home: string;
+  let homeLink: string;
+  let notes: string;
+  let downloads: string;
+  let acme: string;
+  let homeWt: string;
+  let proj: string;
+  let projSub: string;
+  let projWt: string;
+
+  beforeAll(() => {
+    home = path.join(root, 'home');
+    homeLink = path.join(root, 'home-link');
+    notes = path.join(home, 'notes');
+    downloads = path.join(home, 'Downloads');
+    acme = path.join(home, 'clients', 'acme');
+    homeWt = path.join(root, 'home-wt');
+    proj = path.join(home, 'work', 'proj');
+    projSub = path.join(proj, 'src');
+    projWt = path.join(root, 'proj-wt');
+    for (const d of [path.join(notes, 'sub'), downloads, acme, projSub]) mkdirSync(d, { recursive: true });
+
+    const commit = ['-c', 'user.name=t', '-c', 'user.email=t@e.co', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-q', '-m', 'init'];
+    git(home, 'init', '-q');
+    git(home, ...commit);
+    git(home, 'worktree', 'add', '-q', '--detach', homeWt);
+    git(proj, 'init', '-q');
+    git(proj, ...commit);
+    git(proj, 'worktree', 'add', '-q', '--detach', projWt);
+    symlinkSync(home, homeLink, 'junction');
+  });
+
+  function withHome<T>(dir: string, fn: () => T): T {
+    const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    process.env.HOME = dir;
+    process.env.USERPROFILE = dir;
+    try {
+      return fn();
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
+
+  function writeStore(cases: Array<{ id: string; cwd: string }>): { piDir: string; claudeDir: string; codexDir: string; ocDb: string } {
+    const store = mkdtempSync(path.join(root, 'home-store-'));
+    const piDir = path.join(store, 'pi');
+    const claudeDir = path.join(store, 'claude');
+    const codexDir = path.join(store, 'codex');
+    for (const d of [piDir, claudeDir, codexDir]) mkdirSync(d, { recursive: true });
+    for (const c of cases) {
+      writePiTranscript(piDir, c.id, c.cwd);
+      writeClaudeTranscript(claudeDir, c.id, c.cwd);
+      writeCodexTranscript(codexDir, c.id, c.cwd);
+    }
+    const ocDb = path.join(store, 'opencode.db');
+    createOpencodeDb(ocDb, cases.map((c, i) => ({ id: c.id, cwd: c.cwd, ts: i + 1 })));
+    return { piDir, claudeDir, codexDir, ocDb };
+  }
+
+  function locateAll(s: ReturnType<typeof writeStore>, queryCwd: string): string[][] {
+    const stem = (f: string) => path.basename(f, '.jsonl');
+    const ocId = (f: string) => f.slice(f.indexOf('#') + 1);
+    return [
+      locatePi(s.piDir, queryCwd).map(stem).sort(),
+      locateClaude(s.claudeDir, queryCwd).map(stem).sort(),
+      locateCodex(s.codexDir, queryCwd).map(stem).sort(),
+      locateOpencode(s.ocDb, queryCwd).map(ocId).sort(),
+    ];
+  }
+
+  function homeCases(): Array<{ id: string; cwd: string }> {
+    return [
+      { id: 'notes', cwd: notes },
+      { id: 'notes-sub', cwd: path.join(notes, 'sub') },
+      { id: 'downloads', cwd: downloads },
+      { id: 'acme', cwd: acme },
+      { id: 'deleted', cwd: path.join(home, 'gone') },
+      { id: 'home', cwd: home },
+      { id: 'home-wt', cwd: homeWt },
+      { id: 'proj', cwd: proj },
+    ];
+  }
+
+  it('from a folder inside the home repo, all 4 adapters match that folder only', () => {
+    const store = writeStore(homeCases());
+    withHome(home, () => {
+      for (const [query, id] of [[notes, 'notes'], [home, 'home'], [homeWt, 'home-wt']] as const) {
+        for (const found of locateAll(store, query)) expect(found).toEqual([id]);
+      }
+    });
+  }, 30_000);
+
+  it('compares the home folder canonically, so a symlinked home still matches exactly', () => {
+    const store = writeStore(homeCases());
+    withHome(homeLink, () => {
+      for (const found of locateAll(store, notes)) expect(found).toEqual(['notes']);
+    });
+  }, 30_000);
+
+  it('keeps worktree and subfolder matching for a project repo nested under the home repo', () => {
+    const store = writeStore([
+      ...homeCases(),
+      { id: 'proj-sub', cwd: projSub },
+      { id: 'proj-wt', cwd: projWt },
+      { id: 'proj-deleted-sub', cwd: path.join(proj, 'gone') },
+    ]);
+    withHome(home, () => {
+      for (const query of [proj, projSub, projWt]) {
+        for (const found of locateAll(store, query)) expect(found).toEqual(['proj', 'proj-deleted-sub', 'proj-sub', 'proj-wt']);
+      }
+    });
+  }, 30_000);
+
+  it('limits Claude memory to the exact folder in the home repo and keeps subagent memory for a nested project', () => {
+    const projects = path.join(home, '.claude', 'projects');
+    const session = (slug: string, rel: string[], cwd: string): string => {
+      const dir = path.join(projects, slug, ...rel.slice(0, -1));
+      mkdirSync(dir, { recursive: true });
+      mkdirSync(path.join(projects, slug, 'memory'), { recursive: true });
+      writeClaudeTranscript(dir, rel[rel.length - 1]!, cwd);
+      return path.join(projects, slug, 'memory');
+    };
+    const notesMem = session('-home-notes', ['s1'], notes);
+    session('-home-downloads', ['s2'], downloads);
+    session('-home', ['s3'], home);
+    const projMem = session('-home-work-proj', ['s4'], proj);
+    session('-home-work-proj', ['s4', 'subagents', 'agent-a'], projWt);
+
+    withHome(home, () => {
+      expect(locateMemoryDirs(notes)).toEqual([notesMem]);
+      for (const query of [projSub, projWt]) expect(locateMemoryDirs(query)).toEqual([projMem]);
+    });
   });
 });
