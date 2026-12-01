@@ -769,35 +769,36 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const { dbFilter } = await resolveScope({ repo: params.repo, all: params.all });
       // The human queue - agent-decided rows no human has ratified.
       const filter = params.unratified ? { ...dbFilter, unratified: true } : dbFilter;
-      // Filter AFTER shaping (relationFieldsFor needs the row's own id) and slice LAST, so
-      // `status: 'active'` excludes superseded rows rather than truncating before they are
-      // even checked - `align context sync` relies on this to stop leaking superseded
-      // decisions into .align/decisions.md.
-      return db
-        .listDecisions(filter)
-        .map((row) => {
-          const cite = localCitationFor(row.sourceUrl);
-          return {
-            id: row.id,
-            title: row.title,
-            summary: row.summary,
-            platform: row.platform,
-            created_at: row.createdAt,
-            // Absent when the source did not say, so a consumer sees the shape it
-            // saw before (the field's meaning is on the type in gateway-client.ts).
-            ...(row.decidedAt ? { decided_at: row.decidedAt } : {}),
-            ...(row.sourceUrl ? { source_url: row.sourceUrl } : {}),
-            ...(cite ? { cite } : {}),
-            ...provenanceOf(row),
-            ...relationFieldsFor(row.id, undefined, filter.scopeRestrict),
-          };
-        })
-        // Both filters run before the slice, so a match past the limit is still returned.
-        .filter((d) => params.platform === undefined || d.platform === params.platform)
-        .filter((d) => params.status === undefined ? true
-          : params.status === 'active' ? d.status !== 'superseded'
-          : d.status === params.status)
-        .slice(0, limit);
+      const shape = (row: DecisionRow) => {
+        const cite = localCitationFor(row.sourceUrl);
+        return {
+          id: row.id,
+          title: row.title,
+          summary: row.summary,
+          platform: row.platform,
+          created_at: row.createdAt,
+          // Absent when the source did not say, so a consumer sees the shape it
+          // saw before (the field's meaning is on the type in gateway-client.ts).
+          ...(row.decidedAt ? { decided_at: row.decidedAt } : {}),
+          ...(row.sourceUrl ? { source_url: row.sourceUrl } : {}),
+          ...(cite ? { cite } : {}),
+          ...provenanceOf(row),
+          ...relationFieldsFor(row.id, undefined, filter.scopeRestrict),
+        };
+      };
+      // Both filters run before the limit, so a match past the limit is still returned: `status: 'active'`
+      // excludes superseded rows rather than truncating before they are even checked - `align context sync`
+      // relies on this to stop leaking superseded decisions into .align/decisions.md. Each shaped row reads
+      // its links, so the loop stops once the limit is met. A negative or non-numeric limit keeps the
+      // meaning slice gives it (count from the end, or nothing), which needs every row.
+      const rows: Array<ReturnType<typeof shape>> = [];
+      for (const row of db.listDecisions(filter)) {
+        if (limit >= 0 && rows.length >= limit) break;
+        if (params.platform !== undefined && row.platform !== params.platform) continue;
+        const d = shape(row);
+        if (params.status === undefined || (params.status === 'active' ? d.status !== 'superseded' : d.status === params.status)) rows.push(d);
+      }
+      return rows.slice(0, limit);
     },
 
     /**
