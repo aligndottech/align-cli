@@ -1130,8 +1130,10 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const unclassified = typed.find(t => !t.typed);
       const confidence = Math.max(...typed.map(t => t.confidence));
       const status = conflicts.length ? statusForConflicts(conflicts) : undefined;
+      // A prompt the judge read only part of is incomplete too: a rule stated late may not have been seen.
+      const truncated = cutNote !== null;
 
-      if (status && !(status === 'question' && unclassified)) {
+      if (status && !(status === 'question' && (unclassified || truncated))) {
         return {
           status,
           confidence,
@@ -1169,6 +1171,19 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
           message:
             `Could not check ${relevant_decisions.length} related decision(s) - the relationship classifier did not run. ` +
             `This is NOT a pass: treat it as unchecked and review these decisions before proceeding.${hint}`,
+        };
+      }
+
+      if (status === 'question' && truncated) {
+        return {
+          status: 'unknown',
+          reason: 'classifier_error',
+          confidence: 0,
+          relevant_decisions,
+          conflicts: [],
+          ...notes,
+          message: `A model flagged ${conflicts.length} decision(s), but it read only part of the text, so this change was not fully checked. ` +
+            `This is NOT a pass: treat it as unchecked and review these decisions before proceeding. ${cutNote}`,
         };
       }
 

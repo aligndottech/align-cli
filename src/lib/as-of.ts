@@ -38,6 +38,7 @@
  * history event can carry an `acknowledged_at` after the cutoff; and server-side limits (topic timeline 50, conflicts 50) are spent
  * before the filter, so an as-of answer can be shorter than the true as-of graph.
  */
+import { statusForConflicts } from './conflict-severity.js';
 import { type AlignmentResult, type ConflictsResult, GatewayError } from './gateway-client.js';
 import type { TimelineRow, TopicTimelineResult } from './mcp-timeline-tools.js';
 
@@ -151,7 +152,9 @@ export async function filterAlignmentAsOf(result: AlignmentResult, guard: AsOfGu
   let status = result.status;
   if (status !== 'unknown') {
     if (keptConflicts.length > 0) {
-      // A conflict against a decision that predates the cutoff is still a finding.
+      // A conflict against a decision that predates the cutoff is still a finding. Its status comes
+      // from what survived: a dropped program conflict leaves only model ones, which are a question.
+      if (status === 'conflicting' || status === 'question') status = statusForConflicts(keptConflicts);
     } else if (status === 'conflicting' || status === 'question') {
       status = keptRelevant.length > 0 ? 'retrieved' : 'no-context';
     } else if (keptRelevant.length === 0) {
