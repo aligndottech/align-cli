@@ -1,7 +1,7 @@
 import { type Command, Option } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createConfigStore, type EnvName } from '../lib/config.js';
@@ -566,6 +566,11 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
       }
     }
 
+    // Untracked gitignored files (build outputs, scratch scripts, local .env without secrets)
+    // do not belong in commit history, so checking them against repo decisions only adds noise.
+    // Runs after the secret scan so credentials written into `.env` are still denied first.
+    if (pre && context && (await isUntrackedGitignored(context))) process.exit(0);
+
     // A RATIFIED deterministic rule stops the FIRST attempt, inline. The pure
     // matcher runs first and costs nothing; the tenant's rules are fetched only when it hits,
     // so an ordinary edit pays no request. No ratified rule, an unreadable answer or local
@@ -776,6 +781,67 @@ async function inThisRepository(filePath: string): Promise<boolean> {
 async function commonGitDir(cwd: string): Promise<string | null> {
   const out = await gitOutput(['rev-parse', '--git-common-dir'], { cwd });
   return out ? realPathOf(path.resolve(cwd, out)) : null;
+}
+
+const GIT_IGNORE_TIMEOUT_MS = 2000;
+const GIT_REPO_ENV_KEYS = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_CEILING_DIRECTORIES',
+]);
+
+function cleanGitProbeEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !GIT_REPO_ENV_KEYS.has(key.toUpperCase())) env[key] = value;
+  }
+  return env;
+}
+
+function runGitIn(cwd: string, args: string[]): Promise<{ code: number | null; stdout: string }> {
+  return new Promise((resolve) => {
+    execFile('git', args, { cwd, env: cleanGitProbeEnv(), timeout: GIT_IGNORE_TIMEOUT_MS, encoding: 'utf8' }, (err, stdout) => {
+      if (!err) {
+        resolve({ code: 0, stdout: typeof stdout === 'string' ? stdout : '' });
+        return;
+      }
+      const code = typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : null;
+      resolve({ code, stdout: '' });
+    });
+  });
+}
+
+/**
+ * Whether `filePath` is both gitignored and untracked in its enclosing git worktree.
+ * Fails open (returns false) outside a git repo or on any git error/timeout.
+ */
+async function isUntrackedGitignored(filePath: string): Promise<boolean> {
+  try {
+    const file = realPathOf(path.resolve(process.cwd(), filePath));
+    let dir = path.dirname(file);
+    while (!existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    if (!existsSync(dir)) return false;
+
+    const top = await runGitIn(dir, ['rev-parse', '--show-toplevel']);
+    if (top.code !== 0) return false;
+    const topLevelRaw = top.stdout.trim();
+    if (!topLevelRaw) return false;
+
+    const topLevel = realPathOf(topLevelRaw);
+    const rel = path.relative(topLevel, file);
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return false;
+    const gitRel = rel.split(path.sep).join('/');
+
+    // Without --no-index, `git check-ignore` exits 0 only for ignored paths that are NOT tracked in the index.
+    const ignored = await runGitIn(topLevel, ['check-ignore', '-q', '--', gitRel]);
+    return ignored.code === 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
