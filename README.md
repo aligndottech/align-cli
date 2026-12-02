@@ -5,11 +5,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Node](https://img.shields.io/node/v/@aligndottech/cli.svg)](https://nodejs.org)
 
-**Your AI agents know the code. They don't know the company.**
+**Your company decides. Your AI follows.**
 
 Align reads the decisions your team already made, from commits, pull requests, docs, tickets and
-chat. Then it checks your coding agent's changes against them. Nobody writes the decisions in by
-hand: Align reads them from where they were made, and reads again when you run it.
+chat, and keeps what was decided, why and by whom. Your coding agent looks them up before it
+changes the code. When only a model thinks a change goes against a decision, the check asks the
+decision's owner instead of refusing it.
+One check needs no model: a co-change rule (`align rule`) makes `align check` fail a change that
+touches some files without the file it must also touch.
 
 See it catch a decision in a few seconds, with nothing installed and no account or AI key:
 
