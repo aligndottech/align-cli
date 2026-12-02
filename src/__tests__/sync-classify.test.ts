@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { createLocalDb } from '../lib/local-db.js';
 
 const llm = vi.hoisted(() => ({ configured: true, preferred: undefined as string | undefined }));
@@ -12,7 +12,7 @@ vi.mock('../lib/local-llm.js', async (orig) => ({
   preferredProvider: () => llm.preferred,
 }));
 
-import { classifyUnclassified, estimateClassify, unclassifiedItems } from '../lib/sync/classify.js';
+import { CLASSIFY_AUDIT_ACTION, classifyUnclassified, estimateClassify, unclassifiedItems } from '../lib/sync/classify.js';
 
 /**
  * L5 Test List (--classify, Decision 1; the ONLY path that types imported items):
@@ -83,6 +83,45 @@ describe('estimateClassify', () => {
     db.insertLink({ sourceId: weak, targetId: ids[1]!.id, relation: 'relates', confidence: 0.4 });
     db.close();
     expect(unclassifiedItems(dbPath, 100).map((u) => u.title)).toEqual(['item 1']);
+  });
+
+  it('counts the items without reading their text', () => {
+    seed(30);
+    const all = vi.spyOn(StatementSync.prototype, 'all');
+    const get = vi.spyOn(StatementSync.prototype, 'get');
+    try {
+      expect(estimateClassify(dbPath, 5).available).toBe(30);
+      const rows = [...all.mock.results, ...get.mock.results].flatMap((r) => (r.type === 'return' ? [r.value].flat() : []));
+      expect(rows.filter((row) => typeof row === 'object' && row !== null && 'summary' in row)).toEqual([]);
+    } finally {
+      all.mockRestore();
+      get.mockRestore();
+    }
+  });
+
+  it('the estimate is the number of items a run would pick, whatever excludes the others', () => {
+    seed(7);
+    const db = createLocalDb(dbPath);
+    const id = (t: string) => db.listDecisions().find((d) => d.title === t)!.id;
+    const old0 = id('old 0');
+    db.replaceLink({ sourceId: id('item 0'), targetId: old0, relation: 'supersedes', confidence: 0.8 });
+    db.insertLink({ sourceId: id('old 1'), targetId: id('item 1'), relation: 'contradicts', confidence: 0.8 });
+    const weak = db.insertDecision({ title: 'weak', summary: 'w', sourceUrl: 'https://github.com/o/r/pull/98', platform: 'github' });
+    db.insertLink({ sourceId: weak, targetId: old0, relation: 'relates', confidence: 0.4 });
+    const certain = db.insertDecision({ title: 'certain', summary: 'c', sourceUrl: 'https://github.com/o/r/pull/99', platform: 'github' });
+    db.insertLink({ sourceId: certain, targetId: old0, relation: 'relates', confidence: 1, detectorVersion: 'ref' });
+    db.insertAudit({ decisionId: id('item 2'), action: CLASSIFY_AUDIT_ACTION, actor: null });
+    db.close();
+    const picked = unclassifiedItems(dbPath, Number.MAX_SAFE_INTEGER).map((u) => u.title).sort();
+    expect(picked).toEqual(['item 3', 'item 4', 'item 5', 'item 6']);
+    expect(estimateClassify(dbPath, 2)).toMatchObject({ items: 2, available: picked.length });
+  });
+
+  it('an empty graph, or a file with no tables yet, estimates nothing', () => {
+    new DatabaseSync(dbPath).close();
+    expect(estimateClassify(dbPath, 5)).toMatchObject({ items: 0, calls: 0, available: 0 });
+    createLocalDb(dbPath).close();
+    expect(estimateClassify(dbPath, 5)).toMatchObject({ items: 0, calls: 0, available: 0 });
   });
 });
 

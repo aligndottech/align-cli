@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS decision_links (
   confidence REAL NOT NULL DEFAULT 1.0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Reads ask for a row's links from either end (source_id = ? OR target_id = ?). Only source_id led an index
+-- (decision_links_triple_unique), so every lookup by target scanned the table. Additive: an older CLI ignores it.
+CREATE INDEX IF NOT EXISTS idx_decision_links_target ON decision_links(target_id);
 
 CREATE TABLE IF NOT EXISTS decision_refs (
   decision_id TEXT NOT NULL REFERENCES decisions(id) ON DELETE CASCADE,

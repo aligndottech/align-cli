@@ -162,8 +162,17 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
     // one production path), so a stored vector tagged with a DIFFERENT model would produce a
     // plausible, meaningless cosine score rather than an error - excluded here rather than
     // trusted, the same "degrade honestly" rule checkDrift below applies to a single decision.
-    const all = db.getAllEmbeddings({ ...scopeFilter, model: EMBEDDING_MODEL_ID });
-    return all
+    return rankBySimilarity(embedding, db.getAllEmbeddings({ ...scopeFilter, model: EMBEDDING_MODEL_ID }), topK, threshold, excludeId);
+  }
+
+  function rankBySimilarity(
+    embedding: Float32Array,
+    stored: Array<{ decisionId: string; embedding: Float32Array }>,
+    topK: number,
+    threshold: number,
+    excludeId?: string,
+  ): Array<{ decisionId: string; score: number }> {
+    return stored
       .filter(e => e.decisionId !== excludeId)
       .map(e => ({ decisionId: e.decisionId, score: cosineSimilarity(embedding, e.embedding) }))
       .filter(e => e.score >= threshold)
@@ -769,35 +778,36 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const { dbFilter } = await resolveScope({ repo: params.repo, all: params.all });
       // The human queue - agent-decided rows no human has ratified.
       const filter = params.unratified ? { ...dbFilter, unratified: true } : dbFilter;
-      // Filter AFTER shaping (relationFieldsFor needs the row's own id) and slice LAST, so
-      // `status: 'active'` excludes superseded rows rather than truncating before they are
-      // even checked - `align context sync` relies on this to stop leaking superseded
-      // decisions into .align/decisions.md.
-      return db
-        .listDecisions(filter)
-        .map((row) => {
-          const cite = localCitationFor(row.sourceUrl);
-          return {
-            id: row.id,
-            title: row.title,
-            summary: row.summary,
-            platform: row.platform,
-            created_at: row.createdAt,
-            // Absent when the source did not say, so a consumer sees the shape it
-            // saw before (the field's meaning is on the type in gateway-client.ts).
-            ...(row.decidedAt ? { decided_at: row.decidedAt } : {}),
-            ...(row.sourceUrl ? { source_url: row.sourceUrl } : {}),
-            ...(cite ? { cite } : {}),
-            ...provenanceOf(row),
-            ...relationFieldsFor(row.id, undefined, filter.scopeRestrict),
-          };
-        })
-        // Both filters run before the slice, so a match past the limit is still returned.
-        .filter((d) => params.platform === undefined || d.platform === params.platform)
-        .filter((d) => params.status === undefined ? true
-          : params.status === 'active' ? d.status !== 'superseded'
-          : d.status === params.status)
-        .slice(0, limit);
+      const shape = (row: DecisionRow) => {
+        const cite = localCitationFor(row.sourceUrl);
+        return {
+          id: row.id,
+          title: row.title,
+          summary: row.summary,
+          platform: row.platform,
+          created_at: row.createdAt,
+          // Absent when the source did not say, so a consumer sees the shape it
+          // saw before (the field's meaning is on the type in gateway-client.ts).
+          ...(row.decidedAt ? { decided_at: row.decidedAt } : {}),
+          ...(row.sourceUrl ? { source_url: row.sourceUrl } : {}),
+          ...(cite ? { cite } : {}),
+          ...provenanceOf(row),
+          ...relationFieldsFor(row.id, undefined, filter.scopeRestrict),
+        };
+      };
+      // Both filters run before the limit, so a match past the limit is still returned: `status: 'active'`
+      // excludes superseded rows rather than truncating before they are even checked - `align context sync`
+      // relies on this to stop leaking superseded decisions into .align/decisions.md. Each shaped row reads
+      // its links, so the loop stops once the limit is met. A negative or non-numeric limit keeps the
+      // meaning slice gives it (count from the end, or nothing), which needs every row.
+      const rows: Array<ReturnType<typeof shape>> = [];
+      for (const row of db.listDecisions(filter)) {
+        if (limit >= 0 && rows.length >= limit) break;
+        if (params.platform !== undefined && row.platform !== params.platform) continue;
+        const d = shape(row);
+        if (params.status === undefined || (params.status === 'active' ? d.status !== 'superseded' : d.status === params.status)) rows.push(d);
+      }
+      return rows.slice(0, limit);
     },
 
     /**
@@ -915,6 +925,10 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // edit as soon as one graph held two repos. The blame candidates below are not scoped: git
       // names them as the writers of this repo's own lines.
       const { dbFilter } = await resolveScope();
+      // Every question below (the diff, its changed lines or the intent, and later_on_topic) ranks the same stored vectors,
+      // so they are read once for this check and never kept past it: a decision stored after this call is seen by the next.
+      let scoped: Array<{ decisionId: string; embedding: Float32Array }> | undefined;
+      const inScope = () => (scoped ??= db.getAllEmbeddings({ ...dbFilter, model: EMBEDDING_MODEL_ID }));
       // The edit hook's five are chosen from every row over its floor by the dense rank fused with the stored
       // keyword rank. An adjudicated check keeps the dense five: each of its candidates costs a provider call
       // and can move an exit code, and that order was not measured.
@@ -924,7 +938,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const asksChanged = changed !== '' && changed !== diff.trim();
       const window = 5 + hidden.size;
       const topK = opts.depth === 'related' || asksChanged ? Number.MAX_SAFE_INTEGER : window;
-      let found = await findSimilar(embedding, topK, threshold, undefined, dbFilter);
+      let found = rankBySimilarity(embedding, inScope(), topK, threshold);
       if (asksChanged) {
         // The whole diff is mostly the file's name and the lines around the change, so it sits next to every commit that
         // touched the file: on a real repo a decision stating the rule the edit reverses ranked 40th of 66 by the diff and
@@ -932,7 +946,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
         // looser question than the diff, so no more than two) take the last places of the five, and the rest keep the
         // dense order and scores they had. A question that adds nothing new leaves the five exactly as they were, and
         // the cut stays five, so the provider calls do not grow.
-        const second = await findSimilar(await getEmbedding(changed), topK, threshold, undefined, dbFilter);
+        const second = rankBySimilarity(await getEmbedding(changed), inScope(), topK, threshold);
         const seen = new Set(found.filter(r => !hidden.has(r.decisionId)).slice(0, 5).map(r => r.decisionId));
         const extras = second.filter(r => !hidden.has(r.decisionId)).slice(0, CHANGED_LINES_PLACES).filter(r => !seen.has(r.decisionId));
         if (extras.length) {
@@ -952,7 +966,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           const second = await Promise.race([
-            (async () => findSimilar(await getEmbedding(intent), topK, threshold, undefined, dbFilter))(),
+            (async () => rankBySimilarity(await getEmbedding(intent), inScope(), topK, threshold))(),
             new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.max(0, INTENT_DEADLINE_MS - (Date.now() - startedAt))); }),
           ]);
           if (second) found = maxScorePerDecision(found, second);
@@ -1000,12 +1014,11 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // them. The cost of this direction: a future caller misspelling the value adjudicates,
       // so keep `depth` typed as the union at every call site rather than widening it.
       // The same later_on_topic rule as search, so the edit hook can say a decision has a newer one.
-      // Same scope as this check's own retrieval above, built once and
-      // only when a candidate is shown, so a check with no candidates loads no vectors.
+      // The vectors this check's own retrieval read above, mapped once and only when a candidate is shown.
       let checkVectors: Map<string, Float32Array> | undefined;
       const laterOf = (id: string) => {
         const row = db.getDecisionById(id);
-        checkVectors ??= new Map(db.getAllEmbeddings({ ...dbFilter, model: EMBEDDING_MODEL_ID })
+        checkVectors ??= new Map(inScope()
           .filter(e => !hidden.has(e.decisionId)).map(e => [e.decisionId, e.embedding]));
         const later = row ? laterOnTopicFor(row, checkVectors, { dbFilter, createdBefore: undefined, hidden }) : [];
         return later.length ? { later_on_topic: later } : {};

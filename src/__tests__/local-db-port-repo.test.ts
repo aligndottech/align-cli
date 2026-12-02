@@ -6,8 +6,8 @@
  * and source_key='git|https://github.com/443/...'. Once #700 dropped the port for new imports, repo-scoped
  * queries missed every historical row and re-imports created duplicate clean rows beside them.
  */
-import { afterEach, describe, expect, it } from 'vitest';
-import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -328,5 +328,26 @@ describe('port-prefixed repo migration on createLocalDb', () => {
     writer.exec('ROLLBACK');
     writer.close();
     opener.close();
+  });
+
+  it('reads no decision text on open when every GitHub row is clean', () => {
+    const dbPath = tempDb();
+    createLocalDb(dbPath).close();
+    const raw = new DatabaseSync(dbPath);
+    const insert = raw.prepare(`INSERT INTO decisions (id, title, summary, source_url, platform, repo, source_key) VALUES (?, ?, ?, ?, ?, 'github.com/acme/widgets', NULL)`);
+    // Every ordinary commit and blob URL has four path segments, so a URL-shaped filter matched all of them.
+    for (let i = 0; i < 20; i++) insert.run(`clean-git-${i}`, `Commit ${i}`, `Body ${i}`, `https://github.com/acme/widgets/commit/c0ffee${i}`, 'git');
+    insert.run('clean-doc', 'ADR 0002', 'Body', 'https://github.com/acme/widgets/blob/main/docs/adr/0002.md', 'docs');
+    const all = vi.spyOn(StatementSync.prototype, 'all');
+    const get = vi.spyOn(StatementSync.prototype, 'get');
+    try {
+      repairPortPrefixedRepos(raw);
+      const rows = [...all.mock.results, ...get.mock.results].flatMap((r) => (r.type === 'return' ? [r.value].flat() : []));
+      expect(rows.filter((row) => typeof row === 'object' && row !== null && 'summary' in row)).toEqual([]);
+    } finally {
+      all.mockRestore();
+      get.mockRestore();
+      raw.close();
+    }
   });
 });
