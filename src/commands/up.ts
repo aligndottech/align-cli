@@ -33,6 +33,11 @@ export async function ensureLocalGraph(
   return (await init()).dbPath;
 }
 
+/** Where `align up` sends: --env when given, else ALIGN_ENV (the person's own choice of destination), else local. */
+export function resolveUpEnv(optEnv: string | undefined, vars: Record<string, string | undefined>): string | undefined {
+  return optEnv ?? vars['ALIGN_ENV'];
+}
+
 export async function runUp(
   o: { env?: string; limit?: string; out?: string; approve?: boolean; docsPath?: string[] },
   d: { run(argv: string[]): Promise<number>; out(line: string): void; ensureLocalGraph?: () => Promise<string | null> },
@@ -101,7 +106,7 @@ export function registerUpCommand(program: Command): void {
     .option('--approve', 'Allow adding the import line to CLAUDE.md when there is no terminal to ask in')
     .action(async (opts: { env?: string; limit?: string; out?: string; approve?: boolean; docsPath?: string[] }) => {
       // ALIGN_ENV is the person's own choice of destination, so it counts as naming one.
-      const code = await runUp({ ...opts, env: opts.env ?? process.env['ALIGN_ENV'] }, {
+      const code = await runUp({ ...opts, env: resolveUpEnv(opts.env, process.env) }, {
         run: async (argv) => {
           const { command, args } = upChildCommand(argv);
           const r = await execa(command, args, { stdio: 'inherit', reject: false });

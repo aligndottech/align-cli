@@ -15,6 +15,9 @@
  * 7. A "## Decision" heading inside a fenced example or an HTML comment is not the Decision section, and a heading inside
  *    a fence in the Decision section does not end it.
  * 8. A wrapped first list item is joined with its continuation lines; a blank line or the next item still ends it.
+ * 9. Fresh-review gaps (2 Dec 2026): a cut that leaves no whole word falls back to the heading alone; "## Decisions"
+ *    and "## Decision: <text>" are the Decision section (the inline text is the rule when the section has no body);
+ *    a setext underline is not rule text.
  */
 import { describe, expect, it } from 'vitest';
 import { type ListedDecision, selectForFile } from '../lib/context-from-graph.js';
@@ -121,5 +124,27 @@ describe('8. a wrapped first list item keeps its continuation', () => {
   it('a blank line after the first item still ends it', () => {
     const body = '# Ports\n\n## Decision\n\n- Serve on 8080.\n\n  A second paragraph of the item.\n';
     expect(titles([adr('0010-ports.md', body)])).toEqual(['Ports: Serve on 8080.']);
+  });
+});
+
+describe('9. fresh-review gaps', () => {
+  it('a rule with no word boundary before the cap keeps the heading alone, not "A: ..."', () => {
+    expect(titles([adr('0010-blob.md', `# A\n\n${'x'.repeat(500)}\n`)])).toEqual(['A']);
+  });
+  it('a "## Decisions" (plural) section is the Decision section', () => {
+    const body = '# Pick D\n\nPre text.\n\n## Decisions\n\nWe pick D for every queue.\n';
+    expect(titles([adr('0011-d.md', body)])).toEqual(['Pick D: We pick D for every queue.']);
+  });
+  it('a "## Decision: <text>" heading is the Decision section, and its body is the rule', () => {
+    const body = '# Pick K\n\nPre text.\n\n## Decision: Use K for queues\n\nWe use K, one topic per stream.\n';
+    expect(titles([adr('0012-k.md', body)])).toEqual(['Pick K: We use K, one topic per stream.']);
+  });
+  it('with no body, the inline text of "## Decision: <text>" is the rule', () => {
+    const body = '# Pick K\n\nPre text.\n\n## Decision: Use K for queues\n\n## Consequences\n\nMore topics.\n';
+    expect(titles([adr('0013-k.md', body)])).toEqual(['Pick K: Use K for queues']);
+  });
+  it('a setext underline is not printed as part of the rule', () => {
+    expect(titles([adr('0014-g.md', '# G\n\n=====\nWe do G.\n')])).toEqual(['G: We do G.']);
+    expect(titles([adr('0015-h.md', '# H\n\n-----\nWe do H.\n')])).toEqual(['H: We do H.']);
   });
 });

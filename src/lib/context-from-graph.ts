@@ -240,8 +240,10 @@ function headingRowTitle(r: ListedDecision): { title: string; proof?: string } |
  * is joined into one line; Status/Date lines and blockquote notes are skipped. Null when there is no such prose.
  */
 const ADR_RULE_CAP = 400;
-const DECISION_SECTION = /^(?:#{2,6}|={2,6})\s+decision(?:\s+outcome)?\s*:?\s*$/i;
-const NOT_PROSE = /^(?:[#|>]|=+\s)/;
+// "Decisions" and "Decision: <text>" are the same section; the inline text is the rule when the section has no body.
+const DECISION_SECTION = /^(?:#{2,6}|={2,6})\s+decisions?(?:\s+outcome)?\s*(?::\s*(.*?))?\s*$/i;
+// A setext underline (`=====`, `-----`) is markup, not rule text.
+const NOT_PROSE = /^(?:[#|>]|=+\s|=+$|-{2,}$)/;
 const META_LINE = /^(?:status|date|updated|deciders?|decided|authors?|owners?|reviewers?|supersedes|superseded by|tags|technical story)\s*:/i;
 function adrRuleText(summary: string): string | null {
   const lines = stripLeadingHtmlComments(summary).replace(/\r\n?/g, '\n').split('\n');
@@ -285,12 +287,16 @@ function adrRuleText(summary: string): string | null {
     // A list item's wrapped lines belong to it; the next item or a blank line ends it (above).
     para.push(line.replace(/^(?:[-*+]|\d{1,3}[.)])\s+/, ''));
   }
-  const text = para.join(' ').replace(/\*\*|__/g, '').trim();
+  const inline = decision >= 0 ? (DECISION_SECTION.exec(lines[decision]!.trim())?.[1] ?? '') : '';
+  const text = (para.length ? para.join(' ') : inline).replace(/\*\*|__/g, '').trim();
   if (!/[\p{L}\p{N}]/u.test(text)) return null;
   if (text.length <= ADR_RULE_CAP) return text;
   const cut = text.slice(0, ADR_RULE_CAP - 3);
   const whole = /\s/.test(text[ADR_RULE_CAP - 3] ?? '') ? cut : cut.replace(/\s*\S*$/, '');
-  return `${whole.replace(/[\s,;:]+$/, '')}...`;
+  const kept = whole.replace(/[\s,;:]+$/, '');
+  // No word boundary before the cap (a URL or a blob) leaves nothing to show; the heading alone is better than "A: ...".
+  if (!/[\p{L}\p{N}]/u.test(kept)) return null;
+  return `${kept}...`;
 }
 
 /** The ADR number in a row's file name (`0003-x.md`, `ADR-12_x.md`), or null for a document that is not a numbered ADR. */
