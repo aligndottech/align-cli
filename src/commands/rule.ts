@@ -23,7 +23,13 @@ export interface RuleAddOptions { when?: string[]; require?: string[]; summary?:
 const NO_GRAPH = 'There is no local graph yet. Run `align local start` (or `align setup --local`) first.';
 
 export async function runRuleAdd(title: string | undefined, opts: RuleAddOptions, deps: RuleCommandDeps): Promise<number> {
-  if (opts.fromLibrary !== undefined) return runRuleAddFromLibrary(opts.fromLibrary, deps);
+  if (opts.fromLibrary !== undefined) {
+    if (title !== undefined || opts.when !== undefined || opts.require !== undefined || opts.summary !== undefined) {
+      deps.err('--from-library records a built-in rule as it is. Drop the title, --when, --require and --summary, or drop --from-library to write your own co-change rule.');
+      return 2;
+    }
+    return runRuleAddFromLibrary(opts.fromLibrary, deps);
+  }
   if (title === undefined || title.trim() === '') {
     deps.err('Give the rule a title: it is the decision a flag will cite. Put the title first, before the flags, because --when and --require take every word after them: align rule add "<title>" --when <glob...> --require <path...>');
     return 2;

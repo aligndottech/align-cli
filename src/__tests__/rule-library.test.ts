@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type RuleCommandDeps, runRuleAdd, runRuleLibrary } from '../commands/rule.js';
-import { packagedPersonEntries, type PersonEntry } from '../lib/rule-library.js';
+import { packagedPersonEntries, type PersonEntry, personEntryDefects } from '../lib/rule-library.js';
 import { DatabaseSync } from 'node:sqlite';
 
 const entry = (id: string, over: Partial<PersonEntry> = {}): PersonEntry => ({
@@ -70,6 +70,30 @@ describe('align rule add --from-library', () => {
     expect(titles()).toHaveLength(1);
   });
 
+  it('a changed statement in a later release does not add a second decision, and leaves the first alone', async () => {
+    await runRuleAdd(undefined, { fromLibrary: 'keep-diffs-small' }, deps());
+    const reworded = { ...deps(), entries: () => [entry('keep-diffs-small', { statement: 'Reworded.' })] };
+    out = [];
+    expect(await runRuleAdd(undefined, { fromLibrary: 'keep-diffs-small' }, reworded)).toBe(0);
+    expect(out.join('\n')).toMatch(/already/i);
+    expect(titles()).toEqual(['Rule text for keep-diffs-small.']);
+  });
+
+  it('stores the rationale as the summary and no repo, so the rule applies everywhere', async () => {
+    await runRuleAdd(undefined, { fromLibrary: 'keep-diffs-small' }, deps());
+    const db = new DatabaseSync(dbPath);
+    try {
+      expect(db.prepare('SELECT summary, repo, platform FROM decisions').get()).toMatchObject({ summary: 'Why keep-diffs-small.', repo: null, platform: 'cli' });
+    } finally { db.close(); }
+  });
+
+  it('combined with a title or a co-change flag it refuses, and records nothing', async () => {
+    expect(await runRuleAdd('T', { fromLibrary: 'keep-diffs-small' }, deps())).toBe(2);
+    expect(await runRuleAdd(undefined, { fromLibrary: 'keep-diffs-small', when: ['a/**'] }, deps())).toBe(2);
+    expect(err.join('\n')).toMatch(/--from-library/);
+    expect(fs.existsSync(dbPath)).toBe(false);
+  });
+
   it('an unknown id exits 1 naming the id and points at the list, and records nothing', async () => {
     expect(await runRuleAdd(undefined, { fromLibrary: 'nope' }, deps())).toBe(1);
     expect(err.join('\n')).toMatch(/nope/);
@@ -83,33 +107,27 @@ describe('align rule add --from-library', () => {
   });
 });
 
+describe('personEntryDefects', () => {
+  it('passes a good entry', () => expect(personEntryDefects(entry('keep-diffs-small'))).toEqual([]));
+
+  it('names each defect (positive control: the check can fail)', () => {
+    expect(personEntryDefects(entry('Bad_Id'))).toContain('id_not_kebab');
+    expect(personEntryDefects(entry('a', { version: 0 }))).toContain('version');
+    expect(personEntryDefects(entry('a', { layers: ['company'] }))).toContain('not_person_layer');
+    expect(personEntryDefects(entry('a', { layers: ['company', 'person'] }))).not.toContain('not_person_layer');
+    expect(personEntryDefects(entry('a', { needs: { upstreams: ['linear'] } }))).toContain('needs_a_connected_tool');
+    expect(personEntryDefects(entry('a', { needs: { setup: 'private_scopes' } }))).toContain('needs_a_connected_tool');
+    expect(personEntryDefects(entry('a', { enforcement: 'bound' as never }))).toContain('enforcement');
+    expect(personEntryDefects(entry('a', { statement: 'A \u2014 B.' }))).toContain('em_dash');
+    expect(personEntryDefects(entry('a', { rationale: 'This ensures safety.' }))).toContain('compliance_claim');
+  });
+});
+
 describe('the packaged person entries', () => {
-  const BANNED = /\b(?:complian\w*|certified|ensur(?:e|es|ed|ing)|guarantee\w*|satisf(?:y|ies|ied|ying))\b/i;
   const entries = packagedPersonEntries();
 
-  it('are all person-layer, and none needs a connected tool', () => {
-    for (const e of entries) {
-      expect(e.layers, e.id).toContain('person');
-      expect(e.needs.upstreams ?? [], e.id).toEqual([]);
-      expect(e.needs.setup, e.id).toBeUndefined();
-      expect(['judged', 'guidance'], e.id).toContain(e.enforcement);
-    }
-  });
-
-  it('have unique kebab-case ids and whole-number versions', () => {
+  it('have no defects and unique ids', () => {
+    for (const e of entries) expect(personEntryDefects(e), e.id).toEqual([]);
     expect(new Set(entries.map((e) => e.id)).size).toBe(entries.length);
-    for (const e of entries) {
-      expect(e.id).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-      expect(Number.isInteger(e.version) && e.version >= 1, e.id).toBe(true);
-    }
-  });
-
-  it('carry no em-dash and no compliance claim', () => {
-    for (const e of entries) {
-      for (const text of [e.statement, e.rationale]) {
-        expect(text, e.id).not.toContain('—');
-        expect(text, e.id).not.toMatch(BANNED);
-      }
-    }
   });
 });
