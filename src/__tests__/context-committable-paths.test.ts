@@ -74,6 +74,21 @@ describe('a docs row is committable only when its own text is in the committed f
     expect(committableFromRepo([{ platform: 'docs', title: 'Acquire Initech in Q3', source_url: url('docs/adr/1.md') }], repo)).toBe(false);
   });
 
+  // Align cuts a long line it prints and marks the cut with "..." (context-from-graph.ts). The cut text is a prefix of
+  // the committed line, so it is the repo's own text, and the export must not refuse it (agenda-intelligence-md README).
+  it('a line Align cut and marked with ... counts when the text before the mark is in the committed file', () => {
+    put('README.md', '## Contributing\n\nFound a missed mismatch? [Open an issue](https://x.test/new) with a minimal, sanitized packet.\n'); git('add', '.'); commit();
+    expect(committableFromRepo([{ platform: 'docs', title: 'Found a missed mismatch? [Open an issue](https://x.test/new) with a...', source_url: url('README.md#contributing') }], repo)).toBe(true);
+    put('docs/adr/3.md', '# v1 policy\n\nRenaming required fields\nrequires a major version.\n'); git('add', '.'); commit();
+    expect(committableFromRepo([{ platform: 'docs', title: 'Renaming required fields requires a...', source_url: url('docs/adr/3.md') }], repo)).toBe(true);
+  });
+
+  it('a cut line whose text before the mark is not in the committed file stays private', () => {
+    put('README.md', '## Contributing\n\nOpen an issue.\n'); git('add', '.'); commit();
+    expect(committableFromRepo([{ platform: 'docs', title: 'Acquire Initech in Q3 before the...', source_url: url('README.md#contributing') }], repo)).toBe(false);
+    expect(committableFromRepo([{ platform: 'docs', title: '...', source_url: url('README.md#contributing') }], repo)).toBe(false);
+  });
+
   it('a title taken from the filename of a committed file with no heading counts', () => {
     put('docs/adr/0007-use-cockroachdb.md', 'We picked it for the multi-region writes.\n'); git('add', '.'); commit();
     expect(committableFromRepo([{ platform: 'docs', title: 'Use Cockroachdb', source_url: url('docs/adr/0007-use-cockroachdb.md') }], repo)).toBe(true);

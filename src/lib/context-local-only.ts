@@ -146,8 +146,12 @@ function titleIsInCommittedFile(repoRoot: string, relPath: string, title: string
   if (title === humanizeFilename(relPath)) return true;
   try {
     const committed = execFileSync('git', ['-C', repoRoot, 'show', `HEAD:${relPath}`], { stdio: 'pipe' }).toString();
+    // A line Align cut is printed as its opening words plus "..." (context-from-graph.ts), so the words before the mark are
+    // what has to be in the file. The mark itself is Align's, and the committed text rarely holds it at that point.
+    const printed = squash(title.replace(/\s*\.\.\.$/, ''));
+    if (!printed) return false;
     // The printed prose has its emphasis marks stripped, the committed file keeps them.
-    return squash(committed).includes(squash(title)) || squash(committed.replace(/\*\*|__/g, '')).includes(squash(title));
+    return squash(committed).includes(printed) || squash(committed.replace(/\*\*|__/g, '')).includes(printed);
   } catch { return false; }
 }
 
