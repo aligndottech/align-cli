@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { findFilesRecursive, firstNonBlankLine, sortByMtimeDesc } from '../fs-scan.js';
 import type { CanonicalSession, SessionAdapter, SessionTurn } from '../types.js';
+import { createWorkspaceMatcher } from '../workspace-match.js';
 
 interface CodexLine {
   type?: string;
@@ -42,7 +43,8 @@ function peekMeta(filePath: string): { sessionId: string | null; cwd: string | n
  *  every adapter here has to scan and match by content regardless of tree shape. */
 export function locateSessionFilesUnder(sessionsRoot: string, cwd: string): string[] {
   const files = findFilesRecursive(sessionsRoot, /\.jsonl$/);
-  return sortByMtimeDesc(files.filter(f => peekMeta(f).cwd === cwd));
+  const matcher = createWorkspaceMatcher(cwd);
+  return sortByMtimeDesc(files.filter(f => matcher.matches(peekMeta(f).cwd)));
 }
 
 function joinText(content: Array<{ type?: string; text?: string }> | undefined): string {

@@ -13,17 +13,21 @@
  * See the module docstring for what the docs do and do not say.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assertIsolatedHome } from './helpers/isolated-home.js';
+import { rmDir } from './helpers/rm-dir.js';
 
 import {
   DECISION_MEMORY_TYPES,
   extractMemoryDecisions,
+  locateMemoryDirs,
   locateMemoryFiles,
   MEMORY_TYPES,
   parseMemoryFile,
+  projectDirForClaudeSession,
 } from '../lib/sessions/memory-files.js';
 import { buildMemorySourceUrl } from '../lib/sessions/source-url.js';
 
@@ -47,7 +51,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmDir(root);
+  rmDir(join(homedir(), '.claude'));
 });
 
 describe('the documented type vocabulary', () => {
@@ -139,6 +144,83 @@ describe('locateMemoryFiles', () => {
   it('returns [] for a project with no Claude Code data, rather than throwing', () => {
     // The normal case on most machines. An empty list is "never run here", not an error.
     expect(locateMemoryFiles(join(root, 'nowhere'))).toEqual([]);
+  });
+
+  it('resolves Claude subagent transcripts to <project>/memory instead of .../subagents/memory', () => {
+    const projectDir = join(homedir(), '.claude', 'projects', '-tmp-demo-subagent');
+    const subagentDir = join(projectDir, '0d1cdd67-bc25-4934-a503-ec7976e6a3ee', 'subagents');
+    const projMem = join(projectDir, 'memory');
+    mkdirSync(subagentDir, { recursive: true });
+    mkdirSync(projMem, { recursive: true });
+
+    const repoCwd = join(root, 'demo-subagent');
+    mkdirSync(repoCwd, { recursive: true });
+    writeFileSync(
+      join(subagentDir, 'agent-sub1.jsonl'),
+      `${JSON.stringify({ type: 'user', cwd: repoCwd, sessionId: 'sub1', message: { role: 'user', content: 'hi' } })}\n`,
+    );
+    const memFile = join(projMem, 'project_db.md');
+    writeFileSync(memFile, '---\ntype: project\n---\n\n# Use Postgres\n\nChosen for ACID.\n');
+
+    expect(locateMemoryDirs(repoCwd)).toEqual([projMem]);
+    expect(locateMemoryFiles(repoCwd)).toEqual([memFile]);
+  });
+
+  it('deduplicates memory directories across top-level sessions, subagents and linked worktrees', () => {
+    const cleanGitEnv: Record<string, string | undefined> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (v !== undefined && !k.toUpperCase().startsWith('GIT_')) cleanGitEnv[k] = v;
+    }
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: cleanGitEnv, stdio: 'ignore' });
+
+    const realRoot = realpathSync(root);
+    const mainRepo = join(realRoot, 'main-repo');
+    const linkedWt = join(realRoot, 'linked-wt');
+    const subdir = join(mainRepo, 'src');
+    mkdirSync(subdir, { recursive: true });
+    git(mainRepo, 'init', '-q');
+    git(mainRepo, '-c', 'user.name=t', '-c', 'user.email=t@e.co', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-q', '-m', 'init');
+    git(mainRepo, 'worktree', 'add', '-q', '--detach', linkedWt);
+
+    const projectDir = join(homedir(), '.claude', 'projects', '-tmp-main-repo');
+    const subagentDir = join(projectDir, 'sess-1', 'subagents');
+    const projMem = join(projectDir, 'memory');
+    mkdirSync(subagentDir, { recursive: true });
+    mkdirSync(projMem, { recursive: true });
+
+    writeFileSync(
+      join(projectDir, 'sess-1.jsonl'),
+      `${JSON.stringify({ type: 'user', cwd: mainRepo, sessionId: 'sess-1', message: { role: 'user', content: 'hi' } })}\n`,
+    );
+    writeFileSync(
+      join(subagentDir, 'agent-a.jsonl'),
+      `${JSON.stringify({ type: 'user', cwd: linkedWt, sessionId: 'sub-a', message: { role: 'user', content: 'hi' } })}\n`,
+    );
+    writeFileSync(
+      join(subagentDir, 'agent-b.jsonl'),
+      `${JSON.stringify({ type: 'user', cwd: subdir, sessionId: 'sub-b', message: { role: 'user', content: 'hi' } })}\n`,
+    );
+    const memFile = join(projMem, 'feedback_style.md');
+    writeFileSync(memFile, '---\ntype: feedback\n---\n\n# Keep modules focused\n\nBody.\n');
+
+    for (const query of [mainRepo, linkedWt, subdir]) {
+      expect(locateMemoryDirs(query)).toEqual([projMem]);
+      expect(locateMemoryFiles(query)).toEqual([memFile]);
+    }
+  });
+});
+
+describe('projectDirForClaudeSession', () => {
+  it('resolves top-level, subagent, stray and external paths cleanly', () => {
+    const projectsRoot = join(root, 'projects');
+    expect(projectDirForClaudeSession(join(projectsRoot, '-repo', 'sess.jsonl'), projectsRoot))
+      .toBe(join(projectsRoot, '-repo'));
+    expect(projectDirForClaudeSession(join(projectsRoot, '-repo', 'sess', 'subagents', 'agent-1.jsonl'), projectsRoot))
+      .toBe(join(projectsRoot, '-repo'));
+    expect(projectDirForClaudeSession(join(projectsRoot, 'stray.jsonl'), projectsRoot))
+      .toBe(projectsRoot);
+    expect(projectDirForClaudeSession(join(root, 'outside', 'sess.jsonl'), projectsRoot))
+      .toBe(join(root, 'outside'));
   });
 });
 

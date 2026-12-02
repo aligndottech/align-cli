@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { findFilesRecursive, readLines, sortByMtimeDesc } from '../fs-scan.js';
 import type { CanonicalSession, SessionAdapter, SessionToolCall, SessionTurn } from '../types.js';
+import { createWorkspaceMatcher } from '../workspace-match.js';
 
 interface ClaudeCodeLine {
   type?: string;
@@ -38,7 +39,8 @@ function peekCwd(filePath: string): string | null {
 
 export function locateSessionFilesUnder(sessionsRoot: string, cwd: string): string[] {
   const files = findFilesRecursive(sessionsRoot, /\.jsonl$/);
-  const matching = files.filter(f => peekCwd(f) === cwd);
+  const matcher = createWorkspaceMatcher(cwd);
+  const matching = files.filter(f => matcher.matches(peekCwd(f)));
   return sortByMtimeDesc(matching);
 }
 
