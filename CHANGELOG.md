@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.95.0](https://github.com/aligndottech/align-cli/compare/cli-v0.94.1...cli-v0.95.0) (2026-12-02)
+
+
+### Features
+
+* **check:** a model's verdict is a question for the owner, never a refusal (ALI-2170) ([#753](https://github.com/aligndottech/align-cli/issues/753)) ([b5ae6a4](https://github.com/aligndottech/align-cli/commit/b5ae6a40af8760dc58a1e9fd71c3088221d22274))
+* **rule:** person rules from the built-in library ([#755](https://github.com/aligndottech/align-cli/issues/755)) ([3732b1c](https://github.com/aligndottech/align-cli/commit/3732b1c293d2db357eb8616d7e7191bd234bf289))
+
+
+### Bug Fixes
+
+* **local:** scope remoteless repo docs, resolve short decision IDs, and refresh lexical index on ingest ([#749](https://github.com/aligndottech/align-cli/issues/749)) ([925d8bf](https://github.com/aligndottech/align-cli/commit/925d8bf3a0e05c0904a4c61313beca6835749358))
+* skip untracked gitignored files in the edit hook, and find sessions across worktrees and subfolders ([#750](https://github.com/aligndottech/align-cli/issues/750)) ([1084d34](https://github.com/aligndottech/align-cli/commit/1084d3473b346e82f653dd648d40fd90a9e964fe))
+
+
+### Performance Improvements
+
+* **local:** index decision_links by target, skip summaries on open and classify estimate, and read vectors once per check ([#748](https://github.com/aligndottech/align-cli/issues/748)) ([8b14725](https://github.com/aligndottech/align-cli/commit/8b14725454431d9092d79b8177363f32218b49e8))
+
 ## [0.94.1](https://github.com/aligndottech/align-cli/compare/cli-v0.94.0...cli-v0.94.1) (2026-11-30)
 
 
