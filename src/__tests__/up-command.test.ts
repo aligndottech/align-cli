@@ -9,9 +9,10 @@
  * 4. a machine with no local graph gets one before the first step, and is told where (README: "It needs no setup
  *    first"; it stopped at `connect git` with "run align local start" on agenda-intelligence-md, 2 Dec 2026)
  * 5. a machine that has one is left alone; a named cloud env never gets one; a setup that fails stops before any step
+ * 6. ALIGN_ENV names the destination when --env is not given (so ALIGN_ENV=prod never gets a local graph); --env wins
  */
 import { describe, expect, it } from 'vitest';
-import { ensureLocalGraph, runUp, UP_STEPS, upChildCommand } from '../commands/up.js';
+import { ensureLocalGraph, resolveUpEnv, runUp, UP_STEPS, upChildCommand } from '../commands/up.js';
 
 const recorder = (codes: Record<string, number> = {}) => {
   const ran: string[][] = [];
@@ -199,4 +200,16 @@ describe('ensureLocalGraph', () => {
     expect(got).toBeNull();
     expect(called).toBe(false);
   });
+});
+
+describe('resolveUpEnv: ALIGN_ENV names the destination when --env does not', () => {
+  it('ALIGN_ENV=prod with no --env is prod, so no local graph is set up', async () => {
+    const env = resolveUpEnv(undefined, { ALIGN_ENV: 'prod' });
+    expect(env).toBe('prod');
+    let setup = false;
+    await runUp({ env }, { ...recorder().deps, ensureLocalGraph: async () => { setup = true; return '/x'; } });
+    expect(setup).toBe(false);
+  });
+  it('--env wins over ALIGN_ENV', () => expect(resolveUpEnv('local', { ALIGN_ENV: 'prod' })).toBe('local'));
+  it('neither: undefined, which runUp reads as local', () => expect(resolveUpEnv(undefined, {})).toBeUndefined());
 });
