@@ -232,6 +232,56 @@ function headingRowTitle(r: ListedDecision): { title: string; proof?: string } |
   return RULE_HEADING.test(heading) ? { title: heading } : null;
 }
 
+/**
+ * The rule an ADR (or any whole-document row) states, for the file to print beside its heading: a heading alone gave
+ * `align check --decisions-file` "v1 compatibility policy" and nothing a change could be checked against
+ * (agenda-intelligence-md ADR 0003). Read from the "## Decision" section when there is one, else from the prose before
+ * the first `##` section, so a Context section is never printed as the rule. The first paragraph (or first list item)
+ * is joined into one line; Status/Date lines and blockquote notes are skipped. Null when there is no such prose.
+ */
+const ADR_RULE_CAP = 400;
+const DECISION_SECTION = /^(?:#{2,6}|={2,6})\s+decision(?:\s+outcome)?\s*:?\s*$/i;
+const NOT_PROSE = /^(?:[#|>]|=+\s)/;
+const META_LINE = /^(?:status|date|updated|deciders?|decided|authors?|owners?|reviewers?|supersedes|superseded by|tags|technical story)\s*:/i;
+function adrRuleText(summary: string): string | null {
+  const lines = stripLeadingHtmlComments(summary).replace(/\r\n?/g, '\n').split('\n');
+  const decision = lines.findIndex((l) => DECISION_SECTION.test(l.trim()));
+  const start = decision + 1;
+  const nextHeading = lines.findIndex((l, i) => i >= start && i > 0 && (decision >= 0 ? /^(?:#{1,6}|={1,6})\s/ : /^(?:#{2,6}|={2,6})\s/).test(l.trim()));
+  const body = lines.slice(start, nextHeading === -1 ? lines.length : nextHeading);
+  const para: string[] = [];
+  let fence = false;
+  let commented = false;
+  for (const raw of body) {
+    const line = raw.trim();
+    if (/^(`{3,}|~{3,})/.test(line)) { if (para.length) break; fence = !fence; continue; }
+    if (fence) continue;
+    if (commented) { if (line.includes('-->')) commented = false; continue; }
+    if (/^<!--/.test(line)) { if (!line.includes('-->')) commented = true; continue; }
+    const item = /^(?:[-*+]|\d{1,3}[.)])\s+/.test(line);
+    // A blank line, a heading, a table, a note or a new list item ends the paragraph already started.
+    if (para.length && (!line || NOT_PROSE.test(line) || item)) break;
+    if (!line || NOT_PROSE.test(line) || META_LINE.test(line.replace(/^\*\*|\*\*/g, ''))) continue;
+    para.push(line.replace(/^(?:[-*+]|\d{1,3}[.)])\s+/, ''));
+    if (item) break;
+  }
+  const text = para.join(' ').replace(/\*\*|__/g, '').trim();
+  if (!/[\p{L}\p{N}]/u.test(text)) return null;
+  if (text.length <= ADR_RULE_CAP) return text;
+  const cut = text.slice(0, ADR_RULE_CAP - 3);
+  const whole = /\s/.test(text[ADR_RULE_CAP - 3] ?? '') ? cut : cut.replace(/\s*\S*$/, '');
+  return `${whole.replace(/[\s,;:]+$/, '')}...`;
+}
+
+/** The ADR number in a row's file name (`0003-x.md`, `ADR-12_x.md`), or null for a document that is not a numbered ADR. */
+function adrNumber(r: ListedDecision): number | null {
+  const raw = (r.source_url ?? '').split(/[?#]/)[0]!.split('/').pop() ?? '';
+  let file: string;
+  try { file = decodeURIComponent(raw); } catch { file = raw; }
+  const n = /^(?:adr[-_ ]?)?(\d{1,5})(?=[-_.\s])/i.exec(file)?.[1];
+  return n === undefined ? null : Number(n);
+}
+
 /** Rule rows may take this share of the file, so commits, PRs and ADRs keep room in a repo with one long rule list. */
 const RULE_SHARE_OF_CAP = 2 / 3;
 
@@ -249,7 +299,21 @@ export function selectForFile(rows: ListedDecision[], limit: number): { decision
   const parents = new Set(docs.filter(isRuleRow).map((r) => r.source_url ?? '').filter((u) => u.includes('~')).map((u) => u.slice(0, u.lastIndexOf('~'))));
   const stale = docs.filter((r) => !isRuleRow(r) && r.source_url && parents.has(r.source_url));
   const headingTitle = new Map<ListedDecision, { title: string; proof?: string } | null>(docs.filter(isHeadingRow).map((r) => [r, headingRowTitle(r)]));
-  const rules = docs.filter((r) => !stale.includes(r) && headingTitle.get(r) !== null);
+  // An ADR or other whole document prints its heading with the rule it states, which the committed-file check then reads.
+  // Only a row whose summary IS the document (it opens with the row's heading); any other summary is not its text.
+  const opensWithHeading = (r: ListedDecision): boolean => stripLeadingHtmlComments(r.summary ?? '').split('\n')[0]!.replace(/^\s*(?:#{1,6}|=)\s+/, '').trim().startsWith(r.title.trim());
+  for (const r of docs.filter((d) => !isRuleRow(d) && !isHeadingRow(d) && opensWithHeading(d))) {
+    const text = adrRuleText(r.summary ?? '');
+    if (text) headingTitle.set(r, { title: `${displayDocTitle(r)}: ${text}`, proof: text });
+  }
+  const listed = docs.filter((r) => !stale.includes(r) && headingTitle.get(r) !== null);
+  // The cap keeps the lowest-numbered ADRs: graph order is the order the importer stored them, which put ADR 0003 past the
+  // cut on agenda-intelligence-md. Numbered ADRs are sorted among the places ADR rows already hold, so they gain no place
+  // from a rule list or a section and lose none to it.
+  const adrSlots = listed.map((r, i) => (adrNumber(r) === null || isRuleRow(r) || isHeadingRow(r) ? -1 : i)).filter((i) => i >= 0);
+  const byNumber = adrSlots.map((i) => listed[i]!).sort((a, b) => adrNumber(a)! - adrNumber(b)!);
+  const rules = [...listed];
+  adrSlots.forEach((slot, k) => { rules[slot] = byNumber[k]!; });
   // Merge repeats and hide reversals BEFORE the cap and the counts, so the cap keeps the newest decisions
   // (not the first N in graph order) and every number describes what the file shows.
   const sourceOf = new Map<ContextDecision, ListedDecision>();
