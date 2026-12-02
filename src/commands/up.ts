@@ -19,10 +19,36 @@ export const UP_STEPS: Array<{ argv: string[]; what: string; env: boolean; optio
   { argv: ['context', 'sync'], what: 'writing .align/decisions.md', env: true },
 ];
 
-export async function runUp(o: { env?: string; limit?: string; out?: string; approve?: boolean; docsPath?: string[] }, d: { run(argv: string[]): Promise<number>; out(line: string): void }): Promise<number> {
+/**
+ * The README says `align up` "needs no setup first", but every step reads the local env, and on a machine where Align was
+ * never set up that env is not a local graph, so `connect git` stopped with "run align local start" (agenda-intelligence-md,
+ * 2 Dec 2026). Creating the graph file is what `align local start` does before it asks about agents; it writes nothing
+ * outside ~/.align. Returns the new graph's path, or null when a local graph was already set up.
+ */
+export async function ensureLocalGraph(
+  config: { getEnvironment(env: 'local'): { mode: string } },
+  init: () => Promise<{ dbPath: string }>,
+): Promise<string | null> {
+  if (config.getEnvironment('local').mode === 'local-embedded') return null;
+  return (await init()).dbPath;
+}
+
+export async function runUp(
+  o: { env?: string; limit?: string; out?: string; approve?: boolean; docsPath?: string[] },
+  d: { run(argv: string[]): Promise<number>; out(line: string): void; ensureLocalGraph?: () => Promise<string | null> },
+): Promise<number> {
   // Pinned to the local graph unless an environment is named. `--approve` skips the prompt that says where the text goes,
   // so a cloud default must never be reached by leaving --env off: a person who names a cloud env has chosen to send there.
   const env = o.env?.trim() ? o.env : 'local';
+  if (env === 'local' && d.ensureLocalGraph) {
+    try {
+      const made = await d.ensureLocalGraph();
+      if (made) d.out(`align up: no local graph on this machine yet, so one was set up at ${made}. No account needed, and nothing leaves this machine.`);
+    } catch (err) {
+      d.out(`align up: could not set up a local graph: ${(err as Error).message}. Nothing ran.`);
+      return 1;
+    }
+  }
   for (const step of UP_STEPS) {
     if (!step.env && env !== 'local') {
       d.out(`align up: ${step.what} skipped: it refreshes the local graph, and --env ${env} names another.`);
@@ -82,6 +108,10 @@ export function registerUpCommand(program: Command): void {
           return r.exitCode ?? 1;
         },
         out: (line) => console.error(line),
+        ensureLocalGraph: async () => {
+          const [{ createConfigStore }, { initLocalMode }] = await Promise.all([import('../lib/config.js'), import('../lib/local-mode.js')]);
+          return ensureLocalGraph(createConfigStore(), () => initLocalMode());
+        },
       });
       if (code !== 0) process.exitCode = code;
     });
