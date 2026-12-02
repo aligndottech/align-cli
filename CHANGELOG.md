@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.95.1](https://github.com/aligndottech/align-cli/compare/cli-v0.95.0...cli-v0.95.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **context:** print each ADR's rule in DECISIONS.md, keep the lowest-numbered ADRs, accept Align's own cut lines ([#758](https://github.com/aligndottech/align-cli/issues/758)) ([f6268f6](https://github.com/aligndottech/align-cli/commit/f6268f6868ed5b000220d563601db021726c6928))
+* **up:** set up a local graph when there is none, as the README promises ([#759](https://github.com/aligndottech/align-cli/issues/759)) ([0d17a9d](https://github.com/aligndottech/align-cli/commit/0d17a9d1b89bd7121bd8d2ba045a78196d8715e3))
+
 ## [0.95.0](https://github.com/aligndottech/align-cli/compare/cli-v0.94.1...cli-v0.95.0) (2026-12-02)
 
 
