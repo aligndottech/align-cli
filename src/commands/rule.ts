@@ -14,14 +14,16 @@ import chalk from 'chalk';
 import { addCoChangeRule, listCoChangeRules, removeCoChangeRule } from '../lib/co-change-store.js';
 import { parseCoChangeRule } from '../lib/co-change.js';
 import { currentRepoIdentity } from '../lib/repo-identity.js';
+import { addLibraryRule, packagedPersonEntries, type PersonEntry } from '../lib/rule-library.js';
 import { localGraphPath } from '../lib/sync/real-env.js';
 
-export interface RuleCommandDeps { out(line: string): void; err(line: string): void; graphPath(): string | undefined; repo(): Promise<string | null> }
-export interface RuleAddOptions { when?: string[]; require?: string[]; summary?: string }
+export interface RuleCommandDeps { out(line: string): void; err(line: string): void; graphPath(): string | undefined; repo(): Promise<string | null>; entries?(): readonly PersonEntry[] }
+export interface RuleAddOptions { when?: string[]; require?: string[]; summary?: string; fromLibrary?: string }
 
 const NO_GRAPH = 'There is no local graph yet. Run `align local start` (or `align setup --local`) first.';
 
 export async function runRuleAdd(title: string | undefined, opts: RuleAddOptions, deps: RuleCommandDeps): Promise<number> {
+  if (opts.fromLibrary !== undefined) return runRuleAddFromLibrary(opts.fromLibrary, deps);
   if (title === undefined || title.trim() === '') {
     deps.err('Give the rule a title: it is the decision a flag will cite. Put the title first, before the flags, because --when and --require take every word after them: align rule add "<title>" --when <glob...> --require <path...>');
     return 2;
@@ -40,6 +42,27 @@ export async function runRuleAdd(title: string | undefined, opts: RuleAddOptions
   const { decisionId, created } = addCoChangeRule(dbPath, { title, summary: opts.summary, rule, repo: await deps.repo() });
   deps.out(created ? `Rule recorded (decision ${decisionId}).` : `That rule already exists (decision ${decisionId}).`);
   deps.out(`A change touching ${rule.when_paths.join(', ')} must also touch ${rule.require_paths.join(' or ')} in the same PR. \`align check\` flags it when it does not.`);
+  return 0;
+}
+
+const libraryEntries = (deps: RuleCommandDeps): readonly PersonEntry[] => (deps.entries ?? packagedPersonEntries)();
+
+async function runRuleAddFromLibrary(id: string, deps: RuleCommandDeps): Promise<number> {
+  const entry = libraryEntries(deps).find((e) => e.id === id.trim());
+  if (entry === undefined) { deps.err(`No library rule has the id ${id}. \`align rule library\` lists them.`); return 1; }
+  const dbPath = deps.graphPath();
+  if (dbPath === undefined) { deps.err(NO_GRAPH); return 1; }
+  const { decisionId, created } = addLibraryRule(dbPath, entry);
+  deps.out(created ? `Rule recorded (decision ${decisionId}).` : `That rule already exists (decision ${decisionId}).`);
+  deps.out(entry.statement);
+  return 0;
+}
+
+export async function runRuleLibrary(deps: RuleCommandDeps): Promise<number> {
+  const entries = libraryEntries(deps);
+  if (entries.length === 0) { deps.out('No person rules in this release yet.'); return 0; }
+  for (const e of entries) deps.out(`${e.id}\n  ${e.statement}\n  ${e.rationale}`);
+  deps.out('Record one with: align rule add --from-library <id>');
   return 0;
 }
 
@@ -76,6 +99,7 @@ export function registerRuleCommand(program: Command): void {
     .option('--when <globs...>', 'Paths or globs that trigger the rule (e.g. "openapi/**")')
     .option('--require <paths...>', 'Paths or globs, any one of which a triggering change must also touch (e.g. docs/changelog.md)')
     .option('--summary <text>', 'Why the rule exists, in a sentence')
+    .option('--from-library <id>', 'Record a person rule from the built-in library instead (see `align rule library`)')
     .action(async (title: string | undefined, opts: RuleAddOptions) => {
       const code = await runRuleAdd(title, opts, deps);
       if (code !== 0) process.exitCode = code;
@@ -85,6 +109,13 @@ export function registerRuleCommand(program: Command): void {
     .description('Remove a co-change rule by the id `align rule list` prints. Its decision stays')
     .action(async (id: string | undefined) => {
       const code = await runRuleRemove(id, deps);
+      if (code !== 0) process.exitCode = code;
+    });
+  rule
+    .command('library')
+    .description('Show the person rules built into the CLI, ready to record with `align rule add --from-library <id>`')
+    .action(async () => {
+      const code = await runRuleLibrary(deps);
       if (code !== 0) process.exitCode = code;
     });
   rule
