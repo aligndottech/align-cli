@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.95.2](https://github.com/aligndottech/align-cli/compare/cli-v0.95.1...cli-v0.95.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* review follow-ups for [#758](https://github.com/aligndottech/align-cli/issues/758) and [#759](https://github.com/aligndottech/align-cli/issues/759) (ADR rule text edge cases, ALIGN_ENV test) ([#761](https://github.com/aligndottech/align-cli/issues/761)) ([cb01d78](https://github.com/aligndottech/align-cli/commit/cb01d785f96fcf66234f86530e449eb1e306b839))
+
 ## [0.95.1](https://github.com/aligndottech/align-cli/compare/cli-v0.95.0...cli-v0.95.1) (2026-12-02)
 
 
