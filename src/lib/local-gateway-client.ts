@@ -506,11 +506,12 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
 
     // Which repo this decision belongs to. A hosted code URL (any platform, not
     // just 'git' - a GitHub PR captured by hand is still code) names its own repo directly.
-    // Only a git-sourced item with NO hosted remote (a self-hosted GHES, a repo never
+    // Only a git or docs item with NO hosted remote (a self-hosted GHES, a repo never
     // pushed) falls back to the CURRENT repo - that fallback is deliberately narrow: a
     // Jira ticket or Slack thread imported from inside a repo is not that repo's, and
     // widening the fallback to every platform would misattribute them.
-    const repo = repoFromSourceUrl(sourceUrl) ?? (platform === 'git' ? await getCurrentRepo() : null);
+    const repo = repoFromSourceUrl(sourceUrl)
+      ?? (opts.repo !== undefined ? opts.repo : platform === 'git' || platform === 'docs' ? await getCurrentRepo() : null);
     // The part of a connector it came from (a Jira project, a Linear team, a Confluence space), so a repo that chose other parts does not see it.
     const scopeUnit = scopeUnitOf(platform, sourceUrl);
 
@@ -624,6 +625,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const run = <T>(fn: () => Promise<T>) => (opts.classify === false ? db.withRelaxedSync(fn) : fn());
       const snapshots = await run(async () => {
         const out = [];
+        let refreshLexical = false;
         for (const item of items) {
           const r = await ingestOne(item.raw_text, item.platform ?? 'cli', {
             titleOverride: item.title,
@@ -631,6 +633,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
             createdAt: item.created_at, dateSource: item.date_source,
             classify: opts.classify, keyed: opts.keyed, detailPending: item.detail_pending,
           }, session);
+          if (r.changed && (r.platform === 'git' || r.platform === 'docs')) refreshLexical = true;
           // A docs section is the whole source of its rule, so every docs item re-syncs it, with or
           // without one: the absence of the field is how a README that dropped the rule says so.
           // Stamped with the repo the import runs in (the docs fetcher reads only that one), which
@@ -668,6 +671,13 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
             },
           });
         }
+        if (refreshLexical) {
+          try {
+            db.lexicalStore().refresh();
+          } catch {
+            // Decisions are already committed; a lexical failure or lock timeout must not fail the import.
+          }
+        }
         return out;
       });
       return { snapshots };
@@ -695,7 +705,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
         } else if (row.sourceUrl === null) {
           out.skipped += 1;
         } else {
-          await ingestOne(row.summary, row.platform, { titleOverride: row.title, sourceUrlOverride: row.sourceUrl, createdAt: row.decidedAt ?? undefined, classify: false, keyed,
+          await ingestOne(row.summary, row.platform, { titleOverride: row.title, sourceUrlOverride: row.sourceUrl, createdAt: row.decidedAt ?? undefined, classify: false, keyed, repo: row.repo,
             // The stored flag, passed through: a re-ingest that says nothing resets a row still waiting for its discussion.
             detailPending: pending === true }, session);
           out.embedded += 1;
@@ -821,21 +831,25 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
      * only a real write records an audit row.
      */
     async ratifyDecision(id: string, opts: { ratifiedBy: string }) {
+      const resolvedId = db.resolveDecisionId(id);
+      if (!resolvedId) {
+        throw new Error(`No decision ${id} in your local graph. \`align decisions list\` shows what is there.`);
+      }
       // Attempt the write FIRST rather than reading the row to decide what to do - a
       // pre-write read is a snapshot that can go stale between the read and the guarded
       // UPDATE below (two `align ratify` processes racing the same on-disk file). Reading
       // ONLY on the failure path, after the write has already been attempted, means the
       // "already ratified" response reflects whatever committed by the time OUR write was
       // evaluated - never an earlier moment (Copilot review, #253).
-      const stamp = db.markRatified(id, opts.ratifiedBy);
+      const stamp = db.markRatified(resolvedId, opts.ratifiedBy);
       if (stamp) {
-        db.insertAudit({ decisionId: id, action: 'ratified', actor: opts.ratifiedBy });
+        db.insertAudit({ decisionId: resolvedId, action: 'ratified', actor: opts.ratifiedBy });
         return { alreadyRatified: false, ratifiedBy: opts.ratifiedBy, ratifiedAt: stamp.ratifiedAt };
       }
       // The guarded write matched no row: either the id does not exist, or it is already
       // ratified. A fresh read tells the two apart and, in the ratified case, is the
       // CURRENT stamp rather than a value read before this call started.
-      const row = db.getDecisionById(id);
+      const row = db.getDecisionById(resolvedId);
       if (!row) {
         throw new Error(`No decision ${id} in your local graph. \`align decisions list\` shows what is there.`);
       }
@@ -1213,18 +1227,20 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
     // `_createdBefore` matches the cloud signature. A local drift check is a pure read and stores
     // no row, so the cutoff has nothing to suppress here.
     async checkDrift(decisionId: string, content: string, _sourceType?: string, _createdBefore?: string) {
-      const decisionEmbedding = db.getEmbedding(decisionId);
-      if (!decisionEmbedding) return { decisionId, score: null, drifted: null, note: 'Decision not found or not yet embedded.' };
+      const resolvedId = db.resolveDecisionId(decisionId);
+      if (!resolvedId) return { decisionId, score: null, drifted: null, note: 'Decision not found or not yet embedded.' };
+      const decisionEmbedding = db.getEmbedding(resolvedId);
+      if (!decisionEmbedding) return { decisionId: resolvedId, score: null, drifted: null, note: 'Decision not found or not yet embedded.' };
       // A stored vector tagged with a DIFFERENT model is not comparable to a
       // freshly-embedded one - same length, incompatible space, and cosineSimilarity's
       // length check cannot see that. A null/untagged model (a row from before tagging
       // existed, that the migration somehow missed) is not treated as a mismatch: it is
       // the same "unknown, so compare anyway" default the rest of this file uses for
       // absent provenance, and it is what the older tests for this path assume.
-      const storedModel = db.getEmbeddingModel(decisionId);
+      const storedModel = db.getEmbeddingModel(resolvedId);
       if (storedModel !== null && storedModel !== EMBEDDING_MODEL_ID) {
         return {
-          decisionId, score: null, drifted: null,
+          decisionId: resolvedId, score: null, drifted: null,
           // Names both models (Copilot review, #273): the old one names what has to be
           // re-run, the current one lets a user confirm re-import actually landed rather
           // than guessing whether the graph moved on since this note was printed.
@@ -1233,13 +1249,14 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       }
       const contentEmbedding = await getEmbedding(content);
       const score = cosineSimilarity(decisionEmbedding, contentEmbedding);
-      return { decisionId, score, drifted: score < DRIFT_THRESHOLD };
+      return { decisionId: resolvedId, score, drifted: score < DRIFT_THRESHOLD };
     },
 
     async getImpact(decisionId: string) {
-      const allLinks = db.listLinks({ decisionId });
-      const upstream = allLinks.filter(l => l.targetId === decisionId);
-      const downstream = allLinks.filter(l => l.sourceId === decisionId);
+      const resolvedId = db.resolveDecisionId(decisionId) ?? decisionId;
+      const allLinks = db.listLinks({ decisionId: resolvedId });
+      const upstream = allLinks.filter(l => l.targetId === resolvedId);
+      const downstream = allLinks.filter(l => l.sourceId === resolvedId);
       return { upstream, downstream };
     },
 

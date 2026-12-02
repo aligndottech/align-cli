@@ -9,6 +9,8 @@ import { resolveImportEnv } from '../../lib/resolve-env.js';
 import { AdrGuardFileError, readAdrGuardExport } from '../../lib/fetchers/adr-guard.js';
 import { confirmAdrGuardLinks } from '../../lib/adr-guard-links.js';
 import { buildBlobUrl, getCurrentBranch, getRemoteUrl, getRepoRoot } from '../../lib/git.js';
+import { repoWebBase } from '../../lib/remote-url.js';
+import { localBlobScope } from '../../lib/repo-identity.js';
 import { defaultJudge } from '../../lib/curation/judge.js';
 import { getLocalDbPath } from '../../lib/local-mode.js';
 import { commandIntro } from '../../lib/brand.js';
@@ -86,7 +88,8 @@ export function registerImportAdrGuardCommand(importCmd: Command): void {
         getCurrentBranch({ cwd: root }).catch(() => 'main'),
         branchNames(root),
       ]);
-      const outcome = confirmAdrGuardLinks(env.localDbPath ?? getLocalDbPath(), read.replacements.slice(0, limit), (adr) => buildBlobUrl(remote, branch, adr), {
+      const localScope = repoWebBase(remote) ? null : await localBlobScope({ cwd: root });
+      const outcome = confirmAdrGuardLinks(env.localDbPath ?? getLocalDbPath(), read.replacements.slice(0, limit), (adr) => buildBlobUrl(remote, branch, adr, localScope), {
         judge: await defaultJudge(),
         terminal: Boolean(process.stdin.isTTY),
         branches,

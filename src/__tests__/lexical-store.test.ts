@@ -284,4 +284,35 @@ describe('lexical store: the stored index, read as it is', () => {
     raw.close();
     expect(stored('zorblax')).toEqual(['fix: zorblax retries', 'feat: adopt zorblax']);
   });
+
+  it('refresh populates the stored index incrementally so searchStored ranks rows without a prior search', () => {
+    add('feat: adopt zorblax', 'one');
+    add('fix: zorblax retries', 'zorblax zorblax');
+    db.lexicalStore().refresh();
+    expect(stored('zorblax')).toEqual(['fix: zorblax retries', 'feat: adopt zorblax']);
+    expect(rawCount('SELECT COUNT(*) FROM lex_doc')).toBe(2);
+
+    add('docs: zorblax architecture', 'zorblax zorblax zorblax', 'docs');
+    db.lexicalStore().refresh();
+    expect(rawCount('SELECT COUNT(*) FROM lex_doc')).toBe(3);
+    expect(stored('zorblax')).toHaveLength(3);
+  });
+
+  it('rethrows the original error and restores busy_timeout when SQLite auto-aborts a transaction', () => {
+    add('feat: guard rollback', 'body text');
+    const mine = new DatabaseSync(dbPath);
+    mine.exec('PRAGMA busy_timeout = 30000');
+    mine.exec(`
+      CREATE TABLE IF NOT EXISTS lex_doc (num INTEGER PRIMARY KEY, decision_id TEXT NOT NULL UNIQUE, sig TEXT NOT NULL, len REAL NOT NULL);
+      CREATE TABLE IF NOT EXISTS lex_term (term TEXT NOT NULL, num INTEGER NOT NULL, tf INTEGER NOT NULL, PRIMARY KEY (term, num)) WITHOUT ROWID;
+      CREATE TRIGGER abort_lex_term BEFORE INSERT ON lex_term BEGIN SELECT RAISE(ROLLBACK, 'simulated_disk_full'); END;
+    `);
+    const store = createLexicalStore(mine);
+    try {
+      expect(() => store.refresh()).toThrow(/simulated_disk_full/);
+      expect((mine.prepare('PRAGMA busy_timeout').get() as { timeout: number }).timeout).toBe(30_000);
+    } finally {
+      mine.close();
+    }
+  });
 });

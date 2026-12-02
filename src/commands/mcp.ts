@@ -399,9 +399,10 @@ export async function dispatchTool(
       // and silently dropped the rationale. The raw id goes to the client (local mode does a
       // database lookup with it); encoding is the HTTP boundary's job.
       const row = await client.getDecision(args?.['decision_id'] as string);
+      const resolvedId = typeof row?.id === 'string' && row.id ? row.id : (args?.['decision_id'] as string);
       // The row carries its own created_at, so the as-of check needs no second lookup.
-      if (asOf && !asOf.isBefore(row?.created_at)) throw notInGraphAsOf(args?.['decision_id'] as string, asOf.cutoff);
-      return shapeDecisionRationale(row as unknown as Record<string, unknown>, args?.['decision_id'] as string);
+      if (asOf && !asOf.isBefore(row?.created_at)) throw notInGraphAsOf(resolvedId, asOf.cutoff);
+      return shapeDecisionRationale(row as unknown as Record<string, unknown>, resolvedId);
     }
     case DECISION_TIMELINE_TOOL: {
       if (asOf) await asOf.assertDecision(args?.['decision_id'] as string);

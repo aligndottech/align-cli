@@ -29,6 +29,7 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tightenGraphFiles } from '../private-files.js';
 import { assertSchemaSupported } from '../local-db-migrate.js';
+import { resolveDecisionIdOnDb } from '../local-db.js';
 import { redactSecrets } from '../share/secret-scan.js';
 
 export type JudgementKind = 'conflict_verdict' | 'check_verdict' | 'supersede' | 'not_a_decision' | 'note';
@@ -263,4 +264,9 @@ export function existingTitles(dbPath: string, ids: string[]): Map<string, strin
     }
     return found;
   });
+}
+
+/** Resolves an exact id or unambiguous >= 7-char UUID prefix against the local graph without creating a missing file. */
+export function resolveDecisionIdInGraph(dbPath: string, id: string): string | null {
+  return readDb<string | null>(dbPath, null, (db) => resolveDecisionIdOnDb(db, id));
 }

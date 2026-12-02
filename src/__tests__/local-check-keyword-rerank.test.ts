@@ -78,11 +78,74 @@ describe('edit hook retrieval: the dense rank fused with the stored keyword rank
     expect(tags(await hook())).not.toContain('s7');
   });
 
-  it('answers in dense order on a graph that was never searched, and builds no index to do it', async () => {
+  it('answers in dense order on an unindexed graph, and builds no index to do it', async () => {
+    // Simulate a legacy graph whose lexical tables were never built yet.
+    const drop = new DatabaseSync(dbPath);
+    try {
+      drop.exec('DROP TABLE IF EXISTS lex_term; DROP TABLE IF EXISTS lex_doc;');
+    } finally { drop.close(); }
     expect(tags(await hook())).toEqual(['s1', 's2', 's3', 's4', 's5']);
     const raw = new DatabaseSync(dbPath, { readOnly: true });
     try {
       expect(raw.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('lex_doc', 'lex_term')`).get()).toEqual({ n: 0 });
+    } finally { raw.close(); }
+  });
+
+  it('populates lex_doc and lex_term on fresh ingestBatch so the edit hook fuses keywords before any manual search', async () => {
+    expect(tags(await hook())).toEqual(['s6', 's1', 's2', 's3', 's4']);
+    const raw = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      expect(raw.prepare('SELECT COUNT(*) AS n FROM lex_doc').get()).toEqual({ n: 7 });
+    } finally { raw.close(); }
+  });
+
+  it('refreshes lex_doc incrementally on subsequent git/docs imports and skips refresh on no-op or non-git/docs batches', async () => {
+    const watcher = new DatabaseSync(dbPath, { readOnly: true });
+    const dataVersion = () => (watcher.prepare('PRAGMA data_version').get() as { data_version: number }).data_version;
+    try {
+      // No-op re-import of unchanged git row writes nothing to lex_doc
+      const beforeNoop = dataVersion();
+      await client.ingestBatch([row(6, 'Resolve the repository with repoFromRemoteUrl')], { classify: false });
+      expect(dataVersion()).toBe(beforeNoop);
+
+      // Non-git/docs batch does not create or refresh lexical rows
+      await client.ingestBatch([{
+        title: 'Slack note about deploy',
+        raw_text: 'Slack note about deploy',
+        platform: 'slack',
+        source_url: 'https://acme.slack.com/archives/C1/p1',
+      }], { classify: false });
+      expect(watcher.prepare('SELECT COUNT(*) AS n FROM lex_doc').get()).toEqual({ n: 7 });
+
+      // New docs row is indexed immediately by ingestBatch
+      await client.ingestBatch([{
+        title: 'Enforce zxEpochBarrier',
+        raw_text: 'Enforce zxEpochBarrier on every replay checkpoint.',
+        platform: 'docs',
+        source_url: 'https://github.com/acme/argus/blob/main/AGENTS.md#zxepochbarrier',
+      }], { classify: false });
+      expect(watcher.prepare('SELECT COUNT(*) AS n FROM lex_doc').get()).toEqual({ n: 8 });
+    } finally { watcher.close(); }
+  });
+
+  it('does not roll back committed decisions when lexical refresh fails during ingestBatch', async () => {
+    const breakLex = new DatabaseSync(dbPath);
+    try {
+      breakLex.exec('DROP TABLE IF EXISTS lex_term; DROP TABLE IF EXISTS lex_doc; CREATE VIEW lex_doc AS SELECT 1 AS decision_id;');
+    } finally { breakLex.close(); }
+
+    const res = await client.ingestBatch([{
+      title: 'Commit surviving lexical failure',
+      raw_text: 'Commit surviving lexical failure because decisions must persist.',
+      platform: 'git',
+      source_url: 'https://github.com/acme/argus/commit/999',
+    }], { classify: false });
+    expect(res.snapshots).toHaveLength(1);
+
+    const raw = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const hit = raw.prepare('SELECT id FROM decisions WHERE title = ?').get('Commit surviving lexical failure');
+      expect(hit).toBeDefined();
     } finally { raw.close(); }
   });
 

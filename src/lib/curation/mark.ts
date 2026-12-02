@@ -7,11 +7,11 @@
  * answer, stored as given.
  */
 import { createHash } from 'node:crypto';
-import { createLocalDb } from '../local-db.js';
+import { AmbiguousDecisionIdError, createLocalDb } from '../local-db.js';
 import { hasUnsafeChars, quote } from './text.js';
 import {
   agentWouldOverrideHuman, existingTitles, HumanMarkError, type Judge, type JudgementWrite, type Origin,
-  removeJudgement, upsertJudgement, type Verdict,
+  removeJudgement, resolveDecisionIdInGraph, upsertJudgement, type Verdict,
 } from './judgements-db.js';
 
 /**
@@ -234,20 +234,41 @@ export function checkNote(text: string): string {
   return t;
 }
 
+function resolveIdOrKeep(dbPath: string, id: string): string {
+  try {
+    return resolveDecisionIdInGraph(dbPath, id) ?? id;
+  } catch (e) {
+    if (e instanceof AmbiguousDecisionIdError) throw new MarkError('usage', e.message);
+    throw e;
+  }
+}
+
+function resolveActionIds(dbPath: string, m: MarkAction): MarkAction {
+  switch (m.action) {
+    case 'conflict': return { ...m, a: resolveIdOrKeep(dbPath, m.a), b: resolveIdOrKeep(dbPath, m.b) };
+    case 'replaces': return { ...m, newer: resolveIdOrKeep(dbPath, m.newer), older: resolveIdOrKeep(dbPath, m.older) };
+    case 'check':
+    case 'not-a-decision':
+    case 'note':
+      return { ...m, id: resolveIdOrKeep(dbPath, m.id) };
+  }
+}
+
 export function applyJudgement(ctx: ApplyContext, m: MarkAction, opts: { undo?: boolean; force?: boolean } = {}): MarkOutcome {
-  const refuse = (): never => { throw new MarkError('refused', `You marked this yourself; run \`${commandFor(m)}\` to change it. Nothing was stored.`); };
   // An agent may record a verdict or a note. Hiding a decision, or declaring it replaced, is the
   // person's: the label on an agent's mark is a name it reports about itself, not proof of who is typing.
   if (ctx.origin.via === 'mcp' && (m.action === 'replaces' || m.action === 'not-a-decision')) {
     throw new MarkError('refused', `Only the person can do that, not an agent. Ask the user to run: ${personCommandFor(m)}`);
   }
+  const resolved = resolveActionIds(ctx.dbPath, m);
+  const refuse = (): never => { throw new MarkError('refused', `You marked this yourself; run \`${commandFor(resolved)}\` to change it. Nothing was stored.`); };
   // Before any side effect (the supersedes link below is written ahead of the row).
   if (ctx.origin.via === 'mcp' && !opts.undo) {
-    const w = writeOf(m);
+    const w = writeOf(resolved);
     if (w && agentWouldOverrideHuman(ctx.dbPath, w, ctx.judge)) refuse();
   }
   try {
-    return applyChecked(ctx, m, opts);
+    return applyChecked(ctx, resolved, opts);
   } catch (e) {
     if (e instanceof HumanMarkError) return refuse();
     throw e;
