@@ -245,9 +245,29 @@ const NOT_PROSE = /^(?:[#|>]|=+\s)/;
 const META_LINE = /^(?:status|date|updated|deciders?|decided|authors?|owners?|reviewers?|supersedes|superseded by|tags|technical story)\s*:/i;
 function adrRuleText(summary: string): string | null {
   const lines = stripLeadingHtmlComments(summary).replace(/\r\n?/g, '\n').split('\n');
-  const decision = lines.findIndex((l) => DECISION_SECTION.test(l.trim()));
+  // A heading inside a fenced example or an HTML comment is not a section boundary, for the start or the end.
+  const hidden: boolean[] = [];
+  let open: { ch: string; len: number } | null = null;
+  let inComment = false;
+  for (const l of lines) {
+    const f = /^\s*(`{3,}|~{3,})(.*)$/.exec(l);
+    if (open) {
+      hidden.push(true);
+      if (f && f[1]![0] === open.ch && f[1]!.length >= open.len && f[2]!.trim() === '') open = null;
+    } else if (f) {
+      hidden.push(true);
+      open = { ch: f[1]![0]!, len: f[1]!.length };
+    } else if (inComment) {
+      hidden.push(true);
+      if (l.includes('-->')) inComment = false;
+    } else {
+      hidden.push(/^\s*<!--/.test(l));
+      if (/^\s*<!--/.test(l) && !l.includes('-->')) inComment = true;
+    }
+  }
+  const decision = lines.findIndex((l, i) => !hidden[i] && DECISION_SECTION.test(l.trim()));
   const start = decision + 1;
-  const nextHeading = lines.findIndex((l, i) => i >= start && i > 0 && (decision >= 0 ? /^(?:#{1,6}|={1,6})\s/ : /^(?:#{2,6}|={2,6})\s/).test(l.trim()));
+  const nextHeading = lines.findIndex((l, i) => i >= start && i > 0 && !hidden[i] && (decision >= 0 ? /^(?:#{1,6}|={1,6})\s/ : /^(?:#{2,6}|={2,6})\s/).test(l.trim()));
   const body = lines.slice(start, nextHeading === -1 ? lines.length : nextHeading);
   const para: string[] = [];
   let fence = false;
@@ -262,8 +282,8 @@ function adrRuleText(summary: string): string | null {
     // A blank line, a heading, a table, a note or a new list item ends the paragraph already started.
     if (para.length && (!line || NOT_PROSE.test(line) || item)) break;
     if (!line || NOT_PROSE.test(line) || META_LINE.test(line.replace(/^\*\*|\*\*/g, ''))) continue;
+    // A list item's wrapped lines belong to it; the next item or a blank line ends it (above).
     para.push(line.replace(/^(?:[-*+]|\d{1,3}[.)])\s+/, ''));
-    if (item) break;
   }
   const text = para.join(' ').replace(/\*\*|__/g, '').trim();
   if (!/[\p{L}\p{N}]/u.test(text)) return null;

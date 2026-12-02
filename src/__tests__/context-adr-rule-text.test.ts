@@ -12,6 +12,9 @@
  * 4. An ADR with no prose to show keeps its heading alone (controls: rule rows and heading rows are unchanged).
  * 5. The parser reads the rule text back, so the check sees it.
  * 6. When the cap leaves ADRs out, the ADRs kept are the lowest-numbered, in number order, in the places ADRs held.
+ * 7. A "## Decision" heading inside a fenced example or an HTML comment is not the Decision section, and a heading inside
+ *    a fence in the Decision section does not end it.
+ * 8. A wrapped first list item is joined with its continuation lines; a blank line or the next item still ends it.
  */
 import { describe, expect, it } from 'vitest';
 import { type ListedDecision, selectForFile } from '../lib/context-from-graph.js';
@@ -88,5 +91,35 @@ describe('6. the cap keeps the lowest-numbered ADRs', () => {
   it('a rule-list row keeps its place ahead of the ADRs', () => {
     const rule: ListedDecision = { title: 'Never force-push', summary: 'Never force-push.\n\nFrom the "Core" section.', platform: 'docs', source_url: 'https://github.com/o/r/blob/main/AGENTS.md#core~a' };
     expect(titles([rule, ...adrs, ...commits], 6).slice(0, 4)).toEqual(['Never force-push.', 'Rule 1', 'Rule 2', 'Rule 3']);
+  });
+});
+
+describe('7. headings inside a fence or a comment are not section boundaries', () => {
+  it('a fenced "## Decision" example in Context is not the Decision section', () => {
+    const body = '# Pick a store\n\n## Context\n\n```md\n## Decision\n\nExample only.\n```\n\n## Decision\n\nUse Postgres.\n';
+    expect(titles([adr('0002-store.md', body)])).toEqual(['Pick a store: Use Postgres.']);
+  });
+  it('a commented-out "## Decision" is not the Decision section', () => {
+    const body = '# Pick a cache\n\n## Context\n\n<!--\n## Decision\n\nOld draft.\n-->\n\n## Decision\n\nUse Redis.\n';
+    expect(titles([adr('0004-cache.md', body)])).toEqual(['Pick a cache: Use Redis.']);
+  });
+  it('a heading inside a fence in the Decision section does not end the section', () => {
+    const body = '# Pick a format\n\n## Decision\n\n```md\n## Example\n```\n\nUse JSON lines.\n\n## Consequences\n\nNone.\n';
+    expect(titles([adr('0005-format.md', body)])).toEqual(['Pick a format: Use JSON lines.']);
+  });
+});
+
+describe('8. a wrapped first list item keeps its continuation', () => {
+  it('a bullet item wrapped onto an indented line', () => {
+    const body = '# Credentials\n\n## Decision\n\n- Never log credentials\n  unless the fixture contains only synthetic values.\n- Rotate keys yearly.\n';
+    expect(titles([adr('0006-creds.md', body)])).toEqual(['Credentials: Never log credentials unless the fixture contains only synthetic values.']);
+  });
+  it('a numbered item wrapped onto an indented line', () => {
+    const body = '# Retries\n\n## Decision\n\n1. Retry twice\n   with a 5 second backoff.\n2. Then fail.\n';
+    expect(titles([adr('0008-retries.md', body)])).toEqual(['Retries: Retry twice with a 5 second backoff.']);
+  });
+  it('a blank line after the first item still ends it', () => {
+    const body = '# Ports\n\n## Decision\n\n- Serve on 8080.\n\n  A second paragraph of the item.\n';
+    expect(titles([adr('0010-ports.md', body)])).toEqual(['Ports: Serve on 8080.']);
   });
 });
