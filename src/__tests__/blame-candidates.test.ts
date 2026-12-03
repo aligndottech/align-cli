@@ -168,4 +168,10 @@ describe('parsing', () => {
     expect(pathsNamedIn('edit C:\\work\\app\\svc\\retry.js now')).toContain('C:\\work\\app\\svc\\retry.js');
     expect(pathsNamedIn('edit "D:/My Code/app/main.ts"')).toContain('D:/My Code/app/main.ts');
   });
+
+  it('keeps a Windows 8.3 short-name path whole (a runner temp dir is C:\\Users\\RUNNER~1\\...)', () => {
+    const short = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\align-cand-other-x1\\svc\\retry.js';
+    expect(pathsNamedIn(`edit ${short}`)).toContain(short);
+    expect(pathsNamedIn('edit /home/u/~scratch/app/retry.js')).toContain('/home/u/~scratch/app/retry.js');
+  });
 });

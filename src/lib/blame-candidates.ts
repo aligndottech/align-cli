@@ -47,8 +47,12 @@ export function parseDiffOldRanges(text: string): Map<string, Range[]> {
 
 const FILE_LIKE = /(?<![\w./@-])((?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
 
-/** An absolute path standing on its own (after a space, a quote or a bracket), so a URL's path never counts. POSIX or a Windows drive path. */
-const ABSOLUTE_FILE_LIKE = /(?<=^|[\s("'`])(\/(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*|[A-Za-z]:[\\/](?:[\w@. -]+[\\/])*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
+/**
+ * An absolute path standing on its own (after a space, a quote or a bracket), so a URL's path never counts. POSIX or a
+ * Windows drive path. A folder may hold a `~`: Windows 8.3 short names (C:\\Users\\RUNNER~1\\...) are what os.tmpdir()
+ * returns on a CI runner, and without it the path fell apart into its last file name.
+ */
+const ABSOLUTE_FILE_LIKE = /(?<=^|[\s("'`])(\/(?:[\w@.~-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*|[A-Za-z]:[\\/](?:[\w@.~ -]+[\\/])*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
 
 /** File-looking tokens in prose, in order, unique. A token only counts later if it is a real file inside a repo. */
 export function pathsNamedIn(text: string): string[] {
