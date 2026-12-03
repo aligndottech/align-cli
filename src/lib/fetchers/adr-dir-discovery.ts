@@ -75,34 +75,50 @@ function gitignoreMatchers(content: string): Array<(rel: string, name: string) =
   return out;
 }
 
-/** Takes the same optional ADR prefix as NUMBERED_NAME, or `ADR-2026-09-24-x.md` would read as number 2026. */
-const DATED_NAME = /^(?:adr[-_ ]?)?\d{4}-\d{2}-\d{2}/i;
+/** A name that starts with a year and a month or day is dated, not ADR number 2026: `2026-09-x`, `2026.09.24-x`,
+ *  `2026_09_24-x`, `2026-9-4-x`, each also with the ADR prefix NUMBERED_NAME takes. */
+const DATED_NAME = /^(?:adr[-_ ]?)?(?:19|20)\d{2}[-._]\d{1,2}(?:[-._]|$)/i;
+/** `1.0-launch.md`, `1.1-api.md`: a version, not ADR number 1. */
+const VERSION_NAME = /^(?:adr[-_ ]?)?\d+\.\d/i;
+/** `0000-template.md`, `0-template.adoc`: the blank form, not a record. An ADR about templates (`0007-templates-for-emails.md`) is still one. */
+const TEMPLATE_NAME = /^(?:adr[-_ ]?)?\d+[-_.]template\.(?:mdx?|adoc|asciidoc)$/i;
 const NUMBERED_NAME = /^(?:adr[-_ ]?)?0*(\d{1,5})[-_.]/i;
+/** What is left of a name once its number, extension and language suffix go: one record's translations
+ *  (`0005-use-x.ja.md`) and formats (`0005-use-x.adoc`) all give `use-x`. */
+const recordStem = (name: string, numbered: RegExpExecArray): string =>
+  name.slice(numbered[0].length).replace(/\.(?:mdx?|adoc|asciidoc)$/i, '').replace(/\.[a-z]{2}(?:[-_][a-z]{2})?$/i, '').toLowerCase();
 
 /**
- * One line per ADR number used by more than one file in the same folder (two ADR-009s after a
- * branch merge), naming the files. A number is per folder: `docs/adr/0001` and `payments/adr/0001`
- * are two numbering schemes, not a clash, and a dated name is not a number.
+ * One line per ADR number used by more than one RECORD in the same folder (two ADR-009s after a
+ * branch merge), naming one file per record. A number is per folder: `docs/adr/0001` and `payments/adr/0001`
+ * are two numbering schemes, not a clash. A dated or version-style name is not a number, a template is
+ * not a record, and one record's translations and formats are one record.
  */
 export function reusedAdrNumbers(relPaths: readonly string[]): string[] {
-  const byKey = new Map<string, string[]>();
+  /** folder + number -> record stem -> the file names carrying it */
+  const byKey = new Map<string, Map<string, string[]>>();
   for (const rel of relPaths) {
     const name = path.posix.basename(rel);
-    if (DATED_NAME.test(name)) continue;
+    if (DATED_NAME.test(name) || VERSION_NAME.test(name) || TEMPLATE_NAME.test(name)) continue;
     const m = NUMBERED_NAME.exec(name);
     if (!m) continue;
     const key = `${path.posix.dirname(rel)}\u0000${Number(m[1])}`;
-    byKey.set(key, [...(byKey.get(key) ?? []), name]);
+    const stems = byKey.get(key) ?? new Map<string, string[]>();
+    const stem = recordStem(name, m);
+    stems.set(stem, [...(stems.get(stem) ?? []), name]);
+    byKey.set(key, stems);
   }
+  const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   const out: string[] = [];
-  for (const [key, names] of byKey) {
-    if (names.length < 2) continue;
+  for (const [key, stems] of byKey) {
+    if (stems.size < 2) continue;
     const [dir, n] = key.split('\u0000');
-    const sorted = [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    const times = sorted.length === 2 ? 'twice' : `${sorted.length} times`;
-    out.push(`ADR number ${n} is used ${times} in ${dir}: ${sorted.slice(0, -1).join(', ')} and ${sorted[sorted.length - 1]}`);
+    // One file per record: its plainest name (no language suffix), so the warning names the original, not a translation.
+    const names = [...stems.values()].map((files) => [...files].sort((a, b) => a.length - b.length || byName(a, b))[0]).sort(byName);
+    const times = names.length === 2 ? 'twice' : `${names.length} times`;
+    out.push(`ADR number ${n} is used ${times} in ${dir}: ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
   }
-  return out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return out.sort(byName);
 }
 
 export function isRecordName(name: string): boolean {
