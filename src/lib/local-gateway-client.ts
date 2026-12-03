@@ -43,6 +43,9 @@ import { defaultJudge } from './curation/judge.js';
 import { bannerFor, checkNotes, emptyCheck, offeredFiles, splitRetrieved } from './curation/check-marks.js';
 import { notADecisionMarks } from './curation/judgements-db.js';
 import { contextKeyFor, filesFromDiff } from './curation/mark.js';
+import { affectsGlobs, globMatches } from './adr-affects.js';
+import { collapseBySource } from './collapse-by-source.js';
+import { isAbsolute, relative } from 'node:path';
 
 import {
   DRIFT_THRESHOLD, LEXICAL_MIN_DENSE, RELATED_FLOOR, RELATED_TOP_K, RELATES_THRESHOLD, RERANK_POOL_FACTOR, RERANK_POOL_MIN,
@@ -326,6 +329,22 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
     if (!keyword.length) return admitted;
     return reciprocalRankFusion([{ ids: admitted.map(r => r.decisionId), weight: 1 }, { ids: keyword, weight: 1 }])
       .map(id => ({ decisionId: id, score: score.get(id)! }));
+  }
+
+  /**
+   * The doc rows whose front matter `affects:` globs cover the file an edit touches, with the dense score each already
+   * had (0 when similarity did not retrieve it at all: it is shown because the file matches, not because the text does).
+   * The path is matched relative to the working folder when it sits inside it, as the globs are written repo-relative.
+   * Docs only, and a read of every in-scope doc row, which is small beside the commits; an empty path reads nothing.
+   */
+  function governingDocs(file: string | undefined, filter: Parameters<typeof db.listDecisions>[0], dense: Array<{ decisionId: string; score: number }>): Array<{ decisionId: string; score: number }> {
+    if (!file) return [];
+    const base = clientOpts.cwd ?? process.cwd();
+    const rel = isAbsolute(file) && !relative(base, file).startsWith('..') ? relative(base, file) : file;
+    const score = new Map(dense.map(r => [r.decisionId, r.score]));
+    return db.listDecisions(filter)
+      .filter(r => r.platform === 'docs' && affectsGlobs(r.summary).some(g => globMatches(g, rel)))
+      .map(r => ({ decisionId: r.id, score: score.get(r.id) ?? 0 }));
   }
 
   /**
@@ -915,7 +934,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
 
     async checkAlignment(
       diff: string,
-      _context?: string,
+      context?: string,
       // 'exhaustive' deliberately collapses into 'full' here: local mode has no gateway
       // similarity cost gate to skip adjudication - so there is nothing extra to pay for.
       // The member is accepted so one CheckDepth union serves both
@@ -990,7 +1009,17 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
           clearTimeout(timer);
         }
       }
-      const retrieved = splitRetrieved(opts.depth === 'related' ? fusedWithStoredKeywords(diff, found, hidden.size) : found, hidden, 5, (id) => db.getDecisionById(id)?.title);
+      // The edit hook (depth 'related') only: an ADR whose `affects:` globs cover the edited file goes first (a file
+      // match is a fact, not a guess), and one ADR's history folds into its row before the five are cut, so a single
+      // ADR and the commits that wrote it cannot fill the places (Minerva's field notes on 0.78.0). The adjudicated
+      // check keeps its measured dense five: each candidate there costs a provider call and can move an exit code.
+      const governing = opts.depth === 'related' ? governingDocs(context, dbFilter, found) : [];
+      const governingIds = new Set(governing.map(g => g.decisionId));
+      const retrieved = splitRetrieved(
+        opts.depth === 'related'
+          ? collapseBySource([...governing, ...fusedWithStoredKeywords(diff, found, hidden.size).filter(r => !governingIds.has(r.decisionId))], (id) => db.getDecisionById(id) ?? undefined)
+          : found,
+        hidden, 5, (id) => db.getDecisionById(id)?.title);
       const similar = retrieved.kept;
       const searched = similar
         .map(s => {
@@ -1058,6 +1087,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
             summary: c.summary,
             similarity: c.score,
             url: c.sourceUrl ?? undefined,
+            ...(governingIds.has(c.id) ? { found_by: 'affects' as const } : {}),
             ...datesOf(c),
             ...provenanceOf(c),
             ...laterOf(c.id),

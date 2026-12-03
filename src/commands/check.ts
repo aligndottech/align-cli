@@ -41,6 +41,7 @@ import type { ChangeSource } from '../lib/co-change-check.js';
 import type { CoChangeViolation } from '../lib/co-change.js';
 import type { FileDecision } from '../lib/decisions-file.js';
 import { intentLine } from '../lib/edit-intent-line.js';
+import { isWeak } from '../lib/ask-listing.js';
 import { mayRefuse } from '../lib/conflict-severity.js';
 import { commitsBehind, staleGraphLine } from '../lib/import-head.js';
 
@@ -532,7 +533,7 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     const client = createGatewayClient(config.getEnvironment(envName));
 
     const format = opts.format ?? 'claude';
-    const renderOpts: AdvisoryRenderOpts = { pre, format, blockOnCritical: opts.blockOnCritical ?? false };
+    const renderOpts: AdvisoryRenderOpts = { pre, format, blockOnCritical: opts.blockOnCritical ?? false, localScores: envName === 'local' };
     // One content-free event per real check (the class of the answer, nothing else), awaited under a
     // short cap right before the exit so the request is not killed by it. Rate-limited per tool inside
     // recordAgentUse, so most runs pay a config read and no network. Never throws.
@@ -1079,10 +1080,13 @@ function dropLeadingTitle(text: string, title: string): string {
   return text.replace(new RegExp(`^\\s*${words.join('\\s+')}[^\\S\\n]*(\\n|$)`), '');
 }
 
+// A doc's YAML front matter (status, affects: globs) is metadata, not its rule, so the excerpt starts after it.
+const LEADING_FRONT_MATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+
 function excerptOf(d: RelatedDecision, room: number, focus = ''): string {
   // Redact first, on the whole text: a secret cut in half by the budget would no longer match its pattern.
   const redacted = redactSecrets(d.summary ?? '').text;
-  const own = dropLeadingTitle(isCommitSource(d.url) ? stripCommitMetadata(redacted) : redacted, d.title);
+  const own = dropLeadingTitle(isCommitSource(d.url) ? stripCommitMetadata(redacted) : redacted.replace(LEADING_FRONT_MATTER, ''), d.title);
   // By code point, so the cut can never split a surrogate pair.
   const chars = Array.from(flatten(own).replace(CONTROLS, ''));
   const limit = Math.min(EXCERPT_BUDGET_CHARS, room);
@@ -1164,9 +1168,11 @@ function wholeSentences(text: string, max: number): string {
 
 // Newest decision first, so a later correction is read before the rule it replaced. Stable: items
 // with no usable date keep retrieval order and follow the dated ones.
+// Newest first, except that a decision whose `affects:` covers the edited file leads: it governs this file by name.
 function newestFirst(decisions: RelatedDecision[]): RelatedDecision[] {
   const at = (d: RelatedDecision): number => isoInstant(d.decided_at) ?? -Infinity;
-  return [...decisions].sort((a, b) => (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0));
+  const governs = (d: RelatedDecision): number => (d.found_by === 'affects' ? 1 : 0);
+  return [...decisions].sort((a, b) => governs(b) - governs(a) || (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0));
 }
 
 // "[2026-09-14]" is when it was decided. Without decided_at the import day stands in and says so.
@@ -1256,17 +1262,25 @@ function reviewByNote(d: RelatedDecision, now: number): string {
   return day && ms !== null && now >= ms + 86_400_000 ? ` (review-by date ${day} has passed)` : '';
 }
 
+// Why a row is in the list, when that changes how much it should weigh. A file its `affects:` globs cover is a fact;
+// a local score under the weak-match line `align ask` already uses is a guess the agent should weigh lightly (shared
+// words like "token" land here). A team graph's scores are on another scale, so only local ones are labelled.
+function matchNote(d: RelatedDecision, localScores: boolean): string {
+  if (d.found_by === 'affects') return ' (its affects: covers this file)';
+  return localScores && isWeak(d.similarity) ? ' (weak match)' : '';
+}
+
 // A title reaches the agent too, so it gets the excerpt's redaction and control stripping.
 function safeTitle(title: string): string {
   return flatten(redactSecrets(title).text).replace(CONTROLS, '');
 }
 
 // One writer of the bullet format. `budget.left` is shared by every list in one output.
-function decisionBullets(decisions: RelatedDecision[], budget: { left: number }, now: number, focus = ''): string[] {
+function decisionBullets(decisions: RelatedDecision[], budget: { left: number }, now: number, focus = '', localScores = false): string[] {
   return newestFirst(decisions).flatMap((d) => {
     const excerpt = excerptOf(d, budget.left, focus);
     budget.left -= excerpt.length;
-    const head = `- ${dateTag(d)}${safeTitle(d.title)}${replacedNote(d)}${partlyReplacedNote(d)}${laterNote(d)}${authorNote(d)}${stalenessNote(d, now)}${reviewByNote(d, now)}`;
+    const head = `- ${dateTag(d)}${safeTitle(d.title)}${matchNote(d, localScores)}${replacedNote(d)}${partlyReplacedNote(d)}${laterNote(d)}${authorNote(d)}${stalenessNote(d, now)}${reviewByNote(d, now)}`;
     return excerpt ? [head, `  ${excerpt}`] : [head];
   });
 }
@@ -1307,7 +1321,7 @@ export function buildRelatedOutput(
     : decisions.length
     ? [
         `${wrote.length ? 'Also, ' : 'Align decision graph: '}${decisions.length} prior decision${decisions.length > 1 ? 's relate' : ' relates'} to this change:`,
-        ...decisionBullets(decisions, budget, now, focus),
+        ...decisionBullets(decisions, budget, now, focus, opts.localScores ?? false),
         'These are related by content search and have NOT been adjudicated. Check whether any of them opposes this change before continuing.',
       ]
     : [];
@@ -1414,6 +1428,8 @@ export interface AdvisoryRenderOpts {
   couldNotAttribute?: 'timed out' | 'git failed';
   /** One line naming how far the graph is behind the repo, when it is well behind (import-head.ts). */
   staleGraph?: string;
+  /** The scores came from the local graph, so they can be compared with the weak-match line. */
+  localScores?: boolean;
 }
 
 // Called from runAdvisory's deferred-verdict short-circuit: the hook itself is

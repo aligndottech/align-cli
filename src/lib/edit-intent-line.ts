@@ -73,6 +73,14 @@ const words = (raw: string): string[] =>
     .filter(Boolean)
     .map((w) => w.toLowerCase());
 
+// An apply_patch's envelope lines (Codex, OpenCode) are syntax: their words ("begin patch update file end") filled
+// the intent line and pushed the ADR on breaking schema changes from 6th to 26th on a field rename. The changed lines
+// stay; the path already comes in as filePath.
+const PATCH_ENVELOPE = /^(?:\*\*\* (?:Begin Patch|End Patch|End of File|(?:Update|Add|Delete) File:|Move to:).*|@@.*)$/gm;
+function withoutPatchEnvelope(text: string): string {
+  return text.replace(PATCH_ENVELOPE, '');
+}
+
 export function intentLine({ filePath, text }: { filePath?: string; text: string }): string {
   if (filePath && isNonSource(filePath)) return '';
   const out: string[] = [];
@@ -89,7 +97,7 @@ export function intentLine({ filePath, text }: { filePath?: string; text: string
     }
   };
   add(words(tail(filePath ?? '')), false);
-  text = stripBlobs(text);
+  text = stripBlobs(withoutPatchEnvelope(text));
   // What the code depends on and talks to comes before the rest of its words, so the cap cuts the long tail.
   const targets = [...text.matchAll(/(?:require\(\s*|\bfrom\s+|\bimport\s+|\buse\s+|extern crate\s+)["']?([@\w:./-]+)/g)].map((m) => m[1]!);
   add(targets.flatMap(words), true);
