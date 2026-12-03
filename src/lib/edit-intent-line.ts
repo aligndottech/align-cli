@@ -32,7 +32,7 @@ const NON_SOURCE_NAME = /^(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|cargo
 
 // The edits that matched process decisions in measurement (a README typo, a lockfile bump, a
 // changelog entry) carry no intent a code decision could apply to, so they get no second query.
-function isNonSource(filePath: string): boolean {
+export function isNonSource(filePath: string): boolean {
   const norm = filePath.replace(/\\/g, '/');
   if (norm.split('/').includes('node_modules')) return true;
   const name = norm.slice(norm.lastIndexOf('/') + 1);
@@ -77,8 +77,9 @@ const words = (raw: string): string[] =>
 // the intent line and pushed the ADR on breaking schema changes from 6th to 26th on a field rename. The changed lines
 // stay; the path already comes in as filePath.
 const PATCH_ENVELOPE = /^(?:\*\*\* (?:Begin Patch|End Patch|End of File|(?:Update|Add|Delete) File:|Move to:).*|@@.*)$/gm;
+// Only inside an apply_patch: in plain edit text an `@@` line is code (a Ruby class variable).
 function withoutPatchEnvelope(text: string): string {
-  return text.replace(PATCH_ENVELOPE, '');
+  return /^\*\*\* Begin Patch/m.test(text) ? text.replace(PATCH_ENVELOPE, '') : text;
 }
 
 export function intentLine({ filePath, text }: { filePath?: string; text: string }): string {

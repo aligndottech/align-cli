@@ -72,6 +72,67 @@ function rangesChangedBy(current: string, next: string): Range[] {
   return end > head ? [[head + 1, end]] : [];
 }
 
+const PATCH_BEGIN = /^\*\*\* Begin Patch\s*$/m;
+const PATCH_HEADER = /^\*\*\* (Update|Add|Delete) File: (.+?)\s*$/;
+
+/** True when `content` is an apply_patch blob (Codex, OpenCode), not the new text of the file. */
+export function isApplyPatch(content: string): boolean {
+  return PATCH_BEGIN.test(content);
+}
+
+/**
+ * For an apply_patch: the lines of the current file that the hunks for `file` remove or replace.
+ * Each hunk's old side (context and `-` lines) is located in the current file; the `-` lines are
+ * the changed range. A hunk that only adds lines changes none. Returns null when any hunk for the
+ * file cannot be located, so blame is skipped rather than guessed.
+ */
+function rangesOfPatch(current: string, patch: string, file: string, cwd: string): Range[] | null {
+  const lines = current.split('\n');
+  const target = path.resolve(cwd, file);
+  const hunks: string[][] = [];
+  let inFile = false;
+  let hunk: string[] | null = null;
+  for (const raw of patch.split(/\r?\n/)) {
+    const header = PATCH_HEADER.exec(raw);
+    if (header) {
+      inFile = header[1] === 'Update' && path.resolve(cwd, header[2]!) === target;
+      hunk = null;
+      continue;
+    }
+    // Other `*** ` lines: Move to / End of File stay in this file's section; End Patch ends it.
+    if (raw.startsWith('*** ')) {
+      if (/^\*\*\* End Patch/.test(raw)) inFile = false;
+      continue;
+    }
+    if (!inFile) continue;
+    if (raw.startsWith('@@')) {
+      hunk = [];
+      hunks.push(hunk);
+      continue;
+    }
+    if (!hunk) {
+      hunk = [];
+      hunks.push(hunk);
+    }
+    hunk.push(raw);
+  }
+  const out: Range[] = [];
+  let from = 0;
+  for (const h of hunks) {
+    const old = h.filter((l) => l.startsWith(' ') || l.startsWith('-'));
+    const removed = old.map((l, i) => (l.startsWith('-') ? i : -1)).filter((i) => i >= 0);
+    const body = old.map((l) => l.slice(1));
+    let at = -1;
+    for (let i = from; i + body.length <= lines.length; i++) {
+      if (body.every((b, j) => lines[i + j] === b)) { at = i; break; }
+    }
+    if (at < 0) return null;
+    for (const r of removed) out.push([at + r + 1, at + r + 1]);
+    from = at + body.length;
+  }
+  return out;
+}
+
 function capped(ranges: Range[]): Range[] {
   let budget = MAX_BLAME_LINES;
   const out: Range[] = [];
@@ -180,7 +241,11 @@ export async function findLineWriters(
     const current = await readFile(file, 'utf8');
 
     let ranges: Range[] = [];
-    if (typeof input.content === 'string') {
+    if (typeof input.content === 'string' && isApplyPatch(input.content)) {
+      const patched = rangesOfPatch(current, input.content, input.file_path, cwd);
+      if (!patched) return null;
+      ranges = patched;
+    } else if (typeof input.content === 'string') {
       ranges = rangesChangedBy(current, input.content);
     } else {
       const olds = Array.isArray(input.edits) ? input.edits.map((e) => e.old_string) : [input.old_string];

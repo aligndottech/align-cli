@@ -497,7 +497,7 @@ export function createLocalDb(dbPath: string) {
      * callers that want an exact match (repo resolution, tests) rather than the retrieval
      * default.
      */
-    listDecisions(filter: { repo?: string; includeUnattributed?: boolean; unratified?: boolean; scopeRestrict?: ScopeRestrict } = {}): DecisionRow[] {
+    listDecisions(filter: { repo?: string; includeUnattributed?: boolean; unratified?: boolean; scopeRestrict?: ScopeRestrict; platform?: string } = {}): DecisionRow[] {
       let sql = `SELECT ${DECISION_COLUMNS} FROM decisions`;
       const where: string[] = [];
       const params: string[] = [];
@@ -508,6 +508,7 @@ export function createLocalDb(dbPath: string) {
       // The human queue. Both predicates, because "unratified" alone would list every
       // human decision ever captured (nothing ratifies those) and the queue would be useless.
       if (filter.unratified) where.push(`decider_kind = 'agent' AND ratified_at IS NULL`);
+      if (filter.platform !== undefined) { where.push('platform = ?'); params.push(filter.platform); }
       const unit = scopeUnitClause('scope_unit', filter.scopeRestrict);
       if (unit) { where.push(unit.sql); params.push(...unit.params); }
       if (where.length) sql += ` WHERE ${where.join(' AND ')}`;

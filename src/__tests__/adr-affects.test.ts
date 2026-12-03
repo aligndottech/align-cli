@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { affectsGlobs, globMatches } from '../lib/adr-affects.js';
+import { affectsGlobs, globMatches, isCatchAll } from '../lib/adr-affects.js';
 
 describe('affectsGlobs', () => {
   it('reads a YAML list under affects: in the front matter', () => {
@@ -36,5 +36,44 @@ describe('globMatches', () => {
   it('matches a path written with a leading ./ or Windows separators', () => {
     expect(globMatches('src/**', './src/x.ts')).toBe(true);
     expect(globMatches('src/**', 'src\\x.ts')).toBe(true);
+  });
+});
+
+describe('affectsGlobs: YAML shapes the #768 review found missed', () => {
+  it('reads an unindented list under affects:', () => {
+    expect(affectsGlobs('---\naffects:\n- src/**\n- lib/*.ts\nstatus: accepted\n---')).toEqual(['src/**', 'lib/*.ts']);
+    expect(affectsGlobs('---\naffects:\n- schemas/v1/**\n---')).toEqual(['schemas/v1/**']);
+  });
+
+  it('drops a trailing # comment from an item and from an inline value', () => {
+    expect(affectsGlobs('---\naffects:\n  - src/a.ts # why this file\n  - src/b.ts\n---')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(affectsGlobs('---\naffects: src/**  # the whole tree\n---')).toEqual(['src/**']);
+  });
+
+  it('keeps a brace expansion whole', () => {
+    expect(affectsGlobs('---\naffects: src/{a,b}/**\n---')).toEqual(['src/{a,b}/**']);
+    expect(affectsGlobs('---\naffects: [src/{a,b}/**, lib/x.ts]\n---')).toEqual(['src/{a,b}/**', 'lib/x.ts']);
+  });
+
+  it('reads an affects: holding only a comment as no globs', () => {
+    expect(affectsGlobs('---\naffects: # none yet\n---')).toEqual([]);
+  });
+});
+
+describe('globMatches: braces', () => {
+  it('matches each alternative of a brace expansion', () => {
+    expect(globMatches('src/{a,b}/**', 'src/a/x.ts')).toBe(true);
+    expect(globMatches('src/{a,b}/**', 'src/b/y/z.ts')).toBe(true);
+    expect(globMatches('src/{a,b}/**', 'src/c/x.ts')).toBe(false);
+  });
+});
+
+describe('isCatchAll: a glob that matches every file pins nothing', () => {
+  it('names the catch-all globs', () => {
+    for (const g of ['**', '**/*', './**', '/**']) expect(isCatchAll(g)).toBe(true);
+  });
+
+  it('does not call a scoped glob catch-all', () => {
+    for (const g of ['*', 'src/**', '**/*.sql', 'schemas/v1/**']) expect(isCatchAll(g)).toBe(false);
   });
 });

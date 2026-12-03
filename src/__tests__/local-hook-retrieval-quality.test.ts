@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 // Ranking is driven by the mocked cosineSimilarity below; see helpers/mocked-cosine-matrix.ts.
 vi.mock('../lib/similarity/embedding-matrix.js', async () =>
@@ -119,4 +120,83 @@ describe('the edit hook retrieval: an ADR that names the file in affects:', () =
     const r = await c.checkAlignment('rename the schema field', path.join(dir, 'src/other.ts'), { depth: 'related' });
     expect(r.relevant_decisions.map((d) => d.id)).not.toContain(ids.get('ADR 0009: Versioned payloads'));
   });
+});
+
+// #768 review: affects: hardening.
+describe('the edit hook retrieval: affects: pins only what it should', () => {
+  const adr = (n: number, affects: string, repo = 'acme/app') => ({
+    source_url: `https://github.com/${repo}/blob/main/docs/adr/00${n}-rule.md`,
+    title: `ADR 00${n}: rule ${n}`,
+    raw_text: `---\naffects: ${affects}\n---\n# ADR 00${n}: rule ${n}\n\nPayloads stay frozen ${n}.`,
+    platform: 'docs',
+  });
+
+  it('pins nothing for a catch-all ** glob', async () => {
+    const c = client();
+    const ids = await ingest(c, [adr(1, '"**"'), commit(1, ['src/a.ts'], 'schema validation for a')]);
+    const r = await c.checkAlignment('rename the schema field', path.join(dir, 'src/other.ts'), { depth: 'related' });
+    expect(r.relevant_decisions.map((d) => d.id)).not.toContain(ids.get('ADR 001: rule 1'));
+  });
+
+  it('pins nothing for a catch-all **/* glob', async () => {
+    const c = client();
+    const ids = await ingest(c, [adr(2, '"**/*"'), commit(1, ['src/a.ts'], 'schema validation for a')]);
+    const r = await c.checkAlignment('rename the schema field', path.join(dir, 'lib/deep/x.ts'), { depth: 'related' });
+    expect(r.relevant_decisions.map((d) => d.id)).not.toContain(ids.get('ADR 002: rule 2'));
+  });
+
+  it('pins at most two ADRs, so a retrieved decision still shows', async () => {
+    const c = client();
+    const ids = await ingest(c, [
+      adr(1, 'schemas/**'), adr(2, 'schemas/v1/**'), adr(3, 'schemas/v1/*.json'), adr(4, '"schemas/**/*.json"'),
+      commit(1, ['src/a.ts'], 'schema validation for a'),
+    ]);
+    const r = await c.checkAlignment('rename the schema field', path.join(dir, 'schemas/v1/agenda.json'), { depth: 'related' });
+    const pinned = r.relevant_decisions.filter((d) => (d as { found_by?: string }).found_by === 'affects');
+    expect(pinned).toHaveLength(2);
+    expect(r.relevant_decisions.map((d) => d.id)).toContain(ids.get('schema validation for a'));
+  });
+
+  it('matches a repo-relative glob when the hook runs from a subfolder (absolute path)', async () => {
+    fs.mkdirSync(path.join(dir, '.git'));
+    const sub = path.join(dir, 'packages', 'app');
+    fs.mkdirSync(sub, { recursive: true });
+    const c = createLocalGatewayClient(dbPath, { cwd: sub });
+    opened.push(c);
+    const ids = await ingest(c, [adr(5, 'packages/app/src/**')]);
+    const r = await c.checkAlignment('rename the schema field', path.join(sub, 'src/x.ts'), { depth: 'related' });
+    expect(r.relevant_decisions.map((d) => d.id)).toContain(ids.get('ADR 005: rule 5'));
+  });
+
+  it('matches a repo-relative glob when the hook runs from a subfolder (relative path)', async () => {
+    fs.mkdirSync(path.join(dir, '.git'));
+    const sub = path.join(dir, 'packages', 'web');
+    fs.mkdirSync(sub, { recursive: true });
+    const c = createLocalGatewayClient(dbPath, { cwd: sub });
+    opened.push(c);
+    const ids = await ingest(c, [adr(6, 'packages/web/lib/**')]);
+    const r = await c.checkAlignment('rename the schema field', 'lib/y.ts', { depth: 'related' });
+    expect(r.relevant_decisions.map((d) => d.id)).toContain(ids.get('ADR 006: rule 6'));
+  });
+});
+
+describe('the edit hook retrieval: affects: stays inside the current repo (#768 review)', () => {
+  const adrFor = (repo: string, n: number) => ({
+    source_url: `https://github.com/${repo}/blob/main/docs/adr/00${n}-rule.md`,
+    title: `ADR 00${n} of ${repo}`,
+    raw_text: `---\naffects: schemas/v1/**\n---\n# ADR 00${n}\n\nPayloads stay frozen.`,
+    platform: 'docs',
+  });
+
+  it('does not pin an ADR from another repo whose glob matches the file', async () => {
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/app.git'], { cwd: dir });
+    const c = client();
+    const ids = await ingest(c, [adrFor('acme/app', 1), adrFor('other/svc', 2)]);
+    const r = await c.checkAlignment('rename the schema field', path.join(dir, 'schemas/v1/agenda.json'), { depth: 'related' });
+    const shown = r.relevant_decisions.map((d) => d.id);
+    expect(shown).toContain(ids.get('ADR 001 of acme/app'));
+    expect(shown).not.toContain(ids.get('ADR 002 of other/svc'));
+  });
+
 });

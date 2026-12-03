@@ -43,9 +43,13 @@ import { defaultJudge } from './curation/judge.js';
 import { bannerFor, checkNotes, emptyCheck, offeredFiles, splitRetrieved } from './curation/check-marks.js';
 import { notADecisionMarks } from './curation/judgements-db.js';
 import { contextKeyFor, filesFromDiff } from './curation/mark.js';
-import { affectsGlobs, globMatches } from './adr-affects.js';
+import { affectsGlobs, globMatches, isCatchAll } from './adr-affects.js';
 import { collapseBySource } from './collapse-by-source.js';
-import { isAbsolute, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+
+/** The most ADRs an `affects:` match pins ahead of retrieval, so a file several ADRs govern still shows what retrieval found. */
+const MAX_GOVERNING = 2;
 
 import {
   DRIFT_THRESHOLD, LEXICAL_MIN_DENSE, RELATED_FLOOR, RELATED_TOP_K, RELATES_THRESHOLD, RERANK_POOL_FACTOR, RERANK_POOL_MIN,
@@ -334,16 +338,21 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
   /**
    * The doc rows whose front matter `affects:` globs cover the file an edit touches, with the dense score each already
    * had (0 when similarity did not retrieve it at all: it is shown because the file matches, not because the text does).
-   * The path is matched relative to the working folder when it sits inside it, as the globs are written repo-relative.
-   * Docs only, and a read of every in-scope doc row, which is small beside the commits; an empty path reads nothing.
+   * The globs are written repo-relative, so the path is matched relative to the repo root found from the file itself,
+   * not to the working folder (a hook run from a subfolder). A catch-all glob (`**`) pins nothing, and at most
+   * MAX_GOVERNING ADRs are pinned, so retrieval hits still show (#768 review). Docs only, filtered in SQL.
    */
   function governingDocs(file: string | undefined, filter: Parameters<typeof db.listDecisions>[0], dense: Array<{ decisionId: string; score: number }>): Array<{ decisionId: string; score: number }> {
     if (!file) return [];
-    const base = clientOpts.cwd ?? process.cwd();
-    const rel = isAbsolute(file) && !relative(base, file).startsWith('..') ? relative(base, file) : file;
+    const abs = resolve(clientOpts.cwd ?? process.cwd(), file);
+    let root = dirname(abs);
+    while (!existsSync(join(root, '.git')) && dirname(root) !== root) root = dirname(root);
+    if (!existsSync(join(root, '.git'))) root = clientOpts.cwd ?? process.cwd();
+    const rel = relative(root, abs);
     const score = new Map(dense.map(r => [r.decisionId, r.score]));
-    return db.listDecisions(filter)
-      .filter(r => r.platform === 'docs' && affectsGlobs(r.summary).some(g => globMatches(g, rel)))
+    return db.listDecisions({ ...filter, platform: 'docs' })
+      .filter(r => affectsGlobs(r.summary).some(g => !isCatchAll(g) && globMatches(g, rel)))
+      .slice(0, MAX_GOVERNING)
       .map(r => ({ decisionId: r.id, score: score.get(r.id) ?? 0 }));
   }
 

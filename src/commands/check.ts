@@ -9,7 +9,9 @@ import { resolveEnv } from '../lib/resolve-env.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { getBaseDiff, getCurrentBranch, getHeadDiff, getStagedDiff, gitOutput, isGitRepo, listBranchNames, pickBaseRef } from '../lib/git.js';
 import type { AlignmentResult } from '../lib/gateway-client.js';
-import { type HookPayload, readHookPayload } from '../lib/hook-payload.js';
+import { type HookPayload, patchTargetPaths, readHookPayload } from '../lib/hook-payload.js';
+import { isApplyPatch } from '../lib/blame-attribution.js';
+import { intentPathOf, qualifyingPaths } from '../lib/patch-targets.js';
 import { lineWriterCheck, proposedChangeText, type RelatedDecision } from '../lib/agent/edit-text.js';
 import { stripTrailers } from '../lib/reason-extract.js';
 import { type AgentUse, recordAgentUse } from '../lib/agent-use-telemetry.js';
@@ -513,10 +515,18 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
 
     let text: string;
     let context: string;
+    let patchPaths: string[] = [];
     if (pre) {
       text = proposedChangeText(payload?.tool_input);
       if (!text.trim()) process.exit(0);
       context = payload?.tool_input?.file_path ?? '';
+      // A multi-file apply_patch: work from the first file inside this repo and not gitignored,
+      // not simply the first file named (#768 review). None qualifying keeps the old behaviour.
+      const patch = payload?.tool_input?.content;
+      if (typeof patch === 'string' && isApplyPatch(patch) && context === patchTargetPaths(patch)[0]) {
+        patchPaths = await qualifyingPaths(patchTargetPaths(patch), async (p) => (await inThisRepository(p)) && !(await isUntrackedGitignored(p)));
+        if (patchPaths.length && payload?.tool_input) context = payload.tool_input.file_path = patchPaths[0]!;
+      }
       if (context && !(await inThisRepository(context))) process.exit(0);
     } else {
       if (!(await isGitRepo())) process.exit(0);
@@ -674,7 +684,7 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
       ]);
     try {
       const [result, depResult] = await Promise.all([
-        related(text, intentLine({ filePath, text })),
+        related(text, intentLine({ filePath: intentPathOf(patchPaths) ?? filePath, text })),
         depQuery ? related(depQuery).catch(() => null) : Promise.resolve(null),
       ]);
       const merged = mergeRelated(result?.relevant_decisions, depResult?.relevant_decisions);
@@ -1260,7 +1270,8 @@ function reviewByNote(d: RelatedDecision, now: number): string {
 // words like "token" land here). A team graph's scores are on another scale, so only local ones are labelled.
 function matchNote(d: RelatedDecision, localScores: boolean): string {
   if (d.found_by === 'affects') return ' (its affects: covers this file)';
-  return localScores && isWeak(d.similarity) ? ' (weak match)' : '';
+  // similarity 0 is no score at all: a row added because it replaces a retrieved rule, not a match (#768 review).
+  return localScores && d.similarity !== 0 && isWeak(d.similarity) ? ' (weak match)' : '';
 }
 
 // A title reaches the agent too, so it gets the excerpt's redaction and control stripping.

@@ -75,6 +75,14 @@ describe('the repo column', () => {
     expect(scoped[0].repo).toBe('github.com/acme/api');
   });
 
+  it('lists only one platform when asked, in SQL (#768 review: governing ADRs read doc rows only)', () => {
+    db = createLocalDb(dbPath);
+    db.insertDecision({ title: 'An ADR', summary: 's', sourceUrl: 'https://github.com/acme/api/blob/main/docs/adr/1.md', platform: 'docs', repo: 'github.com/acme/api' });
+    db.insertDecision({ title: 'A commit', summary: 's', sourceUrl: 'https://github.com/acme/api/commit/abc', platform: 'git', repo: 'github.com/acme/api' });
+    expect(db.listDecisions({ platform: 'docs' }).map((r) => r.title)).toEqual(['An ADR']);
+    expect(db.listDecisions({ platform: 'git', repo: 'github.com/acme/api' }).map((r) => r.title)).toEqual(['A commit']);
+  });
+
   it('with includeUnattributed also returns rows with no repo, but not a different repo (two members of the OR)', () => {
     db = createLocalDb(dbPath);
     db.insertDecision({ title: 'From api', summary: 's', sourceUrl: 'https://github.com/acme/api/pull/1', platform: 'github', repo: 'github.com/acme/api' });
