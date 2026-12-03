@@ -30,6 +30,38 @@ const asRecord = (v: unknown): Raw | null =>
 
 const cwdOf = (p: Raw): string | undefined => (typeof p['cwd'] === 'string' ? p['cwd'] : undefined);
 
+const PATCH_FILE_LINE = /^\*\*\* (Update|Add|Delete) File: (.+?)\s*$/;
+const PATCH_MOVE_LINE = /^\*\*\* Move to: (.+?)\s*$/;
+
+/**
+ * The files an apply_patch blob edits, in patch order. Codex's apply_patch (and OpenCode's, the same
+ * format) names the file only inside the patch text, so without this the pre-edit check had the diff
+ * and no path - and a path is what ties a change to the file a decision governs. A move counts as
+ * its destination. Header lines only: a `+` line that quotes a header is content, not a target.
+ */
+export function patchTargetPaths(patch: string): string[] {
+  const out: string[] = [];
+  for (const line of patch.split(/\r?\n/)) {
+    const file = PATCH_FILE_LINE.exec(line);
+    if (file) {
+      out.push(file[2]!);
+      continue;
+    }
+    const move = PATCH_MOVE_LINE.exec(line);
+    if (move && out.length) out[out.length - 1] = move[1]!;
+  }
+  return out;
+}
+
+/** The first file a patch edits becomes file_path, unless the host already named one. */
+function withPatchPath(out: HookToolInput, patch: string | undefined): HookToolInput {
+  if (out.file_path === undefined && patch !== undefined) {
+    const first = patchTargetPaths(patch)[0];
+    if (first !== undefined) out.file_path = first;
+  }
+  return out;
+}
+
 // pi's edit tool takes edits[{oldText,newText}] (and still accepts a legacy top-level
 // oldText/newText pair - see prepareEditArguments in pi's core/tools/edit.ts). Rename
 // into the canonical shape proposedChangeText() reads.
@@ -63,7 +95,7 @@ function fromOpenCodeArgs(args: Raw): HookToolInput {
   if (typeof args['patchText'] === 'string') out.content = args['patchText'];
   if (typeof args['oldString'] === 'string') out.old_string = args['oldString'];
   if (typeof args['newString'] === 'string') out.new_string = args['newString'];
-  return out;
+  return withPatchPath(out, typeof args['patchText'] === 'string' ? args['patchText'] : undefined);
 }
 
 // Codex speaks Claude Code's field names, and its file edits go through apply_patch, whose
@@ -76,7 +108,7 @@ function fromCodexInput(toolName: string | undefined, input: Raw): HookToolInput
   if (toolName === 'apply_patch' && typeof input['command'] === 'string' && out.content === undefined) {
     out.content = input['command'];
   }
-  return out;
+  return toolName === 'apply_patch' && typeof input['command'] === 'string' ? withPatchPath(out, input['command']) : out;
 }
 
 // The host event names that mean "before the tool runs" / "after it ran". Claude Code and
