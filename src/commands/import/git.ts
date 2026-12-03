@@ -12,6 +12,7 @@ import { CAPTURE_SOURCES } from '../../lib/capture-sources.js';
 import { gitCaptureReport } from '../../lib/fetchers/git.js';
 import { dropCommitsOfStoredPrs } from '../../lib/first-run-pr-import.js';
 import { createLocalDb } from '../../lib/local-db.js';
+import { afterGitImport } from '../../lib/import-head.js';
 import { repoFromRemoteUrl } from '../../lib/repo-identity.js';
 import { commandIntro } from '../../lib/brand.js';
 import { GIT_DEFAULT_LIMIT, GIT_KEEP_CAP, SYNC_CEILINGS } from '../../lib/import-defaults.js';
@@ -122,6 +123,8 @@ export function registerImportGitCommand(importCmd: Command): void {
         appUrl: resolveAppUrl(env),
         funnel: { env, source: 'git' },
       });
+      // The HEAD this read covered, so a later check can say how far the graph has fallen behind.
+      await afterGitImport(process.cwd(), { failedBatches: importResult.failedBatches, branch: opts.branch });
 
       // The same counts the spinner line above reports, as the report block every
       // import ends with. Derived by gitCaptureReport so this command and `align setup`

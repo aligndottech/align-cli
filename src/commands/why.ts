@@ -1,5 +1,6 @@
 import { resolveEnv } from '../lib/resolve-env.js';
 import { existsSync } from 'node:fs';
+import path from 'node:path';
 import type { Command } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
@@ -14,6 +15,8 @@ import { renderAnswer } from '../lib/answer-render.js';
 import { recordFunnelStage } from '../lib/usage-telemetry.js';
 import { formatWhen } from '../lib/format-date.js';
 import { resolveScopeOpts } from '../lib/repo-identity.js';
+import { commitsBehind, staleGraphLine } from '../lib/import-head.js';
+import { decisionsForFile } from '../lib/file-decisions.js';
 import { askGapHints } from '../lib/connect-prompt.js';
 import { getGitIdentities, hasOtherCommitters } from '../lib/git.js';
 import { answeredBySomeoneElse, inviteNudgeLine } from '../lib/invite-prompt.js';
@@ -164,9 +167,19 @@ export function registerAskCommand(program: Command): void {
       const searchQuery = query;
       const spinner = ora('').start();
 
+      // How far the graph is behind this repo, read beside the search; one line on stderr, never a block.
+      const behind = commitsBehind(process.cwd()).catch(() => null);
       try {
         const limit = parseInt(opts.limit, 10);
-        let results = await client.searchDecisions(searchQuery, limit, undefined, scope);
+        // A file in local mode is answered from the decisions about THAT FILE: the ones that wrote it (git blame), then the
+        // ones related to what it says. Searching for the path string matched whatever shared words with it.
+        const env = config.getEnvironment(envName);
+        const fileAbs = path.resolve(process.cwd(), query);
+        let results = filePath && env.mode === 'local-embedded' && env.localDbPath && existsSync(fileAbs)
+          ? await answerForFile(fileAbs, env.localDbPath, client, limit)
+          : await client.searchDecisions(searchQuery, limit, undefined, scope);
+        const stale = staleGraphLine(await behind);
+        if (stale) console.error(chalk.dim(`  ${stale}`));
 
         // Auto-widen, stage 1: the scoped search found nothing at all. Found live
         // 2026-09-02, the same evening the scoping shipped: a cross-repo question
@@ -575,4 +588,18 @@ export function registerAskCommand(program: Command): void {
         process.exit(1);
       }
     });
+}
+
+/** `ask <file>` in local mode: the file's writers and the decisions related to its content (file-decisions.ts). */
+async function answerForFile(file: string, dbPath: string, client: ReturnType<typeof createGatewayClient>, limit: number): Promise<SearchResults> {
+  const { createLocalDb } = await import('../lib/local-db.js');
+  const db = createLocalDb(dbPath);
+  try {
+    return await decisionsForFile(file, process.cwd(), {
+      db,
+      related: async (text, context) => (await client.checkAlignment(text, context, { depth: 'related' })).relevant_decisions ?? [],
+    }, limit);
+  } finally {
+    db.close();
+  }
 }

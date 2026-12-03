@@ -11,6 +11,7 @@ import {
   renderSecondRunCard,
   renderStarterPrompts,
   reversalPrompt,
+  shellEditBackstopLine,
   starterPrompts,
 } from '../lib/next-step.js';
 
@@ -407,5 +408,17 @@ describe('agentTryLead', () => {
   });
   it('with no agent, names align mcp once, qualified with the env', () => {
     expect(agentTryLead({ agents: [], inRepo: true, envName: 'local' })).toBe('No agent detected. Run align mcp --setup --env local, then try:');
+  });
+});
+
+describe('shellEditBackstopLine', () => {
+  it('names the pre-commit check as the backstop for shell edits once the edit hook is wired', () => {
+    const line = shellEditBackstopLine(false);
+    expect(line).toContain('align check --hook');
+    expect(line).toMatch(/shell/);
+  });
+
+  it('says nothing when no hook was written', () => {
+    expect(shellEditBackstopLine(true)).toBeNull();
   });
 });

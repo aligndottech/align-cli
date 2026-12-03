@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { afterGitImport } from '../lib/import-head.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import { type Command, Option } from 'commander';
 import * as p from '@clack/prompts';
@@ -43,7 +44,7 @@ import { printBanner } from '../lib/brand.js';
 import { guardedPrompt } from '../lib/prompt-guard.js';
 import { setupSummaryLine, unresolvedGaps } from '../lib/connect-prompt.js';
 import { createSetupFunnel, type SetupFunnel } from '../lib/setup-funnel.js';
-import { agentConnectedLine, agentNotConnectedLine, agentTryLead, orderAgents, projectAgentsFromWritten, renderStarterPrompts, starterPrompts } from '../lib/next-step.js';
+import { agentConnectedLine, agentNotConnectedLine, agentTryLead, orderAgents, projectAgentsFromWritten, renderStarterPrompts, shellEditBackstopLine, starterPrompts } from '../lib/next-step.js';
 import { getHotFile } from '../lib/hot-file.js';
 import { claudeCodeExists } from '../lib/claude-presence.js';
 import { projectForeignNotice } from '../lib/foreign-env.js';
@@ -692,6 +693,7 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
           noDoctorHint: true,
           funnel: { env: localEnv, source: 'git' },
         });
+        await afterGitImport(process.cwd(), { failedBatches: gitCs.failedBatches });
       } else {
         gitSpinner.stop(prs.items.length > 0 ? `Found ${prs.items.length} PR descriptions worth importing` : 'No decisions found in git history');
       }
@@ -1293,6 +1295,7 @@ async function runLocalConnectorPhase(ctx: LocalValuePhaseResult): Promise<strin
     `${chalk.green('You are set up in local mode.')}\n` +
     `  Graph: ${chalk.dim(dbPath)}\n` +
     `${nextStep ? `  ${nextStep}\n` : ''}` +
+    `${shellEditBackstopLine(ctx.writesDeclined) ? `  ${chalk.dim(shellEditBackstopLine(ctx.writesDeclined))}\n` : ''}` +
     `${gapLine ? `\n  ${chalk.dim(gapLine)}\n` : ''}` +
     `${sparseHint ? `\n${sparseHint.map((l) => `  ${l}`).join('\n')}\n` : ''}\n` +
     `${askLine ? `  ${chalk.bold(askLine)}` : ''}`,
@@ -1603,6 +1606,7 @@ async function runCloudSetup(ctx: {
           noFooter: true,
           funnel: { env, source: 'git' },
         });
+        await afterGitImport(process.cwd(), { failedBatches: gitCs.failedBatches });
         totalDecisions += ingested;
         if (ingested > 0) sourcesImported.push('Git');
       } else {
@@ -1802,6 +1806,7 @@ async function runCloudSetup(ctx: {
     chalk.bold('Setup complete.\n'),
     decisionsLine,
     sourceLine,
+    shellEditBackstopLine(writesDeclined) ? `\n  ${chalk.dim(shellEditBackstopLine(writesDeclined))}` : '',
     nextStep ? `\n\n  ${chalk.bold(nextStep)}` : '',
   ].join('');
   p.outro(outroText);

@@ -5,6 +5,7 @@ import ora from 'ora';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { resolveScopeOpts } from '../lib/repo-identity.js';
+import { commitsBehind, staleGraphLine } from '../lib/import-head.js';
 
 export function registerSearchCommand(program: Command): void {
   program
@@ -24,9 +25,13 @@ export function registerSearchCommand(program: Command): void {
       const scope = resolveScopeOpts({ repo: opts.repo, all: opts.all }, envName, (m) => console.log(chalk.yellow(m)));
       const spinner = ora(`Searching "${query}"...`).start();
 
+      // How far the graph is behind this repo, read beside the search, said on stderr so a piped result stays clean.
+      const behind = commitsBehind(process.cwd()).catch(() => null);
       try {
         const results = await client.searchDecisions(query, parseInt(opts.limit, 10), undefined, scope);
         spinner.stop();
+        const stale = staleGraphLine(await behind);
+        if (stale) console.error(chalk.dim(stale));
 
         if (!results.results.length) {
           console.log(chalk.dim('\nNo decisions found.\n'));

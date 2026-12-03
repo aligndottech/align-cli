@@ -409,6 +409,11 @@ Hook limits worth knowing:
   `pi-mcp-adapter` package installed in it. pi also blocks a repo's MCP servers until you trust
   the project, and Align's entry counts as one, so accept pi's trust prompt or Align's tools
   won't load. `pi -p` skips the prompt and runs without them.
+- The edit hook sees an agent's file edits (Write and Edit), not shell commands. A file changed by
+  `sed -i`, a script or `python -c` goes past it. The backstop is the diff check: add
+  `align check --hook` as a git pre-commit hook (for example in `.git/hooks/pre-commit`, or your
+  hook manager) and it reads the staged diff whichever tool made the change. Setup names it and
+  does not install it. `align check --ci` does the same on a pull request.
 - Claude Code asks you to approve a committed hook the first time. Accept, or it won't run.
 - Codex skips a hook in `~/.codex/hooks.json` until you approve it in Codex's one-time hook trust review, and `codex exec` never asks, so open Codex once interactively after `align setup`.
 - In a headless run (`claude -p`) Claude Code can't ask you to approve tools, so it denies Align's MCP tools unless you allow them, for example `"permissions": {"allow": ["mcp__align"]}` in `.claude/settings.json`. `align setup` deliberately doesn't add that for you. The edit hook needs no permission and runs either way.

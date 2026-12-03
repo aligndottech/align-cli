@@ -6,6 +6,9 @@
  *  4. Prose and lockfile paths are skipped with no git call.
  *  5. A routine-typed writer (docs, refactor) is not a candidate. One decision named by two files appears once.
  *  6. A blame that never answers inside the budget returns [] (the old candidate set).
+ *  7. A diff's paths are relative to the repo root: from a subfolder they are still found and blamed.
+ *  8. A file named by its absolute path in ANOTHER repository is blamed in that repository, from its own root.
+ *     A file in no repository is still never blamed (3).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -114,6 +117,37 @@ describe('blameCandidates', () => {
   });
 });
 
+describe('the repository is found from the file, not from where the check runs', () => {
+  let other: string;
+  let otherFile: string;
+  const otherGit = (...a: string[]): string =>
+    execFileSync('git', a, { cwd: other, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
+  beforeAll(() => {
+    other = mkdtempSync(path.join(tmpdir(), 'align-cand-other-'));
+    otherGit('init', '-q', '-b', 'main');
+    otherFile = path.join(other, 'svc', 'retry.js');
+    mkdirSync(path.dirname(otherFile), { recursive: true });
+    writeFileSync(otherFile, 'retries = 3\n');
+    otherGit('add', '.');
+    otherGit('commit', '-q', '-m', 'fix: cap retries at 3');
+    const sha = otherGit('rev-parse', 'HEAD');
+    db.insertDecision({ title: 'fix: cap retries at 3', summary: 's', sourceUrl: `https://github.com/acme/other/commit/${sha}`, platform: 'git' });
+  });
+  afterAll(() => rmSync(other, { recursive: true, force: true }));
+
+  it('a diff checked from a subfolder still blames its repo-root-relative paths', async () => {
+    expect(titles(await blameCandidates(DIFF, path.join(dir, 'lib'), db))).toEqual(['feat: widen the status range']);
+  });
+
+  it('control: the same diff from the repo root, as before', async () => {
+    expect(titles(await blameCandidates(DIFF, dir, db))).toEqual(['feat: widen the status range']);
+  });
+
+  it('a file named by its absolute path in another repository is blamed there', async () => {
+    expect(titles(await blameCandidates(`edit ${otherFile}`, dir, db))).toEqual(['fix: cap retries at 3']);
+  });
+});
+
 describe('parsing', () => {
   it('reads old-side hunk ranges per file and ignores new files and pure insertions', () => {
     const text = '--- a/x.js\n+++ b/x.js\n@@ -3,2 +3,4 @@\n@@ -10 +12 @@\n--- /dev/null\n+++ b/new.js\n@@ -0,0 +1,3 @@\n--- a/y.js\n+++ b/y.js\n@@ -5,0 +6,1 @@\n';
@@ -122,5 +156,11 @@ describe('parsing', () => {
 
   it('finds file-looking tokens in prose and ignores version numbers and bare words', () => {
     expect(pathsNamedIn('In lib/error-status.js (and a.ts), bump 1.2.3, e.g. node 0.0.0.0 not foo')).toEqual(['lib/error-status.js', 'a.ts', 'e.g']);
+  });
+
+  it('keeps an absolute path whole, in order, and does not read a URL as one', () => {
+    expect(pathsNamedIn('edit /srv/app/svc/retry.js then a.ts ("/opt/x/b.py")')).toEqual(['/srv/app/svc/retry.js', 'a.ts', '/opt/x/b.py']);
+    expect(pathsNamedIn('see https://github.com/acme/w/blob/main/lib/a.js')).not.toContain('/acme/w/blob/main/lib/a.js');
+    expect(pathsNamedIn('see https://github.com/acme/w/blob/main/lib/a.js').some((p) => p.startsWith('/'))).toBe(false);
   });
 });

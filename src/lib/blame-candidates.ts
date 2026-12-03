@@ -1,5 +1,6 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { execa } from 'execa';
 import { blameCommits, type BlamedCommit, type BlameOpts, isProseOrGeneratedFile, isWriterTitle, makeGitRunner, prUrlsFor, type Range } from './blame-attribution.js';
 import type { DecisionRow, LocalDb } from './local-db.js';
 
@@ -46,33 +47,67 @@ export function parseDiffOldRanges(text: string): Map<string, Range[]> {
 
 const FILE_LIKE = /(?<![\w./@-])((?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
 
-/** File-looking tokens in prose, in order, unique. A token only counts later if it is a real file inside the repo. */
+/** An absolute POSIX path standing on its own (after a space, a quote or a bracket), so a URL's path never counts. */
+const ABSOLUTE_FILE_LIKE = /(?<=^|[\s("'`])(\/(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
+
+/** File-looking tokens in prose, in order, unique. A token only counts later if it is a real file inside a repo. */
 export function pathsNamedIn(text: string): string[] {
-  return [...new Set([...text.matchAll(FILE_LIKE)].map((m) => m[1]!))];
+  const found = [...text.matchAll(ABSOLUTE_FILE_LIKE), ...text.matchAll(FILE_LIKE)]
+    .sort((a, b) => a.index! - b.index!)
+    .map((m) => m[1]!);
+  return [...new Set(found)];
 }
 
-async function insideRepoFile(cwd: string, name: string): Promise<string | null> {
-  const abs = path.resolve(cwd, name);
-  const rel = path.relative(cwd, abs);
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
-  try { return (await stat(abs)).isFile() ? abs : null; } catch { return null; }
+/** Git variables that pin a command to one repository whatever folder it runs in (a hook may inherit them). */
+const PINNING_GIT_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX'];
+
+/** The work tree that holds `dir`, asked of git from that folder, or null when it is in none. */
+async function repoRootOf(dir: string): Promise<string | null> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const k of PINNING_GIT_ENV) delete env[k];
+  try {
+    const { stdout } = await execa('git', ['rev-parse', '--show-toplevel'], { cwd: dir, timeout: 1000, reject: true, stdin: 'ignore', env, extendEnv: false });
+    return stdout.trim() ? await realpath(stdout.trim()) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The file `name` refers to, when it is a real file inside SOME git work tree; null otherwise.
+ * A diff names paths from the repo root, so a relative name is tried against the root of the repo the check
+ * runs in as well as against the folder itself (a check run from a subfolder used to find nothing). An absolute
+ * name is taken as it is, and belongs to whichever repository holds it, so a file in a sibling checkout is blamed
+ * in its own repository. A file in no repository is never blamed.
+ */
+async function repoFile(cwd: string, name: string, cwdRoot: string | null): Promise<string | null> {
+  const tries = path.isAbsolute(name) ? [name] : [path.resolve(cwd, name), ...(cwdRoot ? [path.resolve(cwdRoot, name)] : [])];
+  for (const abs of new Set(tries)) {
+    try {
+      if (!(await stat(abs)).isFile()) continue;
+    } catch {
+      continue;
+    }
+    const root = await repoRootOf(path.dirname(abs));
+    if (!root) continue;
+    const rel = path.relative(root, await realpath(abs));
+    if (rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)) return abs;
+  }
+  return null;
 }
 
 async function targetsFor(text: string, cwd: string): Promise<Target[]> {
   const targets: Target[] = [];
   const diff = parseDiffOldRanges(text);
-  if (diff.size) {
-    for (const [name, ranges] of diff) {
-      if (targets.length >= MAX_FILES) break;
-      const abs = isProseOrGeneratedFile(name) ? null : await insideRepoFile(cwd, name);
-      if (abs) targets.push({ file: abs, ranges, via: 'blame-lines' });
-    }
-    return targets;
-  }
-  for (const name of pathsNamedIn(text)) {
+  const names = diff.size ? [...diff.keys()] : pathsNamedIn(text);
+  // Prose and lockfiles are dropped before any git call.
+  const wanted = names.filter((name) => !isProseOrGeneratedFile(name));
+  if (!wanted.length) return targets;
+  const cwdRoot = await repoRootOf(cwd);
+  for (const name of wanted) {
     if (targets.length >= MAX_FILES) break;
-    const abs = isProseOrGeneratedFile(name) ? null : await insideRepoFile(cwd, name);
-    if (abs) targets.push({ file: abs, ranges: null, via: 'blame-file' });
+    const abs = await repoFile(cwd, name, cwdRoot);
+    if (abs) targets.push(diff.size ? { file: abs, ranges: diff.get(name)!, via: 'blame-lines' } : { file: abs, ranges: null, via: 'blame-file' });
   }
   return targets;
 }
