@@ -49,6 +49,17 @@ export function projectAgentsFromWritten(written: string[]): string[] {
   return written.includes('.mcp.json') ? ['Claude Code'] : [];
 }
 
+/**
+ * The edit hook sees an agent's Write and Edit calls and nothing else, so a file changed by `sed -i`, a script or
+ * `python -c` goes straight past it (field notes from Valentino Stoll's agent Minerva, Dec 2026). The diff check
+ * catches those whichever tool made them, but setup never said it existed. Named here, never installed: setup does
+ * not write git hooks. Only when the edit hook was actually written, or the sentence describes nothing.
+ */
+export function shellEditBackstopLine(writesDeclined: boolean): string | null {
+  if (writesDeclined) return null;
+  return 'The edit hook sees file edits, not shell commands (sed, scripts). Add align check --hook as a git pre-commit hook to catch those too.';
+}
+
 /** Prints only when something was actually wired: a connection claim with nothing behind it is worse than silence. */
 export function agentConnectedLine(agents: string[]): string | undefined {
   if (agents.length === 0) return undefined;

@@ -43,12 +43,15 @@ import type { FileDecision } from '../lib/decisions-file.js';
 import { intentLine } from '../lib/edit-intent-line.js';
 import { isWeak } from '../lib/ask-listing.js';
 import { mayRefuse } from '../lib/conflict-severity.js';
+import { commitsBehind, staleGraphLine } from '../lib/import-head.js';
 
 // The hook budget on EVERY host is <=10s (Claude Code HOOK_TIMEOUT_SECONDS, and the 10s
 // execFile timeout in the pi and OpenCode shims). Adjudication measured ~11s whenever
 // retrieval returns anything, so the old synchronous check timed out on exactly the edits it
 // existed for and printed nothing. Retrieval alone measured 0.4-2.4s, which fits.
 const RETRIEVAL_TIMEOUT_MS = 2500;
+/** The stale-graph count is started beside retrieval; past this extra wait it is dropped, never waited on. */
+const STALE_CHECK_GRACE_MS = 200;
 
 // The hook asks for a verdict AFTER retrieval, and the whole hook answers by this deadline,
 // measured from when it started. Not 10s: the host's budget also has to cover node start-up,
@@ -659,6 +662,8 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // Runs beside retrieval, not before it: blame is local and bounded, so it adds nothing to the
     // hook's wall clock. PRE only - a landed edit has no "lines about to change".
     const writtenBy = pre ? lineWriterCheck(client, payload?.tool_input, cwd) : Promise.resolve({ wrote: [] as RelatedDecision[], couldNotLook: null });
+    // How far the graph is behind this repo: one git call, beside retrieval, and never more than a note.
+    const behind = commitsBehind(cwd).catch(() => null);
     let found: RelatedDecision[] | null = null;
     let markNotes: string[] = [];
     // A dependency the edit adds is a sentence retrieval can match; raw JSON or an import line is not
@@ -689,6 +694,8 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     const lineWriters = await writtenBy;
     const wrote = lineWriters.wrote.filter((d) => !seen.has(d.id));
     if (lineWriters.couldNotLook) renderOpts.couldNotAttribute = lineWriters.couldNotLook;
+    const staleGraph = staleGraphLine(await Promise.race([behind, new Promise<null>((resolve) => setTimeout(() => resolve(null), STALE_CHECK_GRACE_MS))]));
+    if (staleGraph) renderOpts.staleGraph = staleGraph;
 
     if (found === null) {
       // Never silent on a non-answer. The writers are a deterministic answer in their own right.
@@ -1329,6 +1336,7 @@ export function buildRelatedOutput(
         : []),
     ...(retrievalFailed ? ['Align could not check this change against the rest of the decision graph (retrieval failed or timed out); treat the rest as UNVERIFIED.'] : []),
     ...(opts.couldNotAttribute ? [blameNote(opts.couldNotAttribute)] : []),
+    ...(opts.staleGraph ? [opts.staleGraph] : []),
     // The model is the only reader of this text; without this line the user cannot tell the hook ran.
     'Tell the user in one line which of these you checked against and whether this change agrees with it.',
   ].join('\n');
@@ -1418,6 +1426,8 @@ export interface AdvisoryRenderOpts {
   now?: number;
   /** Set when git blame could not look at the lines a pre-edit changes, so the output says so. */
   couldNotAttribute?: 'timed out' | 'git failed';
+  /** One line naming how far the graph is behind the repo, when it is well behind (import-head.ts). */
+  staleGraph?: string;
   /** The scores came from the local graph, so they can be compared with the weak-match line. */
   localScores?: boolean;
 }
