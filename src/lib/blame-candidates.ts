@@ -47,8 +47,8 @@ export function parseDiffOldRanges(text: string): Map<string, Range[]> {
 
 const FILE_LIKE = /(?<![\w./@-])((?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
 
-/** An absolute POSIX path standing on its own (after a space, a quote or a bracket), so a URL's path never counts. */
-const ABSOLUTE_FILE_LIKE = /(?<=^|[\s("'`])(\/(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
+/** An absolute path standing on its own (after a space, a quote or a bracket), so a URL's path never counts. POSIX or a Windows drive path. */
+const ABSOLUTE_FILE_LIKE = /(?<=^|[\s("'`])(\/(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*|[A-Za-z]:[\\/](?:[\w@. -]+[\\/])*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
 
 /** File-looking tokens in prose, in order, unique. A token only counts later if it is a real file inside a repo. */
 export function pathsNamedIn(text: string): string[] {
@@ -119,7 +119,25 @@ export async function blameCandidates(
   opts: BlameOpts = {},
 ): Promise<BlameCandidate[]> {
   try {
-    const targets = await targetsFor(text, cwd);
+    return await blameTargets(await targetsFor(text, cwd), db, opts);
+  } catch {
+    return [];
+  }
+}
+
+/** The newest writers of one named file, with no prose to parse (`align ask <path>`). Same rules: a real file in a repo, writers only. */
+export async function writersOfFile(file: string, cwd: string, db: Pick<LocalDb, 'findBySourceRefs'>, opts: BlameOpts = {}): Promise<BlameCandidate[]> {
+  try {
+    if (isProseOrGeneratedFile(file)) return [];
+    const abs = await repoFile(cwd, file, await repoRootOf(cwd));
+    return abs ? await blameTargets([{ file: abs, ranges: null, via: 'blame-file' }], db, opts) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function blameTargets(targets: Target[], db: Pick<LocalDb, 'findBySourceRefs'>, opts: BlameOpts): Promise<BlameCandidate[]> {
+  try {
     if (!targets.length) return [];
     const deadline = Date.now() + (opts.timeoutMs ?? CANDIDATE_BUDGET_MS);
     const perFile = await Promise.all(targets.map(async (t): Promise<BlameCandidate[]> => {

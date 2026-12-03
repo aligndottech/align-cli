@@ -3,13 +3,13 @@
  * whatever happened to share words with the path (field notes from Valentino Stoll's agent Minerva, Dec 2026).
  *
  * Two halves, writers first:
- *  - the decisions that wrote the file, from git blame (blame-candidates.ts, the same writer filter as the hook);
+ *  - the decisions that wrote the file, from git blame (writersOfFile in blame-candidates.ts, the same writer filter as the hook);
  *  - the decisions related to what the file says, by the content retrieval the edit hook uses, never a repeat.
  * Blame is the deterministic half, so a failed related search still answers with the writers.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { blameCandidates } from './blame-candidates.js';
+import { writersOfFile } from './blame-candidates.js';
 import type { SearchResults } from './gateway-client.js';
 import type { LocalDb } from './local-db.js';
 
@@ -24,7 +24,7 @@ export interface FileDecisionDeps {
 
 export async function decisionsForFile(file: string, cwd: string, deps: FileDecisionDeps, limit: number): Promise<SearchResults> {
   const abs = path.resolve(cwd, file);
-  const writers = await blameCandidates(`edit ${abs}`, cwd, deps.db);
+  const writers = await writersOfFile(abs, cwd, deps.db);
   const out: Hit[] = writers.map(({ row }) => ({
     id: row.id,
     title: row.title,

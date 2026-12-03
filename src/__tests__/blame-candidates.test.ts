@@ -163,4 +163,9 @@ describe('parsing', () => {
     expect(pathsNamedIn('see https://github.com/acme/w/blob/main/lib/a.js')).not.toContain('/acme/w/blob/main/lib/a.js');
     expect(pathsNamedIn('see https://github.com/acme/w/blob/main/lib/a.js').some((p) => p.startsWith('/'))).toBe(false);
   });
+
+  it('keeps a Windows drive path whole', () => {
+    expect(pathsNamedIn('edit C:\\work\\app\\svc\\retry.js now')).toContain('C:\\work\\app\\svc\\retry.js');
+    expect(pathsNamedIn('edit "D:/My Code/app/main.ts"')).toContain('D:/My Code/app/main.ts');
+  });
 });
