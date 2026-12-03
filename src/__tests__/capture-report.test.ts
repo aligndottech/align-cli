@@ -137,6 +137,25 @@ describe('renderCaptureReport', () => {
     const out = renderCaptureReport([{ label: 'Slack', unit: 'threads', fetched: 0, requested: 250, skips: [] }]);
     expect(out).toBe('  Capture report\n    Slack: 0 threads of up to 250 requested');
   });
+
+  it('prints each warning the read carried under its source, after the skips', () => {
+    const result = {
+      items: [{}, {}, {}] as never[],
+      report: {
+        scanned: 3,
+        skips: [{ count: 1, detail: 'sections under 80 characters' }],
+        warnings: ['ADR number 9 is used twice in docs/adr: 0009-a.md and 0009-b.md', 'ADR number 4 is used twice in adr: 0004-x.md and 0004-y.md'],
+      },
+    };
+    const out = renderCaptureReport([toCaptureSource({ label: 'Docs', unit: 'decisions' }, result)]);
+    expect(out).toBe([
+      '  Capture report',
+      '    Docs: 3 decisions',
+      '      1 sections under 80 characters',
+      '      warning: ADR number 9 is used twice in docs/adr: 0009-a.md and 0009-b.md',
+      '      warning: ADR number 4 is used twice in adr: 0004-x.md and 0004-y.md',
+    ].join('\n'));
+  });
 });
 
 describe('createCaptureCollector', () => {

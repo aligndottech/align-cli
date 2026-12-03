@@ -34,8 +34,9 @@ const SKIP_DIRS = new Set([
   'test', 'tests', '__tests__', 'fixtures', 'fixture', 'examples', 'testdata',
 ]);
 /** The only dot-directories that legitimately hold ADRs. Every other one (.claude worktree copies,
- *  .svelte-kit, .turbo, .output, .angular, .terraform, .cache ...) is generated or foreign. */
-const DOT_DIRS_ALLOWED = new Set(['.specs', '.agents']);
+ *  .svelte-kit, .turbo, .output, .angular, .terraform, .cache ...) is generated or foreign.
+ *  `.architecture` is the architecture-docs layout (`.architecture/decisions/adrs`). */
+const DOT_DIRS_ALLOWED = new Set(['.specs', '.agents', '.architecture']);
 const HEAD_LINES = 40;
 const LABEL_WORDS = '(decision|status|context|consequences|date)';
 /** A record label is explicit: a heading (`## Decision`, `== Status`), a `Label:` / `**Label:**` line, or the word alone on its line.
@@ -72,6 +73,35 @@ function gitignoreMatchers(content: string): Array<(rel: string, name: string) =
     out.push(anchored ? (rel) => re.test(rel) : (_rel, name) => re.test(name));
   }
   return out;
+}
+
+const DATED_NAME = /^\d{4}-\d{2}-\d{2}/;
+const NUMBERED_NAME = /^(?:adr[-_ ]?)?0*(\d{1,5})[-_.]/i;
+
+/**
+ * One line per ADR number used by more than one file in the same folder (two ADR-009s after a
+ * branch merge), naming the files. A number is per folder: `docs/adr/0001` and `payments/adr/0001`
+ * are two numbering schemes, not a clash, and a dated name is not a number.
+ */
+export function reusedAdrNumbers(relPaths: readonly string[]): string[] {
+  const byKey = new Map<string, string[]>();
+  for (const rel of relPaths) {
+    const name = path.posix.basename(rel);
+    if (DATED_NAME.test(name)) continue;
+    const m = NUMBERED_NAME.exec(name);
+    if (!m) continue;
+    const key = `${path.posix.dirname(rel)}\u0000${Number(m[1])}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), name]);
+  }
+  const out: string[] = [];
+  for (const [key, names] of byKey) {
+    if (names.length < 2) continue;
+    const [dir, n] = key.split('\u0000');
+    const sorted = [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const times = sorted.length === 2 ? 'twice' : `${sorted.length} times`;
+    out.push(`ADR number ${n} is used ${times} in ${dir}: ${sorted.slice(0, -1).join(', ')} and ${sorted[sorted.length - 1]}`);
+  }
+  return out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 export function isRecordName(name: string): boolean {
