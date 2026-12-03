@@ -75,7 +75,8 @@ function gitignoreMatchers(content: string): Array<(rel: string, name: string) =
   return out;
 }
 
-const DATED_NAME = /^\d{4}-\d{2}-\d{2}/;
+/** Takes the same optional ADR prefix as NUMBERED_NAME, or `ADR-2026-09-24-x.md` would read as number 2026. */
+const DATED_NAME = /^(?:adr[-_ ]?)?\d{4}-\d{2}-\d{2}/i;
 const NUMBERED_NAME = /^(?:adr[-_ ]?)?0*(\d{1,5})[-_.]/i;
 
 /**

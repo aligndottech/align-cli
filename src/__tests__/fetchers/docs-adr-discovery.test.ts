@@ -380,6 +380,17 @@ describe('fetchDocsItems - ADR directories found by name anywhere', () => {
     expect(report.warnings).toBeUndefined();
   });
 
+  it('A10 two ADR-prefixed dated names are not a number clash, but ADR-0009 and 0009 still are', async () => {
+    fresh();
+    put('knowledge/adr/ADR-2026-09-24-queue.md');
+    put('knowledge/adr/ADR-2026-10-01-cache.md');
+    put('knowledge/adr/ADR-0009-a.md');
+    put('knowledge/adr/0009-b.md');
+    const { items, report } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(items).toHaveLength(4);
+    expect(report.warnings).toEqual(['ADR number 9 is used twice in knowledge/adr: 0009-b.md and ADR-0009-a.md']);
+  });
+
   it('A9 still skips other dot-folders that happen to hold an adr/ dir', async () => {
     fresh();
     put('.cache/adr/0001-a.md');
