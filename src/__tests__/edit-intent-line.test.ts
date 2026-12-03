@@ -272,3 +272,23 @@ describe('review fixes: path privacy', () => {
     expect(words(intentLine({ filePath: '/home/thomas/acme-billing-core/src/pay.rs', text }))).toEqual(['src', 'pay', 'settle', 'invoice', 'ledger']);
   });
 });
+
+describe('intentLine: @@ lines are patch syntax only inside an apply_patch (#768 review)', () => {
+  it('keeps the words of a Ruby class-variable line in a plain edit', () => {
+    const text = '@@ledger_balance = compute_ledger(account)\nreconcile ledger balance nightly';
+    expect(words(intentLine({ filePath: 'app/models/ledger.rb', text }))).toContain('balance');
+    expect(words(intentLine({ filePath: 'app/models/ledger.rb', text }))).toContain('compute');
+  });
+
+  it('keeps a second @@ line in a plain edit', () => {
+    const text = '@@retry_budget = fetch_budget(settings)\nthrottle retry budget per tenant';
+    expect(words(intentLine({ filePath: 'app/models/retry.rb', text }))).toContain('fetch');
+  });
+
+  it('still drops a hunk header inside an apply_patch', () => {
+    const text = ['*** Begin Patch', '*** Update File: src/a.ts', '@@ zorblax quuxle', '-old ledger value', '+new ledger value total', '*** End Patch'].join('\n');
+    const got = words(intentLine({ filePath: 'src/a.ts', text }));
+    expect(got).not.toContain('zorblax');
+    expect(got).toContain('ledger');
+  });
+});

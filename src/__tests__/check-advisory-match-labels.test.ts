@@ -32,6 +32,11 @@ describe('match labels in the hook output', () => {
     expect(line([{ id: 'c', title: 'Rule', ...dated }])).not.toContain('weak');
   });
 
+  it('never calls a "replaces" row weak: it has no retrieval score (#768 review)', () => {
+    expect(line([{ id: 'r', title: 'Newer rule replaces REST rule', similarity: 0, ...dated }])).not.toContain('weak');
+    expect(line([{ id: 'r2', title: 'Queue rule replaced', similarity: 0, decided_at: '2026-10-01T00:00:00Z' }])).not.toContain('weak');
+  });
+
   it('names an ADR found by its affects: globs, and never calls it weak', () => {
     const l = line([{ id: 'd', title: 'ADR 0003', similarity: 0, found_by: 'affects', ...dated }]);
     expect(l).toContain('(its affects: covers this file)');
