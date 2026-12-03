@@ -13,7 +13,7 @@ import type { CoChangeRule } from '../co-change-rule.js';
 import {
   CHANGELOG_FILES, CONTRIBUTING_FILES, type DocKind, inferCoChangeRule, isRuleSection, isVersionedReleaseHeading, README_FILES, sectionBody,
 } from './docs-conventions.js';
-import { discoverAdrDirs, loadRootIgnore } from './adr-dir-discovery.js';
+import { discoverAdrDirs, loadRootIgnore, reusedAdrNumbers } from './adr-dir-discovery.js';
 import { createHash } from 'node:crypto';
 import { splitRuleList } from './docs-rule-list.js';
 import { entryDate, findDecisionLogFiles, readLogFile, splitDecisionLog } from './docs-decision-log.js';
@@ -512,6 +512,8 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
   droppedNonRule: number;
   /** Which ADR directories were found by name outside the candidate list; absent when none. */
   discoveryNote?: string;
+  /** ADR numbers used twice in one folder, read from every ADR file found (not only those kept). */
+  warnings: string[];
   /** Rules past a section's cap, by section. */
   droppedRules: Array<{ section: string; count: number }>;
 }> {
@@ -528,6 +530,7 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
   const keptAdrFiles = adrFiles.slice(0, opts.limit);
   const note = adrScopeNote(adrRead, keptAdrFiles);
   const discovery = note ? { discoveryNote: note } : {};
+  const warnings = reusedAdrNumbers(adrFiles.map((f) => f.relPath));
   // Once per import: a shallow clone's history says nothing true about when an ADR was added.
   const useGit = !(await isShallowRepo(repoRoot));
   const adrItems = await mapLimit(keptAdrFiles, GIT_CONCURRENCY, ({ relPath, content }) =>
@@ -538,7 +541,7 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
   const remaining = opts.limit - adrItems.length;
   // Capped even at exact equality: the agent-rules files were never opened BECAUSE the
   // limit was already full, so something may have been left out and nobody counted it.
-  if (remaining <= 0) return { items: adrItems, scanned: adrFiles.length, capped: true, droppedShort: 0, droppedNonRule: 0, droppedRules: [], ...discovery };
+  if (remaining <= 0) return { items: adrItems, scanned: adrFiles.length, capped: true, droppedShort: 0, droppedNonRule: 0, droppedRules: [], ...discovery, warnings };
 
   const { items: agentRulesItems, droppedShort, droppedRelease, droppedRules } = await readAgentRulesItems(repoRoot, remoteUrl, branch, localScope);
   const conventions = await readConventionItems(repoRoot, remoteUrl, branch, localScope);
@@ -554,6 +557,7 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
     droppedNonRule: conventions.droppedNonRule + droppedRelease,
     ...discovery,
     droppedRules,
+    warnings,
   };
 }
 
@@ -568,13 +572,14 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
  * ADRs alone fill the limit, so no count is invented for it.
  */
 export async function fetchDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths?: readonly string[] }): Promise<CaptureFetchResult> {
-  const { items, scanned, capped, droppedShort, droppedNonRule, droppedRules, discoveryNote } = await readDocsItems(opts);
+  const { items, scanned, capped, droppedShort, droppedNonRule, droppedRules, discoveryNote, warnings } = await readDocsItems(opts);
   return {
     items,
     report: {
       scanned,
       ...(capped ? { requested: opts.limit } : {}),
       ...(discoveryNote ? { scopeNote: discoveryNote } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
       skips: [
         ...(droppedShort > 0
           ? [{ count: droppedShort, detail: `sections under ${MIN_CHUNK_CHARS} characters (a bare heading or a one-line pointer)` }]

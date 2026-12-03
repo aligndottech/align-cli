@@ -326,4 +326,76 @@ describe('fetchDocsItems - ADR directories found by name anywhere', () => {
       expect(items).toHaveLength(4);
     });
   });
+
+  // A9 the architecture-docs layout keeps ADRs under a .architecture/ dot-folder (Minerva's field notes, 2 Dec 2026).
+  it('A9 reads ADRs under .architecture/, at any of the ADR folder names', async () => {
+    fresh();
+    put('.architecture/decisions/adrs/0001-a.md');
+    put('.architecture/decisions/adrs/0002-b.md');
+    put('.architecture/adr/0001-c.md');
+    put('.architecture/adr/0002-d.md');
+    const { items } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(urls(items).sort()).toEqual([
+      '.architecture/adr/0001-c.md', '.architecture/adr/0002-d.md',
+      '.architecture/decisions/adrs/0001-a.md', '.architecture/decisions/adrs/0002-b.md',
+    ]);
+  });
+
+  // A10 two ADRs that share a number in one folder (two ADR-009s after a branch merge) are both imported, and the report names them.
+  it('A10 warns when two ADRs in one folder share a number, naming both, and still imports both', async () => {
+    fresh();
+    put('docs/adr/0008-a.md');
+    put('docs/adr/0009-queue.md');
+    put('docs/adr/0009-cache.md');
+    const { items, report } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(items).toHaveLength(3);
+    expect(report.warnings).toEqual(['ADR number 9 is used twice in docs/adr: 0009-cache.md and 0009-queue.md']);
+  });
+
+  it('A10 counts ADR-0012 and 0012 as the same number', async () => {
+    fresh();
+    put('knowledge/adr/ADR-0012-pick-db.md');
+    put('knowledge/adr/0012-pick-queue.md');
+    const { report } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(report.warnings).toEqual(['ADR number 12 is used twice in knowledge/adr: 0012-pick-queue.md and ADR-0012-pick-db.md']);
+  });
+
+  it('A10 the same number in two different folders is not a clash', async () => {
+    fresh();
+    put('docs/adr/0001-a.md');
+    put('docs/adr/0002-b.md');
+    put('payments/adr/0001-c.md');
+    put('payments/adr/0002-d.md');
+    const { items, report } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(items).toHaveLength(4);
+    expect(report.warnings).toBeUndefined();
+  });
+
+  it('A10 two ADRs dated the same day are not a number clash', async () => {
+    fresh();
+    put('knowledge/decisions/2026-09-24-pick-queue.md');
+    put('knowledge/decisions/2026-09-24-pick-db.md');
+    const { items, report } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(items).toHaveLength(2);
+    expect(report.warnings).toBeUndefined();
+  });
+
+  it('A10 two ADR-prefixed dated names are not a number clash, but ADR-0009 and 0009 still are', async () => {
+    fresh();
+    put('knowledge/adr/ADR-2026-09-24-queue.md');
+    put('knowledge/adr/ADR-2026-10-01-cache.md');
+    put('knowledge/adr/ADR-0009-a.md');
+    put('knowledge/adr/0009-b.md');
+    const { items, report } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(items).toHaveLength(4);
+    expect(report.warnings).toEqual(['ADR number 9 is used twice in knowledge/adr: 0009-b.md and ADR-0009-a.md']);
+  });
+
+  it('A9 still skips other dot-folders that happen to hold an adr/ dir', async () => {
+    fresh();
+    put('.cache/adr/0001-a.md');
+    put('.cache/adr/0002-b.md');
+    const { items } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(items).toEqual([]);
+  });
 });
