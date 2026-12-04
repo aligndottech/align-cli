@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.95.3](https://github.com/aligndottech/align-cli/compare/cli-v0.95.2...cli-v0.95.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* blame from each file's own repo, name a stale graph, answer ask &lt;path&gt; from the file ([#767](https://github.com/aligndottech/align-cli/issues/767)) ([7fcf060](https://github.com/aligndottech/align-cli/commit/7fcf060d8fbab9e0bf3985cf9e0fc441040693c7))
+* **blame:** keep a Windows short-name path whole, so a file named by its absolute path is blamed ([#772](https://github.com/aligndottech/align-cli/issues/772)) ([b09f74e](https://github.com/aligndottech/align-cli/commit/b09f74e1701006f27577f4dfb56d394aabedc97c))
+* **check:** [#768](https://github.com/aligndottech/align-cli/issues/768) review findings: patch blame, multi-file patches, affects: hardening ([#770](https://github.com/aligndottech/align-cli/issues/770)) ([616aa47](https://github.com/aligndottech/align-cli/commit/616aa4745f1aea09ca3b7217cbb795dfc0417244))
+* **check:** retrieval quality for the edit hook: patch paths, one place per ADR, affects: globs, weak-match labels ([#768](https://github.com/aligndottech/align-cli/issues/768)) ([6410e0f](https://github.com/aligndottech/align-cli/commit/6410e0f8e66bf4aa6a0da3a0b3899b15b2c789cf))
+* **import:** no reused-number warning for dates, versions, templates, or one record in two forms ([#771](https://github.com/aligndottech/align-cli/issues/771)) ([d346991](https://github.com/aligndottech/align-cli/commit/d346991626ff14a938785fc35847f58c87df014d))
+* **import:** read ADRs under .architecture/, and warn when two ADRs in one folder share a number ([#766](https://github.com/aligndottech/align-cli/issues/766)) ([3aef8a2](https://github.com/aligndottech/align-cli/commit/3aef8a234949428b6d445d8f430fd7fdd9e937ce))
+
 ## [0.95.2](https://github.com/aligndottech/align-cli/compare/cli-v0.95.1...cli-v0.95.2) (2026-12-02)
 
 
