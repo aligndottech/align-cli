@@ -50,9 +50,10 @@ const FILE_LIKE = /(?<![\w./@-])((?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0
 /**
  * An absolute path standing on its own (after a space, a quote or a bracket), so a URL's path never counts. POSIX or a
  * Windows drive path. A folder may hold a `~`: Windows 8.3 short names (C:\\Users\\RUNNER~1\\...) are what os.tmpdir()
- * returns on a CI runner, and without it the path fell apart into its last file name.
+ * returns on a CI runner, and without it the path fell apart into its last file name. A Windows folder may hold a
+ * space (Program Files), but not straight after a file extension: "retry.js and then foo/bar.js" is two paths and prose.
  */
-const ABSOLUTE_FILE_LIKE = /(?<=^|[\s("'`])(\/(?:[\w@.~-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*|[A-Za-z]:[\\/](?:[\w@.~ -]+[\\/])*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
+const ABSOLUTE_FILE_LIKE = /(?<=^|[\s("'`])(\/(?:[\w@.~-]+\/)*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*|[A-Za-z]:[\\/](?:(?:[\w@.~-]| (?<!\.[A-Za-z][A-Za-z0-9]* ))+[\\/])*[\w@-][\w@.-]*\.[A-Za-z][A-Za-z0-9]*)(?![\w-])/g;
 
 /** File-looking tokens in prose, in order, unique. A token only counts later if it is a real file inside a repo. */
 export function pathsNamedIn(text: string): string[] {
@@ -108,10 +109,15 @@ async function targetsFor(text: string, cwd: string): Promise<Target[]> {
   const wanted = names.filter((name) => !isProseOrGeneratedFile(name));
   if (!wanted.length) return targets;
   const cwdRoot = await repoRootOf(cwd);
+  const seen = new Set<string>();
   for (const name of wanted) {
     if (targets.length >= MAX_FILES) break;
     const abs = await repoFile(cwd, name, cwdRoot);
-    if (abs) targets.push(diff.size ? { file: abs, ranges: diff.get(name)!, via: 'blame-lines' } : { file: abs, ranges: null, via: 'blame-file' });
+    // One file named by its path and by its bare name is one target, so it counts once against the cap.
+    if (abs && !seen.has(abs)) {
+      seen.add(abs);
+      targets.push(diff.size ? { file: abs, ranges: diff.get(name)!, via: 'blame-lines' } : { file: abs, ranges: null, via: 'blame-file' });
+    }
   }
   return targets;
 }
