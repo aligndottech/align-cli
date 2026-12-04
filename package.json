@@ -1,6 +1,6 @@
 {
   "name": "@aligndottech/cli",
-  "version": "0.95.2",
+  "version": "0.95.3",
   "mcpName": "io.github.aligndottech/cli",
   "type": "module",
   "description": "Your company decides. Your AI follows. Local CLI and MCP server that checks your coding agent's change against your team's decisions from Jira, Confluence, Linear, Notion, Slack, Teams, Zoom, GitHub, GitLab, git history and repo docs.",
