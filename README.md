@@ -110,14 +110,15 @@ hook does nothing until you approve it once inside Codex. After that we have see
 
 ### 3. A check in CI
 
-Fail a pull request that goes against a decision in your committed file:
+Check each pull request against the decisions in your committed file. A decision it goes against comes back as a question for the owner and does not fail the job:
 
 ```bash
 align check --ci --base origin/main --decisions-file DECISIONS.md
 ```
 
 It needs only your own provider key, for example `OPENAI_API_KEY` from a repository secret. No
-account, no graph, no MCP. It exits `1` on a conflict and `2` when it could not check, so a
+account, no graph, no MCP. A decision the diff goes against is a question for the owner: the JSON says `question` and it exits `0`.
+It exits `1` only for a secret shape in the added lines, and `2` when it could not check, so a
 check that did not run never passes. A diff too big for the model to read whole is a `2` as
 well. The workflow file is in [Alignment check](docs/check.md#in-ci-with-a-decisions-file-no-account).
 
