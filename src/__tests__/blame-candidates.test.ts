@@ -9,6 +9,8 @@
  *  7. A diff's paths are relative to the repo root: from a subfolder they are still found and blamed.
  *  8. A file named by its absolute path in ANOTHER repository is blamed in that repository, from its own root.
  *     A file in no repository is still never blamed (3).
+ *  9. One file named twice (by absolute path and by bare name) counts once against the three-file cap.
+ * 10. A Windows path ends at the file name: prose after it is not swallowed into the path.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -167,5 +169,45 @@ describe('parsing', () => {
   it('keeps a Windows drive path whole', () => {
     expect(pathsNamedIn('edit C:\\work\\app\\svc\\retry.js now')).toContain('C:\\work\\app\\svc\\retry.js');
     expect(pathsNamedIn('edit "D:/My Code/app/main.ts"')).toContain('D:/My Code/app/main.ts');
+  });
+
+  it('keeps a Windows 8.3 short-name path whole (a runner temp dir is C:\\Users\\RUNNER~1\\...)', () => {
+    const short = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\align-cand-other-x1\\svc\\retry.js';
+    expect(pathsNamedIn(`edit ${short}`)).toContain(short);
+    expect(pathsNamedIn('edit /home/u/~scratch/app/retry.js')).toContain('/home/u/~scratch/app/retry.js');
+  });
+
+  it('ends a Windows path at its file name, so following prose and a second path are not swallowed', () => {
+    expect(pathsNamedIn('edit C:\\work\\retry.js and then foo/bar.js')).toEqual(expect.arrayContaining(['C:\\work\\retry.js', 'foo/bar.js']));
+    expect(pathsNamedIn('edit C:\\work\\retry.js and then foo/bar.js')).not.toContain('C:\\work\\retry.js and then foo/bar.js');
+  });
+
+  it('control: a Windows folder with a space in it is still kept whole', () => {
+    expect(pathsNamedIn('edit C:\\Program Files\\My App\\retry.js now')).toContain('C:\\Program Files\\My App\\retry.js');
+  });
+});
+
+describe('one file named twice counts once against the cap', () => {
+  let repo: string;
+  const rgit = (...a: string[]): string =>
+    execFileSync('git', a, { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
+  beforeAll(() => {
+    repo = mkdtempSync(path.join(tmpdir(), 'align-cand-dup-'));
+    rgit('init', '-q', '-b', 'main');
+    mkdirSync(path.join(repo, 'svc'), { recursive: true });
+    for (const f of ['retry.js', 'b.js', 'c.js']) {
+      writeFileSync(path.join(repo, 'svc', f), `${f}\n`);
+      rgit('add', '.');
+      rgit('commit', '-q', '-m', `fix: ${f} rule`);
+      db.insertDecision({ title: `fix: ${f} rule`, summary: 's', sourceUrl: `https://github.com/acme/dup/commit/${rgit('rev-parse', 'HEAD')}`, platform: 'git' });
+    }
+  });
+  afterAll(() => rmSync(repo, { recursive: true, force: true }));
+
+  it('blames the third distinct file even when the first is named by path and by bare name', async () => {
+    const abs = (f: string): string => path.join(repo, 'svc', f);
+    const got = titles(await blameCandidates(`edit ${abs('retry.js')}, retry.js, ${abs('b.js')} and c.js`, path.join(repo, 'svc'), db));
+    expect(got).toContain('fix: c.js rule');
+    expect(got).toHaveLength(3);
   });
 });
