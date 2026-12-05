@@ -159,8 +159,9 @@ summary and annotates the changed files:
 
 ## In CI with a decisions file, no account
 
-A team that keeps its decisions in the repo can fail a pull request that goes against them, with
-its own AI provider key and nothing else. Commit the file `align up --out DECISIONS.md` writes,
+A team that keeps its decisions in the repo can check each pull request against them, with
+its own AI provider key and nothing else. A decision the diff goes against is reported as a question
+for the owner and does not fail the job (see the exit codes below). Commit the file `align up --out DECISIONS.md` writes,
 then check each PR against it:
 
 ```bash
@@ -179,8 +180,8 @@ reverses.
 
 | Exit | Meaning |
 |---|---|
-| `0` | Checked against the file, no conflict. Also when `--base` finds no changes at all. |
-| `1` | The diff goes against a decision. The JSON on stdout names it and gives the reason. |
+| `0` | Checked against the file, no conflict. Also when `--base` finds no changes at all, and when the diff goes against a decision: that is a model's verdict, so the JSON on stdout has status `question`, names the decision and gives the reason, and the check still passes. |
+| `1` | A secret shape in the lines the change adds. A model's verdict never exits `1`. |
 | `2` | The check could not run: no provider key, a rejected key, a provider answer it could not read, a file that is missing, and a file with no decisions in it. |
 
 Exit `2` is never a pass. That includes a non-empty file that holds no decisions: a check against
