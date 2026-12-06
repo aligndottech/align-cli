@@ -1,6 +1,6 @@
 import { proseWordCount, rationaleLines } from './commit-body.js';
 import { TITLE_CUT_AT } from './commit-shape.js';
-import { BUMP_BODY, cap, DUMP_HEADING, extractReason, hasImporterMetadata, stripImporterMetadata, stripTrailers } from './reason-extract.js';
+import { BUMP_BODY, cap, DUMP_HEADING, extractReason, hasImporterMetadata, isMostlyEnglish, stripImporterMetadata, stripTrailers } from './reason-extract.js';
 
 /** Words a choice is written in. Measured on objectionary/eo: these find the replacements and rules, not the fixes. */
 export const DECISION_SHAPED = /\b(?:adopt|switch(?:ed)? to|move to|migrate|replace[sd]?\b.*\bwith|instead of|deprecate|drop support|requires?|must|always|never|no longer|policy|convention|prefer|standardi[sz]e|forbid|disallow)\b|^use\b/i;
@@ -16,14 +16,43 @@ const MIN_BODY_WORDS = 8;
  * the two apart, since Spanish is 98% ASCII letters.
  */
 const ENGLISH_WORDS = new Set(['the', 'and', 'of', 'to', 'is', 'are', 'were', 'that', 'this', 'with', 'from', 'when', 'because', 'which', 'it', 'be', 'we', 'not', 'has', 'have', 'had', 'will', 'but', 'does', 'would', 'should', 'can', 'instead', 'if']);
+/**
+ * Function words of Spanish, Portuguese, French, German, Italian and Dutch that English never uses as words. A veto
+ * only: one of them stops a body from being read as English on a single English word. Left out because English uses
+ * them, or because they are common technical tokens: de, die, per, non, van, pour, sin, con, lo, al, den, os.
+ */
+const OTHER_LANGUAGE_WORDS = new Set([
+  'el', 'la', 'los', 'las', 'que', 'para', 'porque', 'una', 'del', 'por', 'se', 'es', 'en', 'está', 'como', 'pero', 'más', 'esta', 'este', 'cuando', 'sobre', 'también', 'ya',
+  'não', 'com', 'mais', 'quando', 'ao', 'pela', 'pelo', 'são', 'é', 'foi',
+  'le', 'les', 'des', 'une', 'est', 'avec', 'qui', 'dans', 'pas', 'sur', 'ce', 'cette', 'mais', 'être', 'sont', 'du', 'au',
+  'der', 'das', 'und', 'ist', 'nicht', 'mit', 'für', 'auf', 'ein', 'eine', 'wird', 'wenn', 'weil', 'dass', 'sonst', 'dem', 'zu',
+  'il', 'che', 'gli', 'della', 'sono', 'perché', 'viene', 'nel', 'alla',
+  'het', 'een', 'niet', 'voor', 'dat', 'met', 'zijn', 'wordt', 'omdat', 'bij', 'anders', 'ook',
+]);
 // Technical English is thin in function words ("Fixes MD013 violations introduced by the section"), so the bar is low:
 // two of them, and one word in sixteen.
 const ENGLISH_MIN_WORDS = 2;
 const ENGLISH_SHARE = 0.06;
-function looksEnglish(text: string): boolean {
-  const ws = text.toLowerCase().match(/[\p{L}']+/gu) ?? [];
-  const hits = ws.filter((w) => ENGLISH_WORDS.has(w)).length;
-  return hits >= ENGLISH_MIN_WORDS && hits / ws.length >= ENGLISH_SHARE;
+/** A link or a dotted name (a domain, a file) is not prose: "github.com" held "com", and "lib/route.js" held three words. */
+// A link has a dotted host, so this one pattern covers both.
+const LINK_OR_DOTTED = /\S+\.\S*\p{L}\S*/gu;
+const withoutLinks = (text: string): string => text.replace(LINK_OR_DOTTED, ' ');
+/** A paragraph that opens with an English commit verb, after a list marker ("1. revised L28", "add `x` plugin"). */
+const ENGLISH_COMMIT_VERB = /^(?:(?:[-*+]|\d+[.)])\s+)?(?:add(?:s|ed)?|fix(?:es|ed)?|updat(?:e|es|ed)|remov(?:e|es|ed)|revis(?:e|ed)|tests?|bump(?:ed)?|renam(?:e|ed)|refactor(?:ed)?|mov(?:e|ed)|chang(?:e|ed)|improv(?:e|ed)|drop(?:ped)?|delet(?:e|ed)|replac(?:e|ed)|upgrad(?:e|ed))\b/i;
+/**
+ * English, read outside links. Enough English function words; or, for short technical English, one English function
+ * word ("chore: bump tiny-lru to 10.0.0") or a paragraph opening with an English commit verb, with not one word of
+ * another language. Anything else, including a language no list here names, keeps the structural path.
+ */
+function looksEnglish(text: string, paragraphs: string[]): boolean {
+  const prose = withoutLinks(text);
+  if (!isMostlyEnglish(prose)) return false;
+  // Letters and digits together, so "ES6" and "es2015" stay whole and are never the Spanish "es".
+  const ws = prose.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+  const english = ws.filter((w) => ENGLISH_WORDS.has(w)).length;
+  if (english >= ENGLISH_MIN_WORDS && english / ws.length >= ENGLISH_SHARE) return true;
+  if (ws.some((w) => OTHER_LANGUAGE_WORDS.has(w))) return false;
+  return english >= 1 || paragraphs.some((p) => ENGLISH_COMMIT_VERB.test(p));
 }
 
 const MERGE_LINE = /^merge (?:pull request|pr|branch|remote-tracking)\b/i;
@@ -45,7 +74,8 @@ const echoesSubject = (line: string, subject: string): boolean => !!flat(subject
  *
  * English prose gets one more test, because a fix's body usually says what broke and that is not a choice (1,317 of
  * objectionary/eo's 1,817 reasoned commits were fixes): it must carry a causal clause (reason-extract.ts) or decision
- * wording. Prose with too few English function words (Spanish, German, Chinese ...) is trusted on structure, since those English word lists cannot read it.
+ * wording. Prose shown to be in another language (Spanish, German, Chinese ...) is trusted on structure, since those
+ * English word lists cannot read it.
  */
 /** A leading issue reference ("#10073:", "bug(#10058):", "fix(#9858):"), which hides the word that follows it. */
 const ISSUE_PREFIX = /^(?:(?:[a-z]+\(#?\d+\)|#\d+):\s*)+/i;
@@ -59,6 +89,11 @@ const CHOICE_VERB = /\b(?:decided?|chose|chosen|opted|settled on|rather than|we 
 // "Instead of" counts only with its reason in the same sentence ("400 instead of 500 because clients retry").
 const INSTEAD_BECAUSE = /\binstead of\b[^.!?]*\b(?:because|since|so that|to avoid|to prevent|in order to)\b|\b(?:because|since|so that|to avoid|to prevent)\b[^.!?]*\binstead of\b/i;
 const isChoice = (sentence: string): boolean => CHOICE_VERB.test(sentence) || INSTEAD_BECAUSE.test(sentence);
+
+/** GitHub's squash-merge body: two or more lines that open with `* `, one per sub-commit. */
+// The item must open with a word, so a `* * *` horizontal rule is not one.
+const SQUASH_ITEM = /^\*[ \t]+[^*\s]/gm;
+const isSquashList = (text: string): boolean => (text.match(SQUASH_ITEM)?.length ?? 0) >= 2;
 
 /**
  * `needsChoice`: the subject is shaped like a fix, so an English body must state a choice, not merely a cause.
@@ -88,15 +123,20 @@ export function statedBodyReason(title: string, summary: string | null | undefin
     .filter((lines) => lines.length > 0)
     .map((lines) => lines.join(' ').replace(/\s+/g, ' ').trim());
   const all = prose.join(' ');
-  if (proseWordCount(all) < MIN_BODY_WORDS) return null;
-  if (!looksEnglish(all)) return cap(prose[0]!);
+  if (proseWordCount(withoutLinks(all)) < MIN_BODY_WORDS) return null;
+  // A squash-merge body is the PR's commit list, whose lines are sub-commit subjects and bodies. They are thin in English
+  // function words, so the structural path below read them as prose ("Why: Fix lint issues"). Only a stated cause or a
+  // stated choice is a reason there.
+  // Only a commit has a squash list: a chat message or a ticket with a `* ` list is someone's own prose.
+  const squash = hasImporterMetadata(summary) && isSquashList(text);
+  if (!looksEnglish(all, prose) && !squash) return cap(prose[0]!);
   // English: print the sentence that carries the reason or the choice, not the paragraph it sits in.
   if (needsChoice) {
     const picked = all.split(/(?<=[.!?])\s+/).find((sentence) => isChoice(sentence));
     return picked ? cap(picked) : null;
   }
   const stated = extractReason(title, summary);
-  if (stated) return stated;
+  if (stated || squash) return stated;
   const choice = all.split(/(?<=[.!?])\s+/).find((sentence) => DECISION_SHAPED.test(sentence));
   return choice ? cap(choice) : null;
 }
