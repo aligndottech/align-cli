@@ -423,3 +423,40 @@ describe('a paragraph that opens with an English commit verb is English', () => 
     expect(selectForFile([commit(subject, body)], 30).decisions[0]?.reason).toMatch(/since it's no longer maintained/);
   });
 });
+
+/** Review round 2 (CodeRabbit on #775), 6 Dec 2026. */
+describe('review round 2', () => {
+  it('keeps an explicit choice in a feat squash list, with no causal word', () => {
+    const subject = 'feat: cache sessions (#9)';
+    const body = '* feat: cache sessions\n\nWe prefer Redis over Memcached for the session store on every node.\n\n* fix lint';
+    expect(selectForFile([commit(subject, body)], 30).decisions[0]?.reason).toMatch(/^We prefer Redis over Memcached/);
+  });
+
+  it('reads a 100,000-character token without a dot in linear time', { timeout: 2000 }, () => {
+    const body = `This body pastes a long blob because the log was attached inline. ${'a'.repeat(100_000)}`;
+    expect(() => selectForFile([commit('feat: attach the log', body)], 30)).not.toThrow();
+  });
+
+  it.each([
+    ['a link with no space before it', '因为客户端会重复发送请求，所以我们改为在服务端去重，避免会话被锁定。详见https://example.com/123'],
+    ['a dotted name inside the sentence', '因为Vue.js的响应式系统会重复渲染组件，所以我们改为手动控制更新，避免页面卡顿。'],
+  ])('keeps a Chinese reason with %s', (_name, body) => {
+    expect(selectForFile([commit('fix: 修复会话锁定', body)], 30).decisions[0]?.reason).toMatch(/^因为/);
+  });
+
+  it('keeps the last word of a sentence: a full stop is not a dotted name', () => {
+    // Exactly eight words, so losing "reintenta." would drop the body under the word floor.
+    const body = 'Se cambia el token porque el cliente reintenta.';
+    expect(selectForFile([commit('fix: token del cliente', body)], 30).decisions[0]?.reason).toBe(body);
+  });
+
+  it('keeps a Polish body whose only English-looking word is "to" ("this")', () => {
+    const body = 'Zmieniamy cache na Redis, ponieważ to pozwala uniknąć utraty sesji podczas restartu serwera.';
+    expect(selectForFile([commit('fix: cache sesji', body)], 30).decisions[0]?.reason).toBe(body);
+  });
+
+  it('does not read a file name such as test.js as the verb "test"', () => {
+    const body = 'test.js dipilih karena setiap permintaan harus memakai sesi terpisah selama pemrosesan data pengguna';
+    expect(selectForFile([commit('fix: sesi terpisah', body)], 30).decisions[0]?.reason).toBe(body);
+  });
+});

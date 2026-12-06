@@ -15,6 +15,8 @@ const MIN_BODY_WORDS = 8;
  * "do", "was", "an" and "no" are left out (Spanish, Italian, Portuguese, German, Dutch). isMostlyEnglish cannot tell
  * the two apart, since Spanish is 98% ASCII letters.
  */
+/** English function words that are words in other languages too: Polish and Czech "to", Dutch "we" and "is". Alone they prove nothing. */
+const SHARED_WORDS = new Set(['to', 'we', 'is', 'it', 'be']);
 const ENGLISH_WORDS = new Set(['the', 'and', 'of', 'to', 'is', 'are', 'were', 'that', 'this', 'with', 'from', 'when', 'because', 'which', 'it', 'be', 'we', 'not', 'has', 'have', 'had', 'will', 'but', 'does', 'would', 'should', 'can', 'instead', 'if']);
 /**
  * Function words of Spanish, Portuguese, French, German, Italian and Dutch that English never uses as words. A veto
@@ -33,10 +35,16 @@ const OTHER_LANGUAGE_WORDS = new Set([
 // two of them, and one word in sixteen.
 const ENGLISH_MIN_WORDS = 2;
 const ENGLISH_SHARE = 0.06;
-/** A link or a dotted name (a domain, a file) is not prose: "github.com" held "com", and "lib/route.js" held three words. */
-// A link has a dotted host, so this one pattern covers both.
-const LINK_OR_DOTTED = /\S+\.\S*\p{L}\S*/gu;
-const withoutLinks = (text: string): string => text.replace(LINK_OR_DOTTED, ' ');
+/**
+ * A link or a dotted name (a domain, a file) is not prose: "github.com" held "com", and "lib/route.js" held three words.
+ * ASCII classes only: no backtracking on a long token, and a run stops at the first non-ASCII letter, so Chinese prose
+ * written against a link ("详见https://...") keeps its own words.
+ */
+// A link's host is a dotted run, so links go with dotted names. A run of one class cannot backtrack. A run is a dotted name when a dot sits between two of its characters.
+const ASCII_RUN = /[A-Za-z0-9_@/.-]+/g;
+const DOT_INSIDE = /[A-Za-z0-9_@/-]\.[A-Za-z0-9_@/-]/;
+const withoutLinks = (text: string): string =>
+  text.replace(ASCII_RUN, (run) => (DOT_INSIDE.test(run) ? ' ' : run));
 /** A paragraph that opens with an English commit verb, after a list marker ("1. revised L28", "add `x` plugin"). */
 const ENGLISH_COMMIT_VERB = /^(?:(?:[-*+]|\d+[.)])\s+)?(?:add(?:s|ed)?|fix(?:es|ed)?|updat(?:e|es|ed)|remov(?:e|es|ed)|revis(?:e|ed)|tests?|bump(?:ed)?|renam(?:e|ed)|refactor(?:ed)?|mov(?:e|ed)|chang(?:e|ed)|improv(?:e|ed)|drop(?:ped)?|delet(?:e|ed)|replac(?:e|ed)|upgrad(?:e|ed))\b/i;
 /**
@@ -52,7 +60,7 @@ function looksEnglish(text: string, paragraphs: string[]): boolean {
   const english = ws.filter((w) => ENGLISH_WORDS.has(w)).length;
   if (english >= ENGLISH_MIN_WORDS && english / ws.length >= ENGLISH_SHARE) return true;
   if (ws.some((w) => OTHER_LANGUAGE_WORDS.has(w))) return false;
-  return english >= 1 || paragraphs.some((p) => ENGLISH_COMMIT_VERB.test(p));
+  return ws.some((w) => ENGLISH_WORDS.has(w) && !SHARED_WORDS.has(w)) || paragraphs.some((p) => ENGLISH_COMMIT_VERB.test(withoutLinks(p).trimStart()));
 }
 
 const MERGE_LINE = /^merge (?:pull request|pr|branch|remote-tracking)\b/i;
@@ -89,6 +97,11 @@ const CHOICE_VERB = /\b(?:decided?|chose|chosen|opted|settled on|rather than|we 
 // "Instead of" counts only with its reason in the same sentence ("400 instead of 500 because clients retry").
 const INSTEAD_BECAUSE = /\binstead of\b[^.!?]*\b(?:because|since|so that|to avoid|to prevent|in order to)\b|\b(?:because|since|so that|to avoid|to prevent)\b[^.!?]*\binstead of\b/i;
 const isChoice = (sentence: string): boolean => CHOICE_VERB.test(sentence) || INSTEAD_BECAUSE.test(sentence);
+/** The first sentence of the prose that states a choice, capped, or null. */
+const choiceSentence = (prose: string): string | null => {
+  const picked = prose.split(/(?<=[.!?])\s+/).find((sentence) => isChoice(sentence));
+  return picked ? cap(picked) : null;
+};
 
 /** GitHub's squash-merge body: two or more lines that open with `* `, one per sub-commit. */
 // The item must open with a word, so a `* * *` horizontal rule is not one.
@@ -132,11 +145,14 @@ export function statedBodyReason(title: string, summary: string | null | undefin
   if (!looksEnglish(all, prose) && !squash) return cap(prose[0]!);
   // English: print the sentence that carries the reason or the choice, not the paragraph it sits in.
   if (needsChoice) {
-    const picked = all.split(/(?<=[.!?])\s+/).find((sentence) => isChoice(sentence));
-    return picked ? cap(picked) : null;
+    return choiceSentence(all);
   }
   const stated = extractReason(title, summary);
-  if (stated || squash) return stated;
+  if (stated) return stated;
+  // In a squash list a stated choice still counts; a sentence that merely uses a decision word does not.
+  if (squash) {
+    return choiceSentence(all);
+  }
   const choice = all.split(/(?<=[.!?])\s+/).find((sentence) => DECISION_SHAPED.test(sentence));
   return choice ? cap(choice) : null;
 }
