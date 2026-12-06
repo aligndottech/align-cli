@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.95.4](https://github.com/aligndottech/align-cli/compare/cli-v0.95.3...cli-v0.95.4) (2026-12-06)
+
+
+### Bug Fixes
+
+* **up:** linear link strip, choices kept in squash lists, shared words prove nothing ([#775](https://github.com/aligndottech/align-cli/issues/775) review) ([#777](https://github.com/aligndottech/align-cli/issues/777)) ([2179acc](https://github.com/aligndottech/align-cli/commit/2179acc319b566de23a8f5abe2a0bcb189edf172))
+* **up:** stop printing a squash commit list or a link line as the reason ([#775](https://github.com/aligndottech/align-cli/issues/775)) ([52c16ce](https://github.com/aligndottech/align-cli/commit/52c16ce7320af435b7ca678ffaaf26eef35e2a89))
+
 ## [0.95.3](https://github.com/aligndottech/align-cli/compare/cli-v0.95.2...cli-v0.95.3) (2026-12-04)
 
 
