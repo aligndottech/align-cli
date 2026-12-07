@@ -165,6 +165,15 @@ function withoutOurSessionHandler(host: HookHost, session: SessionSpec, entry: u
   return rest.length ? { ...(entry as object), hooks: rest } : null;
 }
 
+// The edit-check entry without our handlers: null when nothing else is left in it. A Codex group the person added a
+// command to is theirs too, so their command and the group's matcher stay. Cursor and Copilot entries hold one command each.
+function withoutOurHandlers(entry: unknown): unknown | null {
+  const hooks = (entry as { hooks?: unknown[] } | null)?.hooks;
+  if (!Array.isArray(hooks)) return null;
+  const rest = hooks.filter((h) => !String((h as { command?: unknown } | null)?.command ?? '').includes(OURS));
+  return rest.length ? { ...(entry as object), hooks: rest } : null;
+}
+
 // Exactly what align writes, or the user edited it (same rule as isPristine).
 function isPristineSession(host: HookHost, session: SessionSpec, entry: unknown): boolean {
   const command = sessionHookCommand(host);
@@ -317,8 +326,12 @@ export function removeUserHooks(target: UserHookTarget): boolean {
   let removed = false;
   for (const event of spec.events) {
     const existing = (Array.isArray(hooks[event]) ? hooks[event] : []) as unknown[];
-    const preserved = existing.filter((e) => !isOurs(spec, e));
-    if (preserved.length !== existing.length) removed = true;
+    const preserved = existing.flatMap((e) => {
+      if (!isOurs(spec, e)) return [e];
+      removed = true;
+      const rest = withoutOurHandlers(e);
+      return rest === null ? [] : [rest];
+    });
     if (preserved.length) hooks[event] = preserved;
     else delete hooks[event];
   }

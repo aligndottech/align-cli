@@ -888,6 +888,41 @@ describe('align connect agents', () => {
       expect(u.all()).toContain('left alone');
     });
 
+    describe('a hook group the person added their own command to (ALI-2343)', () => {
+      const MINE = { type: 'command', command: 'my-own-linter --fast', timeout: 5 };
+      const MINE_TOO = { type: 'command', command: 'echo session started', timeout: 5 };
+      const shareGroups = () => {
+        const cfg = JSON.parse(read(codexHooks()));
+        cfg.hooks.PreToolUse[0].hooks.push(MINE);
+        cfg.hooks.SessionStart[0].hooks.push(MINE_TOO);
+        writeFileSync(codexHooks(), JSON.stringify(cfg, null, 2));
+      };
+
+      it('removes only Align\'s handlers and keeps theirs, in the pre-edit group and the session-start group', async () => {
+        const { r } = await connected();
+        shareGroups();
+        const u = again(r, { confirm: [false] });
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+        const hooks = JSON.parse(read(codexHooks())).hooks;
+        expect(hooks.PreToolUse).toHaveLength(1);
+        expect(hooks.PreToolUse[0].hooks).toEqual([MINE]);
+        expect(hooks.SessionStart[0].hooks).toEqual([MINE_TOO]);
+        expect(read(codexToml())).not.toContain('"prod-agent"');
+        expect(u.config.records.has('prod-agent')).toBe(false);
+      });
+
+      it('does the same when the person has already re-pointed the MCP entry and only the hook is left to take back', async () => {
+        const { r } = await connected();
+        shareGroups();
+        writeFileSync(codexToml(), 'model = "x"\n');
+        const u = again(r, { confirm: [false] });
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+        const hooks = JSON.parse(read(codexHooks())).hooks;
+        expect(hooks.PreToolUse[0].hooks).toEqual([MINE]);
+        expect(hooks.SessionStart[0].hooks).toEqual([MINE_TOO]);
+      });
+    });
+
     it('keeps the hook file when it holds an Align hook that names another destination, and removes the entry', async () => {
       const { r } = await connected();
       writeFileSync(codexHooks(), read(codexHooks()).replace('--env prod-agent', '--env prod-agent-extra'));

@@ -443,3 +443,55 @@ describe('writeUserHooks - session start', () => {
     expect(readFileSync(join(dir, 'z.json'), 'utf8')).toBe(text);
   });
 });
+
+/**
+ * A Codex group holds a list of handlers. A person who adds their own command beside Align's has a group
+ * Align shares: taking Align out must take Align's handler and keep theirs, with the matcher they have.
+ */
+describe('removeUserHooks - a Codex group the person added a command to', () => {
+  const MINE = { type: 'command', command: 'my-own-linter --fast', timeout: 5 };
+  const MINE_TOO = { type: 'command', command: 'echo started', timeout: 5 };
+
+  it('keeps their command, and the group matcher, in PreToolUse', () => {
+    const t = target('codex', 'shared-pre.json');
+    writeUserHooks(t);
+    const cfg = readJson('shared-pre.json');
+    cfg.hooks.PreToolUse[0].matcher = 'Bash|apply_patch';
+    cfg.hooks.PreToolUse[0].hooks.push(MINE);
+    writeFileSync(t.path, JSON.stringify(cfg));
+    expect(removeUserHooks(t)).toBe(true);
+    const groups = readJson('shared-pre.json').hooks.PreToolUse;
+    expect(groups).toEqual([{ matcher: 'Bash|apply_patch', hooks: [MINE] }]);
+  });
+
+  it('keeps their command in SessionStart too', () => {
+    const t = target('codex', 'shared-session.json');
+    writeUserHooks(t);
+    const cfg = readJson('shared-session.json');
+    cfg.hooks.SessionStart[0].hooks.unshift(MINE_TOO);
+    writeFileSync(t.path, JSON.stringify(cfg));
+    expect(removeUserHooks(t)).toBe(true);
+    const cfg2 = readJson('shared-session.json');
+    expect(cfg2.hooks.SessionStart).toHaveLength(1);
+    expect(cfg2.hooks.SessionStart[0].hooks).toEqual([MINE_TOO]);
+    expect(cfg2.hooks.PreToolUse).toBeUndefined();
+  });
+
+  it('still drops a group that holds nothing but Align, and deletes a file that held nothing else', () => {
+    const t = target('codex', 'only-ours.json');
+    writeUserHooks(t);
+    expect(removeUserHooks(t)).toBe(true);
+    expect(existsSync(t.path)).toBe(false);
+  });
+
+  it('leaves a group of the person\'s own, beside ours, exactly as it was', () => {
+    const t = target('codex', 'other-group.json');
+    writeUserHooks(t);
+    const cfg = readJson('other-group.json');
+    const theirs = { matcher: 'Bash', hooks: [MINE] };
+    cfg.hooks.PreToolUse.unshift(theirs);
+    writeFileSync(t.path, JSON.stringify(cfg));
+    removeUserHooks(t);
+    expect(readJson('other-group.json').hooks.PreToolUse).toEqual([theirs]);
+  });
+});
