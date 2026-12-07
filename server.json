@@ -6,12 +6,12 @@
     "url": "https://github.com/aligndottech/align-cli",
     "source": "github"
   },
-  "version": "0.95.3",
+  "version": "0.95.4",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@aligndottech/cli",
-      "version": "0.95.3",
+      "version": "0.95.4",
       "packageArguments": [
         {
           "type": "positional",
