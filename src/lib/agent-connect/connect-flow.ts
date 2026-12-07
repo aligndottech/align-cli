@@ -199,6 +199,12 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
   return written.length === approved.length ? 0 : 1;
 }
 
+const WHY_UNCHECKED = {
+  none: 'no agent token with that name is on your account',
+  ambiguous: 'more than one agent token has that name',
+  unavailable: 'your token list could not be read',
+} as const;
+
 interface Credential { visibleCount: number; tenantName: string; tokenRef?: { tokenId?: string; tokenName?: string } }
 
 /** The agent token for this destination, saved only after it passed every check. A number is an exit code. */
@@ -221,11 +227,12 @@ async function ensureCredential(
 
   const tokenName = tokenNameFor(d.host);
   const fromEnv = d.env['ALIGN_AGENT_TOKEN'];
-  d.out(`\n${tokenInstructions({ appUrl: resolveAppUrl(a.envCfg), appUrlGuessed: !(a.envCfg.kind === 'team' && a.envCfg.appUrl), gatewayUrl: a.gatewayUrl, tokenName, canTypeIt: d.interactive })}`);
   let token = fromEnv && fromEnv.trim() !== '' ? fromEnv.trim() : null;
+  // Someone who already holds the token (a script, ALIGN_AGENT_TOKEN) does not need the steps to make one.
+  if (token === null) d.out(`\n${tokenInstructions({ appUrl: resolveAppUrl(a.envCfg), appUrlGuessed: !(a.envCfg.kind === 'team' && a.envCfg.appUrl), gatewayUrl: a.gatewayUrl, tokenName, canTypeIt: d.interactive })}`);
   if (token === null) {
     if (!d.interactive) return refuse(d, 'No agent token was given. Set ALIGN_AGENT_TOKEN, or run this in a terminal.');
-    token = (await d.secret('Agent token: '))?.trim() ?? null;
+    token = (await d.secret('Paste the agent token (it is not shown): '))?.trim() ?? null;
     if (token === null || token === '') return refuse(d, 'No token was entered.');
   }
   if (!TOKEN_SHAPE.test(token)) return refuse(d, 'That does not look like a token (printable characters, 8 to 512 of them).');
@@ -250,7 +257,7 @@ async function ensureCredential(
         if (!d.interactive || !(await d.confirm('Use it anyway?'))) return refuse(d, 'The token was not saved. Make a new one with only "Read decisions and run checks".');
       }
     } else {
-      d.out(`\nCould not check what this token may do (${found.kind}). Settings, API tokens shows it.`);
+      d.out(`\nCould not check what this token may do: ${WHY_UNCHECKED[found.kind]}. Settings, API tokens shows it.`);
     }
   }
 

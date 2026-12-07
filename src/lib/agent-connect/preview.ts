@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { hasAlignEntry, mcpConfigFiles, type EditorTarget, writeMcpConfig } from '../mcp-setup.js';
+import { type EditorTarget, hasAlignEntry, mcpConfigFiles, writeMcpConfig } from '../mcp-setup.js';
 import { hasSymlinkOnPath, withoutWriteRecorder } from '../safe-config-write.js';
 import { unifiedDiff } from './line-diff.js';
 

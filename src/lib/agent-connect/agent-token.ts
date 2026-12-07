@@ -1,5 +1,5 @@
 import { CLIENT_IDENTITY_HEADERS, createGatewayClient } from '../gateway-client.js';
-import { verifyToken, type VerifiedIdentity } from '../join-flow.js';
+import { type VerifiedIdentity, verifyToken } from '../join-flow.js';
 import { visible } from '../share/visible.js';
 
 /**

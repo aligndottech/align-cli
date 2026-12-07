@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { startFakeGateway, type FakeGateway } from '../../__tests__/helpers/fake-agent-gateway.js';
+import { type FakeGateway, startFakeGateway } from '../../__tests__/helpers/fake-agent-gateway.js';
 import { checkAgentToken, findOwnAgentToken, revokeOwnToken } from '../agent-connect/agent-token.js';
 
 // Built by joining, so no literal in this file looks like a credential to the secret scanner.

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConnectRecord, EnvironmentConfig } from '../lib/config.js';
 import { type ConnectAgentsDeps, runConnectAgents, runUndoAgents } from '../lib/agent-connect/connect-flow.js';
-import { startFakeGateway, type FakeGateway } from './helpers/fake-agent-gateway.js';
+import { type FakeGateway, startFakeGateway } from './helpers/fake-agent-gateway.js';
 
 // Built by joining, so no literal here looks like a credential to the secret scanner.
 const PERSON = ['algt', 'person', 'one'].join('_');
@@ -227,7 +227,8 @@ describe('align connect agents', () => {
       const codex = out.slice(out.indexOf('Codex\n'));
       expect(claude).toContain('no edit hook here, so nothing checks its edits');
       expect(claude).not.toContain('pre-edit hook');
-      expect(codex).toContain('a pre-edit hook');
+      expect(codex).toContain('pre-edit hook tells the agent about a conflicting decision');
+      expect(codex).toContain('session-start hook');
       expect(codex).toContain('does not stop an edit unless you opt in');
       expect(out).not.toMatch(/enforc/i);
     });
@@ -297,6 +298,13 @@ describe('align connect agents', () => {
       expect(r.config.getEnvironment('prod-agent').authToken).toBe(AGENT);
     });
 
+    it('does not print the steps for making a token to someone who already has it in ALIGN_AGENT_TOKEN', async () => {
+      installClaudeCode();
+      const r = rig({ interactive: false, env: { ALIGN_AGENT_TOKEN: AGENT } });
+      await runConnectAgents(r.deps, { env: 'prod', yes: true });
+      expect(r.all()).not.toContain('Name it exactly');
+    });
+
     it('with --yes but no token and no terminal, stops before writing anything', async () => {
       const original = installClaudeCode();
       const r = rig({ interactive: false });
@@ -349,7 +357,7 @@ describe('align connect agents', () => {
         installClaudeCode();
         const r = rig();
         expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
-        expect(r.all()).toContain('Could not check what this token may do');
+        expect(r.all()).toContain('Could not check what this token may do: no agent token with that name is on your account');
         expect(r.config.records.get('prod-agent')!.tokenId).toBeUndefined();
       });
     });

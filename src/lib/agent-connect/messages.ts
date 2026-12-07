@@ -10,7 +10,7 @@ import type { ClientPreview } from './preview.js';
  */
 export function capabilityLine(target: Pick<EditorTarget, 'hooks'>): string {
   return target.hooks
-    ? 'Adds the Align MCP server and a pre-edit hook. The hook tells the agent about a conflicting decision before it edits; it does not stop an edit unless you opt in to blocking.'
+    ? 'Adds the Align MCP server and two hooks. A pre-edit hook tells the agent about a conflicting decision before it edits; it does not stop an edit unless you opt in to blocking. A session-start hook loads this repo\'s decisions file.'
     : 'Adds the Align MCP server only. This agent has no edit hook here, so nothing checks its edits: Align answers when the agent asks.';
 }
 
