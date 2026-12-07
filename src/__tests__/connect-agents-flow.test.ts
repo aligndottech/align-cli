@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConnectRecord, EnvironmentConfig } from '../lib/config.js';
 import { type ConnectAgentsDeps, runConnectAgents, runUndoAgents } from '../lib/agent-connect/connect-flow.js';
+import { alignServerEntry } from '../lib/mcp-setup.js';
 import { type FakeGateway, startFakeGateway } from './helpers/fake-agent-gateway.js';
 
 // Built by joining, so no literal here looks like a credential to the secret scanner.
@@ -588,7 +589,8 @@ describe('align connect agents', () => {
     });
 
     it('offers to save the destination when every agent already carries the entry but no destination exists', async () => {
-      writeFileSync(claudeJson(), JSON.stringify({ mcpServers: { align: { command: 'align', args: ['mcp', '--env', 'prod-agent'] } } }, null, 2));
+      // The entry exactly as the writer makes it (on Windows that is the cmd /c wrapper), so nothing is left to change.
+      writeFileSync(claudeJson(), JSON.stringify({ mcpServers: { align: alignServerEntry('mcpServers', 'prod-agent') } }, null, 2));
       const r = rig();
       expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
       expect(r.confirms[0]).toContain('Save the agent token now');
