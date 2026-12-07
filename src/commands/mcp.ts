@@ -1,3 +1,4 @@
+import { mcpRefusalForSwappedToken } from '../lib/agent-connect/agent-destination.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import { resolveMcpEnvironment } from '../lib/mcp-env.js';
 import type { Command } from 'commander';
@@ -802,6 +803,13 @@ Claude Code config (~/.claude.json or workspace .mcp.json):
       // otherwise the agent's very first call 401s. A logged-in user is never redirected.
       // A machine with nothing set up serves the local graph too, not an anonymous cloud gateway.
       const { name: resolvedEnv, env } = resolveMcpEnvironment(opts.env, config);
+      // A destination `align connect agents` made must still hold the agent token it saved. Anything else (align join --replace, a hand
+      // edit, ALIGN_TOKEN) would run the agents as a person. stderr only: stdout is the protocol channel.
+      const swapped = mcpRefusalForSwappedToken(config, resolvedEnv, env.authToken);
+      if (swapped !== null) {
+        process.stderr.write(`${swapped}\n`);
+        process.exit(1);
+      }
       const client = createGatewayClient(env);
 
       // Fail closed BEFORE the server ever connects - a bound that silently does

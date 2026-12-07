@@ -8,6 +8,7 @@
  * Join plan: thoughts/shared/plans/2026-10-10-org-invite-join-destination.md (attacks S1-S10).
  */
 import type { CallbackResult } from './cli-oauth.js';
+import { joinRefusalForAgentName } from './agent-connect/agent-destination.js';
 import { createGatewayClient } from './gateway-client.js';
 import type { createConfigStore } from './config.js';
 import { validateDestinationName } from './destination-name.js';
@@ -17,7 +18,7 @@ import { visible } from './share/visible.js';
 type ConfigStore = ReturnType<typeof createConfigStore>;
 
 export interface JoinDeps {
-  config: Pick<ConfigStore, 'hasTeamDestination' | 'saveTeamDestination' | 'getShareDestination' | 'setShareDestination' | 'getEnvironment'>;
+  config: Pick<ConfigStore, 'hasTeamDestination' | 'saveTeamDestination' | 'getAgentConnect' | 'getShareDestination' | 'setShareDestination' | 'getEnvironment'>;
   /** stdin AND stdout are terminals. Joining is a person's act: it never runs without one. */
   isTTY: boolean;
   /** Inside an agent align launched (ALIGN_WRAPPED). Such a process is not the person, so it cannot join. */
@@ -132,6 +133,10 @@ export async function runJoin(deps: JoinDeps, input: JoinInput): Promise<JoinRes
   const derived = input.name ?? slugOrgName(claimed);
   if (!derived) return refuse('Could not make a name from the org name. Choose one with --name <name>.');
   const name = derived;
+  // A destination connect agents made holds an agent token, and every agent wired to it runs on that token. Replacing it with the
+  // token this invite mints (a person's) would make those agents act as the person. Refused before any browser opens.
+  const agentName = joinRefusalForAgentName(deps.config, name);
+  if (agentName) return refuse(agentName);
   if (deps.config.hasTeamDestination(name)) {
     if (!input.replace) return refuse(`You already have a destination called "${name}". Use --replace to replace it, or --name <other> to keep both.`);
     const refusal = await confirmReplace(deps, name, gwHost, claimed, hostTyped.done);
