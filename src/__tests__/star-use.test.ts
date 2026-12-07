@@ -7,7 +7,7 @@ import { countsAsStarUse, recordStarUse, recordStarUseVia, STAR_THRESHOLD, type 
 import { DOCTOR_ENV } from '../lib/telemetry-env.js';
 
 /**
- * Test List, counting the uses that earn a star ask (ALI-2322):
+ * Test List, counting the uses that earn a star ask:
  * - Which verdicts count: aligned, conflicting and related do (the graph had something to say); unknown,
  *   not_applicable and no_context do not (a check that could not run, or found nothing, is not value).
  * - Counting: each counted verdict adds one; an uncounted one writes nothing.

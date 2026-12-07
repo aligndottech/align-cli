@@ -1,5 +1,5 @@
 /**
- * Where the star ask is wired (ALI-2322):
+ * Where the star ask is wired:
  * - Boundary: only cli.ts imports the prompt. The hook (check.ts), the MCP wrapper (mcp.ts), every file under lib/mcp/ and
  *   the counter itself must never, so an agent cannot put the question in front of a person.
  * - MCP: a tool call that returned a real answer counts one use; an empty or unusable one counts none; the count stops at five.

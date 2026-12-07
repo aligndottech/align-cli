@@ -1,5 +1,5 @@
 /**
- * The advisory hook counts a real answer toward the one-time star ask (ALI-2322). Mocks copied from check-advisory-agent-use.test.ts.
+ * The advisory hook counts a real answer toward the one-time star ask. Mocks copied from check-advisory-agent-use.test.ts.
  * Test list: aligned, conflicting and related count one each; unknown, no_context and an edit with no text count none;
  * a store that throws never changes the hook's exit.
  */

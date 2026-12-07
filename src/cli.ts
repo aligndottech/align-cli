@@ -159,7 +159,7 @@ export function buildProgram(options: BuildProgramOptions = {}): Command {
     printRedactionNotice();
   });
 
-  // The one-time GitHub star ask (ALI-2322), last so it never sits between a command and its telemetry or notices.
+  // The one-time GitHub star ask, last so it never sits between a command and its telemetry or notices.
   // Only a person at a terminal ever sees it (star-prompt.ts decides), and only after their agent has used Align five
   // times. This is the ONE file that imports the prompt: the hook and the MCP wrapper count uses and never ask.
   program.hook('postAction', async (_thisCommand, actionCommand) => {

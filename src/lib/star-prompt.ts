@@ -4,7 +4,7 @@ import type { StarOutcome, StarState } from './config.js';
 import { STAR_THRESHOLD } from './star-use.js';
 
 /**
- * The one-time GitHub star ask (ALI-2322). Shown to a person at a terminal, after their agent has used Align
+ * The one-time GitHub star ask. Shown to a person at a terminal, after their agent has used Align
  * STAR_THRESHOLD times (star-use.ts counts), at the end of `align status` and `align ask` (cli.ts).
  *
  * NOT telemetry: nothing is sent unless the person says yes, and then the only call is to GitHub (through gh, else

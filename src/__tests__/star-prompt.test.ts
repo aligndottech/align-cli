@@ -4,7 +4,7 @@ import { asksAfterCommand, ghStar, maybeAskForStar, MIN_THINK_MS, STAR_REPO, STA
 import { STAR_THRESHOLD } from '../lib/star-use.js';
 
 /**
- * Test List, the one-time GitHub star ask (ALI-2322):
+ * Test List, the one-time GitHub star ask:
  * - Gate (pure decision table): a person at a terminal with five or more uses and no earlier ask is asked. Each of
  *   an Align-launched agent, a hook, CI, ALIGN_NO_STAR_PROMPT, no terminal, an earlier ask (any outcome) and fewer than
  *   five uses refuses, with one named reason each.

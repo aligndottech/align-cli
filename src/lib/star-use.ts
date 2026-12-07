@@ -2,7 +2,7 @@ import type { StarState } from './config.js';
 import { DOCTOR_ENV } from './telemetry-env.js';
 
 /**
- * Counting the uses that earn the one-time GitHub star ask (lib/star-prompt.ts, ALI-2322).
+ * Counting the uses that earn the one-time GitHub star ask (lib/star-prompt.ts).
  *
  * This is the half that the agent paths import: the hook (commands/check.ts) and the MCP tool wrapper
  * (commands/mcp.ts) call recordStarUse. It never asks anything. The prompt lives in star-prompt.ts, which neither of
