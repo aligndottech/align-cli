@@ -15,6 +15,7 @@ import { intentPathOf, qualifyingPaths } from '../lib/patch-targets.js';
 import { lineWriterCheck, proposedChangeText, type RelatedDecision } from '../lib/agent/edit-text.js';
 import { stripTrailers } from '../lib/reason-extract.js';
 import { type AgentUse, recordAgentUse } from '../lib/agent-use-telemetry.js';
+import { recordStarUse } from '../lib/star-use.js';
 import { recordFunnelStage } from '../lib/usage-telemetry.js';
 import { markHookContext } from '../lib/hook-context.js';
 import { isAlignSetUp } from '../lib/setup-state.js';
@@ -777,7 +778,11 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     }
     // Decisions found. Only a verdict that actually came back says aligned or conflicting; a failed
     // one is unknown, and "not asked" or "did not fit the window" is just related.
-    await countUse(verdict.kind === 'conflicting' ? 'conflicting' : verdict.kind === 'aligned' ? 'aligned' : verdict.kind === 'no_verdict' ? 'unknown' : 'related');
+    const answer: AgentUse['verdict'] = verdict.kind === 'conflicting' ? 'conflicting' : verdict.kind === 'aligned' ? 'aligned' : verdict.kind === 'no_verdict' ? 'unknown' : 'related';
+    // Counts toward the one-time star ask (star-use.ts): local, sent nowhere, swallows its own errors. Only an answer the agent was
+    // shown is a use: decisions the sibling hook surfaced moments ago are filtered out above, and repeating them is not a second one.
+    if (fresh.length || wrote.length) recordStarUse(config, answer);
+    await countUse(answer);
   } catch {
     // Fail open: swallow everything (gateway error, network, bad config).
   }
