@@ -47,6 +47,30 @@ describe('align login on a destination align connect agents made', () => {
     expect(createConfigStore().getEnvironment('prod-agent').authToken).toBe(DEST.authToken);
   });
 
+  it('whoami on a logged-out agent destination points at connect agents, not at the login it would refuse', async () => {
+    const c = createConfigStore();
+    c.saveTeamDestination('prod-agent', DEST);
+    c.clearTeamToken('prod-agent');
+    c.setAgentConnect('prod-agent', { env: 'prod', gatewayUrl: DEST.gatewayUrl, clients: ['Claude Code'], connectedAt: '2026-12-07T12:00:00.000Z' });
+    const program = new Command();
+    program.exitOverride();
+    registerLoginCommands(program);
+    try { await program.parseAsync(['whoami', '--env', 'prod-agent'], { from: 'user' }); } catch { /* exit:1 */ }
+    expect(out.join('\n')).toContain('align connect agents --env prod --name prod-agent');
+    expect(out.join('\n')).not.toContain('align login --env prod-agent');
+  });
+
+  it('whoami on an ordinary logged-out destination still says to log in', async () => {
+    const c = createConfigStore();
+    c.saveTeamDestination('acme', DEST);
+    c.clearTeamToken('acme');
+    const program = new Command();
+    program.exitOverride();
+    registerLoginCommands(program);
+    try { await program.parseAsync(['whoami', '--env', 'acme'], { from: 'user' }); } catch { /* exit:1 */ }
+    expect(out.join('\n')).toContain('align login --env acme');
+  });
+
   it('still lets a destination align join made take a new token (positive control for the refusal)', async () => {
     const c = createConfigStore();
     c.saveTeamDestination('acme', DEST);

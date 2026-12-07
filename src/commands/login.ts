@@ -75,7 +75,9 @@ export function registerLoginCommands(program: Command): void {
       const envName = resolveEnv(opts.env);
       const env = config.getEnvironment(envName);
       if (!env.authToken && env.mode !== 'demo') {
-        console.log(chalk.yellow(`Not logged in to ${envName}. Run: align login --env ${envName}`));
+        // An agent destination refuses `align login`; what fixes it is a new agent token, through connect agents.
+        const agentFix = config.getAgentConnect(envName) ? `Run: align connect agents --env ${config.getAgentConnect(envName)!.env} --name ${envName}  (it asks for a new agent token), or undo it with --undo.` : `Run: align login --env ${envName}`;
+        console.log(chalk.yellow(`Not logged in to ${envName}. ${agentFix}`));
         process.exit(1);
       }
       try {
