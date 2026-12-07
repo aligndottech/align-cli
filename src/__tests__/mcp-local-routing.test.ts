@@ -44,6 +44,7 @@ vi.mock('../lib/config.js', () => ({
     // The real store has these; align mcp now asks whether a team graph was joined.
     hasTeamDestination: vi.fn(() => false),
     listTeamDestinationNames: vi.fn(() => []),
+    getAgentConnect: vi.fn(() => null),
   })),
 }));
 vi.mock('../lib/gateway-client.js', () => ({ createGatewayClient: vi.fn(() => ({})) }));

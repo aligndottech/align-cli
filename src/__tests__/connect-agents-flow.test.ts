@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConnectRecord, EnvironmentConfig } from '../lib/config.js';
 import { type ConnectAgentsDeps, runConnectAgents, runUndoAgents } from '../lib/agent-connect/connect-flow.js';
+import { tokenFingerprint } from '../lib/agent-connect/agent-destination.js';
 import { alignServerEntry } from '../lib/mcp-setup.js';
 import { type FakeGateway, startFakeGateway } from './helpers/fake-agent-gateway.js';
 
@@ -424,6 +425,57 @@ describe('align connect agents', () => {
       expect(second.all()).toContain('Verified: a read-only search');
     });
 
+    it('records a fingerprint of the agent token it saved, never the token', async () => {
+      installClaudeCode();
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod' });
+      const rec = r.config.records.get('prod-agent')!;
+      expect(rec.tokenSha256).toBe(tokenFingerprint(AGENT));
+      expect(JSON.stringify(rec)).not.toContain(AGENT);
+    });
+
+    it('adds the fingerprint to a record an earlier version made, once the saved token has passed the check again', async () => {
+      installClaudeCode();
+      const first = rig();
+      await runConnectAgents(first.deps, { env: 'prod' });
+      const { tokenSha256: _drop, ...legacy } = first.config.records.get('prod-agent')!;
+      const second = rig({ now: new Date('2026-12-08T09:00:00Z') });
+      second.config.envs.set('prod-agent', first.config.envs.get('prod-agent')!);
+      second.config.records.set('prod-agent', legacy);
+      expect(await runConnectAgents(second.deps, { env: 'prod' })).toBe(0);
+      expect(second.config.records.get('prod-agent')).toEqual({ ...legacy, tokenSha256: tokenFingerprint(AGENT) });
+    });
+
+    describe('a record from before fingerprints, on a machine where no agent is detected', () => {
+      const legacyRig = (held: string) => {
+        const r = rig({ now: new Date('2026-12-08T09:00:00Z') });
+        r.config.envs.set('prod-agent', { kind: 'team', mode: 'auth', gatewayUrl: gw.url, appUrl: gw.url, authToken: held, tenantId: 'tenant-acme' });
+        r.config.records.set('prod-agent', { env: 'prod', gatewayUrl: gw.url, clients: [], connectedAt: '2026-12-07T12:00:00.000Z' });
+        return r;
+      };
+
+      it('re-checks the saved agent token and writes the fingerprint, so the refusal align mcp printed can end', async () => {
+        const r = legacyRig(AGENT);
+        expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
+        expect(r.config.records.get('prod-agent')?.tokenSha256).toBe(tokenFingerprint(AGENT));
+        expect(r.config.records.get('prod-agent')?.connectedAt).toBe('2026-12-07T12:00:00.000Z');
+        expect(r.secrets).toHaveLength(0);
+      });
+
+      it('mirror: a person\'s token under the name is refused, and the record stays without a fingerprint', async () => {
+        const r = legacyRig(PERSON);
+        expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(1);
+        expect(r.config.records.get('prod-agent')?.tokenSha256).toBeUndefined();
+        expect(r.all()).toContain('personal token');
+      });
+
+      it('--dry-run changes nothing', async () => {
+        const r = legacyRig(AGENT);
+        expect(await runConnectAgents(r.deps, { env: 'prod', dryRun: true })).toBe(0);
+        expect(r.config.records.get('prod-agent')?.tokenSha256).toBeUndefined();
+      });
+    });
+
     it('says so, and does not write, when the saved agent token has been revoked since', async () => {
       installClaudeCode();
       const first = rig();
@@ -712,6 +764,61 @@ describe('align connect agents', () => {
       expect(u.config.getEnvironment('prod').authToken).toBe(PERSON);
     });
 
+    describe('a destination whose token is no longer the one connect saved', () => {
+      const swap = (r: Rig) => r.config.envs.set('prod-agent', { ...r.config.envs.get('prod-agent')!, authToken: PERSON });
+
+      it('takes the agent wiring out, keeps the destination and the person\'s token in it, KEEPS the record so align mcp still refuses the name, and exits 1', async () => {
+        const { r, claudeBefore } = await connected();
+        swap(r);
+        const u = again(r, { confirm: [false] });
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
+        expect(JSON.parse(read(claudeJson()))).toEqual(JSON.parse(claudeBefore));
+        expect(u.config.envs.get('prod-agent')?.authToken).toBe(PERSON);
+        const rec = u.config.records.get('prod-agent')!;
+        expect(rec.tokenSha256).toBe(tokenFingerprint(AGENT));
+        expect(rec.clients).toEqual([]);
+        expect(u.all()).toContain('holds a different token from the one connect agents saved');
+        expect(u.all()).toContain('Delete or rename');
+      });
+
+      it('once the person has removed that destination by hand, the next undo finishes and drops the record', async () => {
+        const { r } = await connected();
+        swap(r);
+        const first = again(r, { confirm: [false] });
+        await runUndoAgents(first.deps, { env: 'prod' });
+        first.config.envs.delete('prod-agent');
+        const second = again(first, { confirm: [false] });
+        expect(await runUndoAgents(second.deps, { env: 'prod' })).toBe(0);
+        expect(second.config.records.has('prod-agent')).toBe(false);
+      });
+
+      it('does not offer the saved-token probe or clear anything even when the person says yes to revoking', async () => {
+        const { r } = await connected();
+        gw.rows.push({ id: '22222222-2222-4222-8222-222222222222', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: AGENT });
+        r.config.records.set('prod-agent', { ...r.config.records.get('prod-agent')!, tokenId: '22222222-2222-4222-8222-222222222222' });
+        swap(r);
+        const u = again(r, { confirm: [true] });
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
+        expect(u.config.envs.get('prod-agent')?.authToken).toBe(PERSON);
+        expect(u.all()).not.toContain('still works, so that row was not it');
+      });
+
+      it('an unswapped destination is still cleared as before, and so is one from a record with no fingerprint', async () => {
+        const a = await connected();
+        const u = again(a.r, { confirm: [false] });
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+        expect(u.config.envs.has('prod-agent')).toBe(false);
+
+        const b = await connected();
+        const { tokenSha256: _drop, ...legacy } = b.r.config.records.get('prod-agent')!;
+        b.r.config.records.set('prod-agent', legacy);
+        swap(b.r);
+        const v = again(b.r, { confirm: [false] });
+        await runUndoAgents(v.deps, { env: 'prod' });
+        expect(v.config.envs.has('prod-agent')).toBe(false);
+      });
+    });
+
     it('is safe to run twice: the second says there is nothing to undo and changes nothing', async () => {
       const { r } = await connected();
       const u = again(r, { confirm: [false] });
@@ -886,6 +993,41 @@ describe('align connect agents', () => {
       await runUndoAgents(u.deps, { env: 'prod' });
       expect(JSON.parse(read(claudeJson())).mcpServers.align.command).toBe('some-other-mcp');
       expect(u.all()).toContain('left alone');
+    });
+
+    describe('a hook group the person added their own command to', () => {
+      const MINE = { type: 'command', command: 'my-own-linter --fast', timeout: 5 };
+      const MINE_TOO = { type: 'command', command: 'echo session started', timeout: 5 };
+      const shareGroups = () => {
+        const cfg = JSON.parse(read(codexHooks()));
+        cfg.hooks.PreToolUse[0].hooks.push(MINE);
+        cfg.hooks.SessionStart[0].hooks.push(MINE_TOO);
+        writeFileSync(codexHooks(), JSON.stringify(cfg, null, 2));
+      };
+
+      it('removes only Align\'s handlers and keeps theirs, in the pre-edit group and the session-start group', async () => {
+        const { r } = await connected();
+        shareGroups();
+        const u = again(r, { confirm: [false] });
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+        const hooks = JSON.parse(read(codexHooks())).hooks;
+        expect(hooks.PreToolUse).toHaveLength(1);
+        expect(hooks.PreToolUse[0].hooks).toEqual([MINE]);
+        expect(hooks.SessionStart[0].hooks).toEqual([MINE_TOO]);
+        expect(read(codexToml())).not.toContain('"prod-agent"');
+        expect(u.config.records.has('prod-agent')).toBe(false);
+      });
+
+      it('does the same when the person has already re-pointed the MCP entry and only the hook is left to take back', async () => {
+        const { r } = await connected();
+        shareGroups();
+        writeFileSync(codexToml(), 'model = "x"\n');
+        const u = again(r, { confirm: [false] });
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+        const hooks = JSON.parse(read(codexHooks())).hooks;
+        expect(hooks.PreToolUse[0].hooks).toEqual([MINE]);
+        expect(hooks.SessionStart[0].hooks).toEqual([MINE_TOO]);
+      });
     });
 
     it('keeps the hook file when it holds an Align hook that names another destination, and removes the entry', async () => {

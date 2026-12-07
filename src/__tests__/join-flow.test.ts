@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ENV_TOKEN, GW, installFakeGateway, linkFor, makeHarness, meBody, NEW_TOKEN, okMe, okPeek, PROD_TOKEN, TOKEN } from './helpers/join-harness.js';
+import { APP, ENV_TOKEN, GW, installFakeGateway, linkFor, makeHarness, meBody, NEW_TOKEN, okMe, okPeek, PROD_TOKEN, TOKEN } from './helpers/join-harness.js';
 import { runJoin } from '../lib/join-flow.js';
 
 vi.mock('conf', () => {
@@ -606,5 +606,59 @@ describe('runJoin: the destination name and --replace (F2)', () => {
     expect(other.confirms[0]).toContain('from now on');
     expect(other.confirms[0]).not.toContain('is where');
     expect(other.config.getShareDestination()).toBe('beta');
+  });
+});
+
+describe('runJoin: a name that align connect agents made holds an agent token', () => {
+  const AGENT_TOKEN = ['algt', 'agent', 'kept'].join('_');
+  const seed = (h: ReturnType<typeof makeHarness>) => {
+    h.config.saveTeamDestination('acme-agent', { gatewayUrl: GW, appUrl: APP, authToken: AGENT_TOKEN, tenantId: 'tenant-acme' });
+    h.config.setAgentConnect('acme-agent', { env: 'prod', gatewayUrl: GW, clients: ['Codex'], connectedAt: '2026-12-07T12:00:00.000Z' });
+  };
+
+  it('--replace refuses before a browser opens, keeps the agent token, and says how to undo', async () => {
+    installFakeGateway();
+    const h = makeHarness({ typed: TYPED });
+    seed(h);
+    const r = await runJoin(h.deps, { link: linkFor(), name: 'acme-agent', replace: true });
+    expect(r.ok).toBe(false);
+    expect(h.opened).toEqual([]);
+    expect(h.waits).toBe(0);
+    expect(h.config.getEnvironment('acme-agent' as never).authToken).toBe(AGENT_TOKEN);
+    const text = h.out.join('\n');
+    expect(text).toContain('holds the agent token that align connect agents saved');
+    expect(text).toContain('align connect agents --undo --env prod --name acme-agent');
+  });
+
+  it('refuses without --replace too, with this reason and not the generic "already have a destination"', async () => {
+    installFakeGateway();
+    const h = makeHarness({ typed: TYPED });
+    seed(h);
+    await runJoin(h.deps, { link: linkFor(), name: 'acme-agent' });
+    expect(h.out.join('\n')).toContain('holds the agent token');
+    expect(h.out.join('\n')).not.toContain('You already have a destination');
+  });
+
+  it('a name with no agent record is joined as before, and the agent destination is untouched', async () => {
+    installFakeGateway();
+    const h = makeHarness({ typed: TYPED });
+    seed(h);
+    const r = await runJoin(h.deps, { link: linkFor(), name: 'acme' });
+    expect(r.ok).toBe(true);
+    expect(h.config.getEnvironment('acme-agent' as never).authToken).toBe(AGENT_TOKEN);
+  });
+
+  it('checks again after the browser step: an agent destination made while it waited is not overwritten', async () => {
+    installFakeGateway();
+    const h = makeHarness({ typed: TYPED });
+    const wait = h.deps.waitForCallback;
+    h.deps.waitForCallback = async (o) => {
+      seed(h);
+      return wait(o);
+    };
+    const r = await runJoin(h.deps, { link: linkFor(), name: 'acme-agent' });
+    expect(r.ok).toBe(false);
+    expect(h.config.getEnvironment('acme-agent' as never).authToken).toBe(AGENT_TOKEN);
+    expect(h.out.join('\n')).toContain('holds the agent token');
   });
 });

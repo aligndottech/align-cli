@@ -9,6 +9,7 @@ import { detectEditors, type EditorTarget, jsonTopKey, removeMcpConfig, writeMcp
 import { visible } from '../share/visible.js';
 import { removeUserHooks } from '../user-hooks.js';
 import type { AgentConnectRecord } from '../config.js';
+import { agentTokenSwapped, tokenFingerprint } from './agent-destination.js';
 import { capabilityConcern, checkAgentToken, findOwnAgentToken, revokeOwnToken, verifyBounded } from './agent-token.js';
 import { capabilityLine, manualBlock, tokenInstructions, tokenNameFor } from './messages.js';
 import { pathIsLinked, previewClient } from './preview.js';
@@ -140,7 +141,17 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
   if (picked.length === 0) {
     d.out('\nNo supported agent was found on this machine. Add the entry by hand:\n');
     for (const t of detectEditors(() => true)) d.out(`${manualBlock(t, previewClient(t, dest, { emptyBefore: true }), dest, setupCommand(opts))}\n`);
-    if (opts.dryRun || existing !== null || !(await d.confirm('Save the agent token now, so those entries work once you add them?'))) return 0;
+    if (opts.dryRun) return 0;
+    if (existing !== null) {
+      // The destination exists already, so nothing is saved. But a record from before fingerprints is refused by align mcp until connect
+      // has re-checked the saved token with the server and written the fingerprint, and this is the path a machine with no detected agent
+      // takes: it must not return before that (a person's token under the name is refused here too).
+      const again = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: true });
+      if (typeof again === 'number') return again;
+      if (existing.tokenSha256 !== again.tokenSha256) d.config.setAgentConnect(dest, { ...existing, tokenSha256: again.tokenSha256 });
+      return 0;
+    }
+    if (!(await d.confirm('Save the agent token now, so those entries work once you add them?'))) return 0;
     const made = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: false });
     return typeof made === 'number' ? made : 0;
   }
@@ -204,6 +215,7 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
     gatewayUrl,
     clients,
     ...keepRef,
+    tokenSha256: cred.tokenSha256,
     paths,
     connectedAt: (existing && !cred.fresh && clients.length === existing.clients.length ? existing.connectedAt : d.now().toISOString()),
   });
@@ -243,7 +255,7 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
   }
 
   // An idempotent re-run (nothing written, record already there) leaves the record, and its date, as it was.
-  if (written.length > 0 || partial.length > 0 || existing === null || cred.fresh) {
+  if (written.length > 0 || partial.length > 0 || existing === null || cred.fresh || existing.tokenSha256 !== cred.tokenSha256) {
     record([...new Set([...(existing?.clients ?? []), ...written, ...partial])], knownPaths);
   }
 
@@ -260,7 +272,7 @@ function setupCommand(o: { env: EnvName; name?: string }): string {
   return `align connect agents --env ${o.env}${o.name ? ` --name ${o.name}` : ''}`;
 }
 
-interface Credential { /** A token saved by this run, not one reused from an earlier run. */ fresh?: boolean; visibleCount: number; tenantName: string; tokenRef?: { tokenId?: string; tokenName?: string } }
+interface Credential { /** A token saved by this run, not one reused from an earlier run. */ fresh?: boolean; /** Fingerprint of the agent token the destination holds, for the record. */ tokenSha256: string; visibleCount: number; tenantName: string; tokenRef?: { tokenId?: string; tokenName?: string } }
 
 const WHY_UNCHECKED = {
   none: 'no agent token with that name is on your account',
@@ -296,7 +308,7 @@ async function ensureCredential(
     const saved = savedEnv.authToken;
     if (saved) {
       const again = await checkAgentToken({ gatewayUrl: a.gatewayUrl, token: saved, own: ownIdentity });
-      if (again.ok) return { visibleCount: again.visibleCount, tenantName: visible(again.identity.tenantName).slice(0, NAME_MAX) };
+      if (again.ok) return { tokenSha256: tokenFingerprint(saved), visibleCount: again.visibleCount, tenantName: visible(again.identity.tenantName).slice(0, NAME_MAX) };
       return refuse(d, `The agent token saved for "${a.dest}" no longer works: ${again.reason} Run align connect agents --undo, then connect again.`);
     }
   }
@@ -352,7 +364,7 @@ async function ensureCredential(
     tenantId: checked.identity.tenantId,
     orgNameClaimed: tenantName,
   }, d.now());
-  return { fresh: true, visibleCount: checked.visibleCount, tenantName, ...(tokenRef ? { tokenRef } : {}) };
+  return { fresh: true, tokenSha256: tokenFingerprint(token), visibleCount: checked.visibleCount, tenantName, ...(tokenRef ? { tokenRef } : {}) };
 }
 
 /** Does the file hold exactly this text (null: not there)? A file that cannot be read holds nothing we can vouch for. */
@@ -484,7 +496,19 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
     return 1;
   }
 
-  const savedToken = (() => { try { return d.config.getEnvironment(dest as EnvName).authToken; } catch { return null; } })();
+  const heldNow = (() => { try { return d.config.getEnvironment(dest as EnvName).authToken; } catch { return null; } })();
+  // The destination was made for an agent token. If it holds another token now (align join --replace, a hand edit), that token is
+  // somebody's own login: it is never cleared or probed here. The agent wiring is already out, so only the record goes, and the
+  // name is the person's again.
+  const swapped = agentTokenSwapped(d.config, dest, heldNow);
+  if (swapped) {
+    // The wiring is out, but an agent entry undo did not know about (one added by hand, or an agent connect left alone) may still name
+    // this destination. The record is what makes align mcp refuse the name, so it stays until the person has dealt with the token.
+    d.config.setAgentConnect(dest, { ...record, clients: [] });
+    d.out(`\n"${dest}" holds a different token from the one connect agents saved, so it was left as it is on this machine. Delete or rename that destination in your Align config file yourself, then run this again: the record stays so that no agent can start on that token meanwhile. The agent token itself is still valid on ${record.gatewayUrl} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}.`);
+    return 1;
+  }
+  const savedToken = heldNow;
   const clearLocal = () => {
     d.config.clear(dest as EnvName);
     d.config.clearAgentConnect(dest);

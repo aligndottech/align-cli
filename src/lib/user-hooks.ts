@@ -165,6 +165,25 @@ function withoutOurSessionHandler(host: HookHost, session: SessionSpec, entry: u
   return rest.length ? { ...(entry as object), hooks: rest } : null;
 }
 
+// A handler is ours only when it is a command align writes: `align check --advisory --format <host>`, with an optional
+// --env, behind Copilot's absent-align guard where that host has one. A person's wrapper or log line that merely
+// mentions our command is theirs, the same rule the session path uses (isOurSessionEntry).
+function isOurHandlerCommand(host: HookHost, command: unknown): boolean {
+  if (typeof command !== 'string') return false;
+  const bare = host === 'copilot' && command.startsWith(COPILOT_ABSENT_GUARD) ? command.slice(COPILOT_ABSENT_GUARD.length) : command;
+  return new RegExp(`^${OURS} --format ${host}( --env \\S+)?$`).test(bare);
+}
+
+// The edit-check entry without our handlers: null when nothing else is left in it. A Codex group the person added a
+// command to is theirs too, so their command and the group's matcher stay. Cursor and Copilot entries hold one command each.
+function withoutOurHandlers(host: HookHost, entry: unknown): { rest: unknown | null; took: boolean } {
+  const hooks = (entry as { hooks?: unknown[] } | null)?.hooks;
+  if (!Array.isArray(hooks)) return { rest: null, took: true };
+  const rest = hooks.filter((h) => !isOurHandlerCommand(host, (h as { command?: unknown } | null)?.command));
+  if (rest.length === hooks.length) return { rest: entry, took: false };
+  return { rest: rest.length ? { ...(entry as object), hooks: rest } : null, took: true };
+}
+
 // Exactly what align writes, or the user edited it (same rule as isPristine).
 function isPristineSession(host: HookHost, session: SessionSpec, entry: unknown): boolean {
   const command = sessionHookCommand(host);
@@ -317,8 +336,12 @@ export function removeUserHooks(target: UserHookTarget): boolean {
   let removed = false;
   for (const event of spec.events) {
     const existing = (Array.isArray(hooks[event]) ? hooks[event] : []) as unknown[];
-    const preserved = existing.filter((e) => !isOurs(spec, e));
-    if (preserved.length !== existing.length) removed = true;
+    const preserved = existing.flatMap((e) => {
+      if (!isOurs(spec, e)) return [e];
+      const { rest, took } = withoutOurHandlers(target.host, e);
+      if (took) removed = true;
+      return rest === null ? [] : [rest];
+    });
     if (preserved.length) hooks[event] = preserved;
     else delete hooks[event];
   }
