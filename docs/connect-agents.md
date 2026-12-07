@@ -4,8 +4,11 @@
 self-hosted) with a token made for an agent. It shows you each file's diff before it writes
 anything, asks per agent, and can be undone.
 
-It is for a **terminal and a person**. It refuses inside an agent that `align` launched, because it
-writes user-wide config and stores a credential.
+It is for a **terminal and a person**. Writing or undoing needs a terminal, and it refuses inside an
+agent that `align` launched, because it writes user-wide config and stores a credential. Only
+`--dry-run` and `--print` run without a terminal, since they write nothing. As with `align join`,
+this is a limit and not a lock: an agent that opens its own pseudo-terminal can still type the
+answers, and so can anything that can edit the CLI's config file.
 
 ```bash
 align connect agents --dry-run     # see what would change; writes nothing, asks for no token
@@ -18,17 +21,23 @@ align connect agents --print       # the entry for every supported agent, to add
 
 1. It names the server it will use (the `--env` you chose, default `prod`; for a self-hosted server
    set `ALIGN_GATEWAY_URL` or join with `align join`) and refuses plain `http` except to localhost.
+   Before it sends that server your login, to check the token, it asks you to confirm any address
+   that is not under `align.tech`.
 2. It finds the supported agents on this machine: Claude Desktop, Claude Code, Cursor, Windsurf,
    VS Code, Zed, Codex, Copilot CLI, pi, Gemini CLI and OpenCode.
 3. For each one it prints the diff of every file it would change. The diff comes from running the
    same writer that `align mcp --setup` uses, on a scratch copy, so what you see is what lands.
-   Every setting that is not Align's is kept. A file it cannot parse, or one that is a symbolic
-   link, is not touched: you get the exact entry to add by hand instead.
-4. It asks, per agent, naming the files. Nothing is written without a yes. With no terminal it
-   writes nothing unless you pass `--yes`, and even then it prints the diffs first.
+   Every setting that is not Align's is kept. A file it cannot parse, one that is a symbolic
+   link, or one the write would leave invalid (a hand-written `[mcp_servers.align]` table in
+   Codex's TOML) is not touched: you get the exact entry to add by hand instead, and the run
+   ends with a non-zero exit code naming that agent. The diff hides the value of any key named
+   like a secret (`token`, `key`, `secret`, `password`) and shows control characters as text;
+   the file itself keeps its values.
+4. It asks, per agent, naming the files. Nothing is written without a yes. `--yes` skips the
+   question per agent; the diffs still print first, and a terminal is still needed.
 5. It checks the agent token (below) **before** it writes any agent file.
-6. It writes. Each file is re-read first: if another program changed it after you saw the diff, it
-   is left alone.
+6. It writes. Each file is checked again first: if another program changed it, or it has become a
+   symbolic link, after you saw the diff, it is left alone.
 7. It makes one read-only search with the agent token and reports what came back.
 
 Running it again is safe. An agent that already has the entry shows "Already connected", no file
@@ -46,7 +55,8 @@ sign-in create a token (`POST /auth/api-tokens`), and a CLI token is not one. So
 you the steps and waits:
 
 1. Open Settings, API tokens in your web app.
-2. Name the token exactly as printed (`align-agent-<your machine>`).
+2. Name the token exactly as printed (`align-agent-<your machine>-<four letters>`). The letters
+   change every run, so a token left from an earlier run is never mistaken for this one.
 3. Tick "This token is for an agent".
 4. Leave only "Read decisions and run checks" ticked.
 5. Generate it, copy it, and paste it when asked (or set `ALIGN_AGENT_TOKEN` for a script).
@@ -60,7 +70,9 @@ Before it saves the token it checks, against your server:
   tenant and the same person. Otherwise you are shown the tenant it belongs to and asked.
 - **It can read.** One read-only search, the same one an agent's `align_ask` makes.
 - **What it may do.** When you are logged in, Align looks the token up by that name and tells you
-  if it can do more than read. You can accept that or stop.
+  if it can do more than read. You can accept that or stop. A name is not an identity, so when the
+  lookup finds nothing, finds two, or you are not logged in, Align says it could not check and
+  asks you to confirm that you left only read ticked.
 
 **Agent tokens have no expiry.** That is how the server issues them today, so this command cannot
 make a short-lived one. Revoke the token when you stop using it (`--undo` offers to).
@@ -88,11 +100,18 @@ It removes the Align entry (and the hook, where one was added) from the agents t
 wrote, keeping every other setting, and deletes the saved token from this machine. If the agent
 already had an Align entry that this command replaced, undo removes the entry and does not put
 the old one back: the diff you saw has it. An entry you have since pointed somewhere else is
-left alone.
+left alone (its hook is still removed if the hook names this token). If an agent's file cannot
+be read, undo says so, keeps the saved token and its record, and exits non-zero, so you can fix
+the file and run it again.
 
-It then offers to revoke the token on the server with your own login. If you say no, it prints
-the command to revoke it later (`align connect agents --undo --revoke <token id>`) and where to
-do it in the web app. Running `--undo` twice is safe.
+It then offers to revoke the token on the server with your own login. The row it revokes was
+matched by name, so afterwards it checks that the token that was on this machine no longer works,
+and tells you if it still does. If you say no, it prints the command to revoke it later
+(`align connect agents --undo --revoke <token id>`) and where to do it in the web app. Running
+`--undo` twice is safe.
+
+While an agent token is saved under a name, `align login --env <name>` refuses to replace it with
+your own token. Undo first.
 
 ## Flags
 
@@ -101,7 +120,7 @@ do it in the web app. Running `--undo` twice is safe.
 | `--env <env>` | The server to connect to |
 | `--name <name>` | What to call the saved agent token. 2 to 32 lowercase letters, digits or hyphens |
 | `--client <name>` | Only this agent, for example `"Claude Code"`. Repeat for more |
-| `--yes` | Approve exactly what is printed, without asking |
+| `--yes` | Approve the file changes printed, without a question per agent (still needs a terminal) |
 | `--dry-run` | Show what would change and stop |
 | `--print` | Print the entry for every supported agent, to add by hand. Reads and writes nothing |
 | `--undo` | Take back what this command did |

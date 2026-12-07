@@ -50,7 +50,7 @@ interface Rig {
   all: () => string;
 }
 
-function rig(over: { gatewayUrl?: string; now?: Date; interactive?: boolean; loggedIn?: boolean; env?: Record<string, string | undefined>; wrapped?: boolean; confirm?: boolean[]; secret?: Array<string | null>; onConfirm?: (q: string) => void } = {}): Rig {
+function rig(over: { suffix?: string; gatewayUrl?: string; now?: Date; interactive?: boolean; loggedIn?: boolean; env?: Record<string, string | undefined>; wrapped?: boolean; confirm?: boolean[]; secret?: Array<string | null>; onConfirm?: (q: string) => void } = {}): Rig {
   const config = fakeConfig(over.gatewayUrl ?? gw.url, over.loggedIn ?? true);
   const lines: string[] = [];
   const confirms: string[] = [];
@@ -66,7 +66,7 @@ function rig(over: { gatewayUrl?: string; now?: Date; interactive?: boolean; log
     confirm: async (q) => { confirms.push(q); over.onConfirm?.(q); return answers.confirm.length > 0 ? answers.confirm.shift()! : true; },
     secret: async (q) => { secrets.push(q); return answers.secret.length > 0 ? answers.secret.shift()! : null; },
     now: () => over.now ?? new Date('2026-12-07T12:00:00Z'),
-    suffix: () => 'a1b2',
+    suffix: () => over.suffix ?? 'a1b2',
   };
   return { deps, config, lines, confirms, secrets, answers, all: () => lines.join('\n') };
 }
@@ -508,6 +508,14 @@ describe('align connect agents', () => {
       expect(r.all()).not.toContain('wider than reading');
       expect(r.config.records.get('prod-agent')!.tokenId).toBeUndefined();
       expect(r.all()).toContain('no agent token with that name is on your account');
+    });
+
+    it('asks for a token name whose last letters come from the run, not a fixed one', async () => {
+      installClaudeCode();
+      const r = rig({ suffix: 'q7z3' });
+      await runConnectAgents(r.deps, { env: 'prod' });
+      expect(r.all()).toContain('Name it exactly: align-agent-my-laptop-q7z3');
+      expect(r.all()).not.toContain('a1b2');
     });
 
     it('refuses a token it could not check when the person says they did not leave only read ticked', async () => {
