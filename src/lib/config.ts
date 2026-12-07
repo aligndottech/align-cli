@@ -33,6 +33,23 @@ export interface EnvironmentConfig {
   joinedAt?: string;
 }
 
+/**
+ * What `align connect agents` did, kept under the agent destination's name so `--undo` takes back
+ * exactly that and nothing else. No secret: the token lives in the destination entry itself.
+ */
+export interface AgentConnectRecord {
+  /** The environment whose gateway the agents were connected to. */
+  env: string;
+  /** The gateway origin at connect time, shown by undo so a person sees which server they are leaving. */
+  gatewayUrl: string;
+  /** Names of the agents whose config this command wrote an `align` entry into. */
+  clients: string[];
+  /** The agent token's id on the server when it could be matched by name, else absent. Never the token. */
+  tokenId?: string;
+  tokenName?: string;
+  connectedAt: string;
+}
+
 const DEFAULTS: Record<BuiltinEnv, EnvironmentConfig> = {
   local:   { gatewayUrl: 'http://localhost:8080',          authToken: null, tenantId: null, mode: 'demo' },
   preview: { gatewayUrl: 'https://api.preview.align.tech', authToken: null, tenantId: null, mode: 'auth' },
@@ -188,6 +205,8 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     askKeyOfferDismissed?: boolean;
     teamScopeDisclosedFor?: string[];
     shareDestination?: string;
+    /** `align connect agents`, by agent destination name. */
+    agentConnects?: Record<string, AgentConnectRecord>;
   }>({
     // ~/.align (alignConfigDir): one folder for config and the local graph. cwd overrides the OS config
     // directory conf would otherwise pick from projectName.
@@ -382,6 +401,18 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     },
     listTeamDestinationNames(): string[] {
       return Object.keys(getEnvs()).filter(isTeam).sort();
+    },
+    getAgentConnect(name: string): AgentConnectRecord | null {
+      const all = store.get('agentConnects') ?? {};
+      return Object.hasOwn(all, name) ? all[name]! : null;
+    },
+    setAgentConnect(name: string, record: AgentConnectRecord) {
+      store.set('agentConnects', { ...(store.get('agentConnects') ?? {}), [name]: record });
+    },
+    clearAgentConnect(name: string) {
+      const { [name]: _gone, ...rest } = store.get('agentConnects') ?? {};
+      if (Object.keys(rest).length === 0) store.delete('agentConnects');
+      else store.set('agentConnects', rest);
     },
     setDefaultEnv(env: EnvName) { store.set('defaultEnv', env); },
     getDefaultEnv(): EnvName { return store.get('defaultEnv') as EnvName; },

@@ -183,6 +183,24 @@ export function setWriteRecorder(record: ((file: string, entry: WrittenConfig) =
   lookup = get;
 }
 
+/**
+ * Runs `fn` with the ledger switched off, then puts it back. A dry run that writes into a scratch
+ * copy (`align connect agents` shows a diff before touching anything) must not leave the scratch
+ * path in the manifest `align use --undo` reads. Restored in `finally`, so a throw cannot leave
+ * every later write of this process unrecorded.
+ */
+export function withoutWriteRecorder<T>(fn: () => T): T {
+  const [savedRecorder, savedLookup] = [recorder, lookup];
+  recorder = undefined;
+  lookup = undefined;
+  try {
+    return fn();
+  } finally {
+    recorder = savedRecorder;
+    lookup = savedLookup;
+  }
+}
+
 /** What the ledger holds for one file, or undefined when align has no record of writing it. */
 export function recordedWrite(file: string): WrittenConfig | undefined {
   return lookup?.(file);
