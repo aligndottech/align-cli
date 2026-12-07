@@ -163,10 +163,14 @@ export function buildProgram(options: BuildProgramOptions = {}): Command {
   // Only a person at a terminal ever sees it (star-prompt.ts decides), and only after their agent has used Align five
   // times. This is the ONE file that imports the prompt: the hook and the MCP wrapper count uses and never ask.
   program.hook('postAction', async (_thisCommand, actionCommand) => {
-    const { invocationCommandPath } = await import('./lib/usage-telemetry.js');
-    const { asksAfterCommand, askForStarFromTerminal } = await import('./lib/star-prompt.js');
-    if (!asksAfterCommand(invocationCommandPath(actionCommand), actionCommand.opts())) return;
-    await askForStarFromTerminal();
+    try {
+      const { invocationCommandPath } = await import('./lib/usage-telemetry.js');
+      const { asksAfterCommand, askForStarFromTerminal } = await import('./lib/star-prompt.js');
+      if (!asksAfterCommand(invocationCommandPath(actionCommand), actionCommand.opts())) return;
+      await askForStarFromTerminal();
+    } catch {
+      // A courtesy never fails the command it follows.
+    }
   });
 
   const internal = options.internal ?? process.env.ALIGN_INTERNAL === '1';

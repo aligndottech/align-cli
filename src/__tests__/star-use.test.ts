@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createConfigStore, type StarState } from '../lib/config.js';
 import { countsAsStarUse, recordStarUse, recordStarUseVia, STAR_THRESHOLD, type StarUseStore } from '../lib/star-use.js';
+import { DOCTOR_ENV } from '../lib/telemetry-env.js';
 
 /**
  * Test List, counting the uses that earn a star ask (ALI-2322):
@@ -12,6 +13,9 @@ import { countsAsStarUse, recordStarUse, recordStarUseVia, STAR_THRESHOLD, type 
  * - Counting: each counted verdict adds one; an uncounted one writes nothing.
  * - Bounded writes: a hook is a new process per edit, so once the threshold is reached, or the ask has happened,
  *   nothing more is written.
+ * - Not a person's agent: `align doctor` drives the MCP server with a real question and marks its child with ALIGN_DOCTOR; that is not use.
+ * - Result: 'settled' once nothing more will ever be written (the fifth use, or already at five, or already asked), so a long-lived
+ *   caller can stop opening the store; 'counted' for a write that is not the last; 'ignored' for everything else.
  * - Never throws: a store that cannot be read or written costs the count, never the hook or the tool call.
  * - Disk: the counter, the asked time and the outcome survive a fresh config store, and the asked time is the FIRST one.
  */
@@ -71,6 +75,47 @@ describe('counting', () => {
     const s = fakeStore({ uses: 1, shownAt: '2026-12-07T10:00:00.000Z', outcome: 'declined' });
     recordStarUse(s, 'aligned');
     expect(s.writes).toEqual([]);
+  });
+});
+
+describe('the result says whether anything more will ever be written', () => {
+  it('a write below the threshold is counted, and the write that reaches it is settled', () => {
+    const s = fakeStore({ uses: STAR_THRESHOLD - 2 });
+    expect(recordStarUse(s, 'aligned')).toBe('counted');
+    expect(recordStarUse(s, 'aligned')).toBe('settled');
+  });
+  it('already at the threshold, or already asked, is settled without a write', () => {
+    expect(recordStarUse(fakeStore({ uses: STAR_THRESHOLD }), 'aligned')).toBe('settled');
+    const asked = fakeStore({ uses: 1, shownAt: '2026-12-07T10:00:00.000Z', outcome: 'declined' });
+    expect(recordStarUse(asked, 'aligned')).toBe('settled');
+    expect(asked.writes).toEqual([]);
+  });
+  it('an uncounted verdict is ignored, and settles nothing', () => {
+    expect(recordStarUse(fakeStore({ uses: STAR_THRESHOLD }), 'unknown')).toBe('ignored');
+  });
+  it('a store that cannot be read is ignored', () => {
+    expect(recordStarUse({ getStarState: () => { throw new Error('locked'); }, setStarUses: () => undefined }, 'aligned')).toBe('ignored');
+  });
+  it('the lazy form gives the same answers, and ignores a store that cannot be opened', () => {
+    expect(recordStarUseVia(() => fakeStore({ uses: STAR_THRESHOLD - 1 }), 'related')).toBe('settled');
+    expect(recordStarUseVia(() => { throw new Error('EACCES'); }, 'related')).toBe('ignored');
+  });
+});
+
+describe('align doctor is not a person using their agent', () => {
+  it('writes nothing and opens nothing while ALIGN_DOCTOR=1', () => {
+    const s = fakeStore();
+    const open = vi.fn(() => s);
+    expect(recordStarUse(s, 'related', { [DOCTOR_ENV]: '1' })).toBe('ignored');
+    expect(recordStarUseVia(open, 'related', { [DOCTOR_ENV]: '1' })).toBe('ignored');
+    expect(s.writes).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+  });
+  it('counts as normal with the variable absent or not 1', () => {
+    const s = fakeStore();
+    recordStarUse(s, 'related', {});
+    recordStarUse(s, 'related', { [DOCTOR_ENV]: '0' });
+    expect(s.state.uses).toBe(2);
   });
 });
 

@@ -1,4 +1,5 @@
 import type { StarState } from './config.js';
+import { DOCTOR_ENV } from './telemetry-env.js';
 
 /**
  * Counting the uses that earn the one-time GitHub star ask (lib/star-prompt.ts, ALI-2322).
@@ -23,30 +24,43 @@ export interface StarUseStore {
   setStarUses(uses: number): void;
 }
 
-/** The same count, for a caller with no store in hand (the MCP wrapper): an uncounted verdict never opens one, and one that cannot open costs the count only. */
-export function recordStarUseVia(open: () => StarUseStore, verdict: string): void {
-  try {
-    if (!countsAsStarUse(verdict)) return;
-    recordStarUse(open(), verdict);
-  } catch {
-    // Counting must never fail a tool call.
-  }
-}
+/**
+ * 'settled': nothing more will ever be written (the fifth use just landed, the count is already at five, or the ask has
+ * happened), so a long-lived caller can stop opening the store. 'counted': a write that was not the last. 'ignored':
+ * not a use, or the store failed.
+ */
+export type StarUseResult = 'counted' | 'settled' | 'ignored';
+
+/** `align doctor` starts the MCP server and makes a real question through it, marking the child with this. Not a person using their agent. */
+const fromDoctor = (env: Record<string, string | undefined>): boolean => env[DOCTOR_ENV] === '1';
 
 /**
  * Adds one use. A hook is a new process per edit, so every write here is a file write on the agent's clock: once the
  * threshold is reached, or the ask has happened, nothing more is written. Never throws: a store that cannot be read or
  * written costs the count, never the edit or the tool call.
  */
-export function recordStarUse(store: StarUseStore, verdict: string): void {
+export function recordStarUse(store: StarUseStore, verdict: string, env: Record<string, string | undefined> = process.env): StarUseResult {
   try {
-    if (!countsAsStarUse(verdict)) return;
+    if (!countsAsStarUse(verdict) || fromDoctor(env)) return 'ignored';
     const state = store.getStarState();
-    if (state.shownAt !== undefined) return;
+    if (state.shownAt !== undefined) return 'settled';
     const uses = state.uses ?? 0;
-    if (uses >= STAR_THRESHOLD) return;
+    if (uses >= STAR_THRESHOLD) return 'settled';
     store.setStarUses(uses + 1);
+    return uses + 1 >= STAR_THRESHOLD ? 'settled' : 'counted';
   } catch {
     // Counting must never fail or delay an edit.
+    return 'ignored';
+  }
+}
+
+/** The same count, for a caller with no store in hand (the MCP wrapper): an uncounted verdict never opens one, and one that cannot open costs the count only. */
+export function recordStarUseVia(open: () => StarUseStore, verdict: string, env: Record<string, string | undefined> = process.env): StarUseResult {
+  try {
+    if (!countsAsStarUse(verdict) || fromDoctor(env)) return 'ignored';
+    return recordStarUse(open(), verdict, env);
+  } catch {
+    // Counting must never fail a tool call.
+    return 'ignored';
   }
 }

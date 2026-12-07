@@ -450,6 +450,8 @@ export function createCallToolHandler(
   createdBefore?: string,
   ctx: { clientInfo?: () => MarkToolContext['clientInfo']; judge?: MarkToolContext['judge'] } = {},
 ): (request: { params: { name: string; arguments?: Record<string, unknown> } }) => Promise<{ content: Array<{ type: 'text'; text: string }> }> {
+  // Per server process: once the star count can never change again, stop opening the config store for it on every call.
+  let starSettled = false;
   return async (request) => {
     const { name, arguments: args } = request.params;
     // Read per call: clientInfo only exists once the client has initialized.
@@ -476,7 +478,7 @@ export function createCallToolHandler(
     const verdict = mcpVerdictClass(name, result);
     void recordAgentUse(env, { via: 'mcp', tool: name as AgentUse['tool'], verdict });
     // Local only, nothing sent: counts toward the one-time star ask a person sees at `align status` (star-use.ts).
-    recordStarUseVia(() => createConfigStore(), verdict);
+    if (!starSettled) starSettled = recordStarUseVia(() => createConfigStore(), verdict) === 'settled';
     const text = serializeMcpResult(result);
     appendChatTrace({
       kind: 'mcp_call', tool: name, args, client: clientInfo ?? null, ok: true, result: text,

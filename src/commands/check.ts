@@ -549,8 +549,6 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // short cap right before the exit so the request is not killed by it. Rate-limited per tool inside
     // recordAgentUse, so most runs pay a config read and no network. Never throws.
     const countUse = async (verdict: AgentUse['verdict']): Promise<void> => {
-      // Local, sent nowhere, and it swallows its own errors: counts toward the one-time star ask (star-use.ts).
-      recordStarUse(config, verdict);
       try {
         const hookEnv = config.getEnvironment(envName);
         // The daily "active today" count, which does not wait for the notice (an install used only
@@ -780,7 +778,11 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     }
     // Decisions found. Only a verdict that actually came back says aligned or conflicting; a failed
     // one is unknown, and "not asked" or "did not fit the window" is just related.
-    await countUse(verdict.kind === 'conflicting' ? 'conflicting' : verdict.kind === 'aligned' ? 'aligned' : verdict.kind === 'no_verdict' ? 'unknown' : 'related');
+    const answer: AgentUse['verdict'] = verdict.kind === 'conflicting' ? 'conflicting' : verdict.kind === 'aligned' ? 'aligned' : verdict.kind === 'no_verdict' ? 'unknown' : 'related';
+    // Counts toward the one-time star ask (star-use.ts): local, sent nowhere, swallows its own errors. Only an answer the agent was
+    // shown is a use: decisions the sibling hook surfaced moments ago are filtered out above, and repeating them is not a second one.
+    if (fresh.length || wrote.length) recordStarUse(config, answer);
+    await countUse(answer);
   } catch {
     // Fail open: swallow everything (gateway error, network, bad config).
   }

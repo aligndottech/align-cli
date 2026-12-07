@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { registerCheckCommand } from '../commands/check.js';
 import type * as AdvisoryVerdictModule from '../lib/advisory-verdict.js';
+import { recentlySurfaced } from '../lib/advisory-dedup.js';
 
 const mockCheckAlignment = vi.fn();
 const mockRecordAgentUse = vi.hoisted(() => vi.fn().mockResolvedValue(true));
@@ -122,6 +123,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockEnvName = 'prod';
   star.state = {}; star.writes = []; star.throws = false;
+  vi.mocked(recentlySurfaced).mockReturnValue(new Set<string>());
   mockReadHookPayload.mockResolvedValue(PRE_PAYLOAD);
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -144,6 +146,15 @@ describe('the advisory hook counts toward the star ask', () => {
     gateway(() => Promise.reject(new Error('must not be asked')));
     await runCheck(['--advisory']);
     expect(star.state.uses).toBe(1);
+  });
+  it('decisions the sibling hook already showed are not shown again, and are not a second use', async () => {
+    vi.mocked(recentlySurfaced).mockReturnValue(new Set(['d-1']));
+    gateway(() => Promise.resolve({ status: 'aligned', relevant_decisions: RELATED.relevant_decisions, conflicts: [] }));
+    await runCheck(['--advisory']);
+    expect(star.writes).toEqual([]);
+    vi.mocked(recentlySurfaced).mockReturnValue(new Set<string>());
+    await runCheck(['--advisory']);
+    expect(star.state.uses).toBe(1); // positive control: the same answer, not yet shown, does count
   });
   it('an unusable verdict counts none', async () => {
     gateway(() => Promise.resolve({ status: 'unknown', relevant_decisions: [], conflicts: [] }));

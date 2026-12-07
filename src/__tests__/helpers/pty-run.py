@@ -1,5 +1,5 @@
 # Run a command on a real pseudo-terminal and type answers when prompts appear.
-# argv: <json command> <json steps [[expect, send], ...]>. Prints one JSON line {code, out}.
+# argv: <json command> <json steps [[expect, send, optional pause ms], ...]>. Prints one JSON line {code, out}.
 # The master side stays open until the child exits, so the child's stdin is never at EOF.
 import fcntl, json, os, pty, select, struct, sys, termios, time
 cmd = json.loads(sys.argv[1]); steps = json.loads(sys.argv[2])
@@ -21,7 +21,9 @@ while time.time() < deadline:
     if si < len(steps):
         i = buf.find(steps[si][0].encode(), pos)
         if i >= 0:
-            pos = i + len(steps[si][0]); os.write(fd, steps[si][1].encode()); si += 1
+            pos = i + len(steps[si][0])
+            if len(steps[si]) > 2: time.sleep(steps[si][2] / 1000)  # an optional pause, in ms, before typing: a person takes a moment
+            os.write(fd, steps[si][1].encode()); si += 1
 code = None
 for _ in range(100):
     p, st = os.waitpid(pid, os.WNOHANG)

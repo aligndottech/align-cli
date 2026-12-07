@@ -19,7 +19,7 @@ import tty from 'node:tty';
 export type TtyPaths = readonly [input: string, output: string];
 export const TTY_PATHS: TtyPaths = process.platform === 'win32' ? ['CONIN$', 'CONOUT$'] : ['/dev/tty', '/dev/tty'];
 
-export async function ttyConfirm(shown: string, question: string, paths: TtyPaths = TTY_PATHS): Promise<boolean | null> {
+export async function ttyConfirm(shown: string, question: string, paths: TtyPaths = TTY_PATHS, opts: { timeoutMs?: number } = {}): Promise<boolean | null> {
   let inFd = -1;
   let outFd = -1;
   try {
@@ -35,14 +35,18 @@ export async function ttyConfirm(shown: string, question: string, paths: TtyPath
   const input = new tty.ReadStream(inFd);
   const output = new tty.WriteStream(outFd);
   const rl = readline.createInterface({ input, output, terminal: true });
+  // Optional: nobody answering is null (nothing was decided), not a no. Only callers that pass a limit get one.
+  let timedOut = false;
+  const timer = opts.timeoutMs === undefined ? undefined : setTimeout(() => { timedOut = true; output.write('\n'); rl.close(); }, opts.timeoutMs);
   try {
     output.write(`${shown}\n\n`);
     const answer = await new Promise<string>((resolve) => {
       rl.once('close', () => resolve(''));
       rl.question(`${question} [y/N] `, resolve);
     });
-    return /^y(es)?$/i.test(answer.trim());
+    return timedOut ? null : /^y(es)?$/i.test(answer.trim());
   } finally {
+    if (timer !== undefined) clearTimeout(timer);
     rl.close();
     input.destroy();
     output.destroy();

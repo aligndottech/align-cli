@@ -12,12 +12,12 @@ import type * as ConfigModule from '../lib/config.js';
 import type { EnvironmentConfig, StarState } from '../lib/config.js';
 import { clearTelemetryEnv } from './helpers/telemetry-env.js';
 
-const store = vi.hoisted(() => ({ state: {} as { uses?: number; shownAt?: string; outcome?: string }, writes: [] as number[], throws: false }));
+const store = vi.hoisted(() => ({ state: {} as { uses?: number; shownAt?: string; outcome?: string }, writes: [] as number[], throws: false, opened: 0, reads: 0 }));
 const localEnv = { gatewayUrl: 'http://x', authToken: null, tenantId: null, mode: 'local-embedded' as const };
 vi.mock('../lib/config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof ConfigModule>()),
-  createConfigStore: () => ({
-    getStarState: (): StarState => { if (store.throws) throw new Error('locked'); return { ...store.state } as StarState; },
+  createConfigStore: () => { store.opened++; return {
+    getStarState: (): StarState => { store.reads++; if (store.throws) throw new Error('locked'); return { ...store.state } as StarState; },
     setStarUses: (n: number) => { store.writes.push(n); store.state = { ...store.state, uses: n }; },
     getInstallId: () => '11111111-1111-4111-8111-111111111111',
     getTelemetryConsent: () => undefined,
@@ -33,7 +33,7 @@ vi.mock('../lib/config.js', async (importOriginal) => ({
     listTeamDestinationNames: () => [],
     getShareDestination: () => null,
     getDetector: () => undefined,
-  }),
+  }; },
 }));
 vi.mock('../lib/usage-telemetry.js', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -94,7 +94,7 @@ async function call(c: Client, name: string, args: Record<string, unknown> = { q
 }
 
 describe('an MCP tool call counts toward the ask', () => {
-  beforeEach(() => { store.state = {}; store.writes = []; store.throws = false; });
+  beforeEach(() => { store.state = {}; store.writes = []; store.throws = false; store.opened = 0; store.reads = 0; });
 
   it('a search that found something counts one, and a second counts two', async () => {
     await call(answers([HIT]), 'align_ask');
@@ -120,9 +120,23 @@ describe('an MCP tool call counts toward the ask', () => {
     await call(answers([HIT]), 'align_ask');
     expect(store.writes).toEqual([5]);
   });
-  it('a store that throws changes nothing the agent sees', async () => {
+  it('a store that throws changes nothing the agent sees, and was really reached', async () => {
     store.throws = true;
     await expect(call(answers([HIT]), 'align_ask')).resolves.toBeUndefined();
+    expect(store.reads).toBe(1);
+  });
+  it('once the count is settled, this server never opens the config again for it', async () => {
+    store.state = { uses: 4 };
+    const handler = createCallToolHandler(answers([HIT]), env);
+    for (let i = 0; i < 4; i++) { await handler({ params: { name: 'align_ask', arguments: { question: 'q' } } }); await new Promise((r) => setImmediate(r)); }
+    expect(store.writes).toEqual([5]);
+    expect(store.opened).toBe(1); // the call that reached five; the three after it did not open the store
+  });
+  it('align doctor drives this server too, and that is not use', async () => {
+    vi.stubEnv('ALIGN_DOCTOR', '1');
+    try { await call(answers([HIT]), 'align_ask'); } finally { vi.unstubAllEnvs(); }
+    expect(store.writes).toEqual([]);
+    expect(store.opened).toBe(0);
   });
 });
 
