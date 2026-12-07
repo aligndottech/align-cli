@@ -132,6 +132,10 @@ export function savedLlmConfig(config: {
 export type LeadPromptOutcome = 'declined' | 'submitted' | 'skipped';
 export interface LeadState { shownAt?: string; version?: string; outcome?: LeadPromptOutcome; submittedAt?: string }
 
+/** How the one-time GitHub star ask ended (lib/star-prompt.ts). 'link-shown' is a yes where neither gh nor the browser worked. */
+export type StarOutcome = 'starred' | 'opened' | 'link-shown' | 'declined';
+export interface StarState { uses?: number; shownAt?: string; outcome?: StarOutcome }
+
 /** The config key a source's scope choice lives under: per machine, or per repo (see getConnectorScope). */
 const scopeKey = (env: string, connectorKey: string, repo?: string | null): string =>
   repo ? `${env}:${connectorKey}:scope:repo:${repo}` : `${env}:${connectorKey}:scope`;
@@ -161,6 +165,10 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     leadPromptVersion?: string;
     leadPromptOutcome?: LeadPromptOutcome;
     leadEmailSubmittedAt?: string;
+    // The GitHub star ask (lib/star-use.ts counts, lib/star-prompt.ts asks). NOT telemetry: local only, nothing is sent.
+    starUses?: number;
+    starPromptShownAt?: string;
+    starPromptOutcome?: StarOutcome;
     telemetryOffReason?: 'env';
     telemetryOffVia?: string;
     telemetryOffAt?: string;
@@ -771,6 +779,17 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     setLeadOutcome(outcome: LeadPromptOutcome, now: Date = new Date()): void {
       store.set('leadPromptOutcome', outcome);
       if (outcome === 'submitted') store.set('leadEmailSubmittedAt', now.toISOString());
+    },
+    // The GitHub star ask: local only, a count, the first time it was asked and how it ended. See star-use.ts / star-prompt.ts.
+    getStarState(): StarState {
+      return { uses: store.get('starUses'), shownAt: store.get('starPromptShownAt'), outcome: store.get('starPromptOutcome') };
+    },
+    setStarUses(uses: number): void {
+      store.set('starUses', uses);
+    },
+    markStarAsked(outcome: StarOutcome, now: Date = new Date()): void {
+      if (store.get('starPromptShownAt') === undefined) store.set('starPromptShownAt', now.toISOString());
+      store.set('starPromptOutcome', outcome);
     },
     clearLeadPromptShown(): void {
       store.delete('leadPromptShownAt');

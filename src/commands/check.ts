@@ -15,6 +15,7 @@ import { intentPathOf, qualifyingPaths } from '../lib/patch-targets.js';
 import { lineWriterCheck, proposedChangeText, type RelatedDecision } from '../lib/agent/edit-text.js';
 import { stripTrailers } from '../lib/reason-extract.js';
 import { type AgentUse, recordAgentUse } from '../lib/agent-use-telemetry.js';
+import { recordStarUse } from '../lib/star-use.js';
 import { recordFunnelStage } from '../lib/usage-telemetry.js';
 import { markHookContext } from '../lib/hook-context.js';
 import { isAlignSetUp } from '../lib/setup-state.js';
@@ -548,6 +549,8 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // short cap right before the exit so the request is not killed by it. Rate-limited per tool inside
     // recordAgentUse, so most runs pay a config read and no network. Never throws.
     const countUse = async (verdict: AgentUse['verdict']): Promise<void> => {
+      // Local, sent nowhere, and it swallows its own errors: counts toward the one-time star ask (star-use.ts).
+      recordStarUse(config, verdict);
       try {
         const hookEnv = config.getEnvironment(envName);
         // The daily "active today" count, which does not wait for the notice (an install used only

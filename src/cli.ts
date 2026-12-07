@@ -159,6 +159,16 @@ export function buildProgram(options: BuildProgramOptions = {}): Command {
     printRedactionNotice();
   });
 
+  // The one-time GitHub star ask (ALI-2322), last so it never sits between a command and its telemetry or notices.
+  // Only a person at a terminal ever sees it (star-prompt.ts decides), and only after their agent has used Align five
+  // times. This is the ONE file that imports the prompt: the hook and the MCP wrapper count uses and never ask.
+  program.hook('postAction', async (_thisCommand, actionCommand) => {
+    const { invocationCommandPath } = await import('./lib/usage-telemetry.js');
+    const { asksAfterCommand, askForStarFromTerminal } = await import('./lib/star-prompt.js');
+    if (!asksAfterCommand(invocationCommandPath(actionCommand), actionCommand.opts())) return;
+    await askForStarFromTerminal();
+  });
+
   const internal = options.internal ?? process.env.ALIGN_INTERNAL === '1';
   for (const entry of COMMAND_REGISTRY) {
     if (entry.internal && !internal) continue;
