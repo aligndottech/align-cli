@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { type EditorTarget, hasAlignEntry, mcpConfigFiles, writeMcpConfig } from '../mcp-setup.js';
+import { parse as parseToml } from 'smol-toml';
+import { type EditorTarget, hasAlignEntry, jsonTopKey, mcpConfigFiles, writeMcpConfig } from '../mcp-setup.js';
 import { hasSymlinkOnPath, withoutWriteRecorder } from '../safe-config-write.js';
 import { unifiedDiff } from './line-diff.js';
 
@@ -49,7 +50,7 @@ export function previewClient(target: EditorTarget, envArg: string | undefined, 
   for (const file of real) {
     // The shared writer refuses a link for Cursor and follows it for the rest; a dotfile-managed link is
     // the person's own arrangement, so this command writes through none of them.
-    if (!opts.emptyBefore && (isLink(file) || hasSymlinkOnPath(file, os.homedir()))) {
+    if (!opts.emptyBefore && pathIsLinked(file)) {
       return { ok: false, reason: `${file} is, or sits inside, a symbolic link. Align does not write through links.` };
     }
     const text = opts.emptyBefore ? null : readIfThere(file);
@@ -82,6 +83,10 @@ export function previewClient(target: EditorTarget, envArg: string | undefined, 
       const message = scratchPaths.reduce((m, file, i) => m.split(file).join(real[i]!), (err as Error).message);
       return { ok: false, reason: message };
     }
+    // The writer can report success and still leave a file that does not mean what the diff says: a hand-written
+    // `[mcp_servers.align]` table beside Align's block is invalid TOML, and a servers key that is not an object loses the entry.
+    const problem = entryProblem(scratchTarget, readIfThere(scratchPaths[0]!));
+    if (problem) return { ok: false, reason: `${real[0]!} would not hold a working Align entry after this change: ${problem}.` };
     const files: FilePreview[] = real.map((file, i) => {
       const after = existsSync(scratchPaths[i]!) ? readFileSync(scratchPaths[i]!, 'utf8') : null;
       const diff = after === null ? null : unifiedDiff(file, before[i] ?? null, after);
@@ -91,6 +96,29 @@ export function previewClient(target: EditorTarget, envArg: string | undefined, 
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/** Why the file the writer produced would not carry a usable `align` entry, or null when it would. */
+function entryProblem(target: EditorTarget, text: string | null | Error): string | null {
+  if (text === null || text instanceof Error) return 'the file was not written';
+  try {
+    if (target.format === 'codex') {
+      const entry = (parseToml(text) as { mcp_servers?: Record<string, unknown> }).mcp_servers?.['align'];
+      return typeof entry === 'object' && entry !== null ? null : 'no [mcp_servers.align] table';
+    }
+    const servers = (JSON.parse(text) as Record<string, unknown>)[jsonTopKey(target.format)];
+    const entry = typeof servers === 'object' && servers !== null && !Array.isArray(servers) ? (servers as Record<string, unknown>)['align'] : undefined;
+    return typeof entry === 'object' && entry !== null ? null : `"${jsonTopKey(target.format)}" is not an object that can hold it`;
+  } catch (err) {
+    return target.format === 'codex'
+      ? `it is not valid TOML (${(err as Error).message.split('\n')[0]}). An [mcp_servers.align] table written by hand, outside Align's markers, causes this: remove it or convert it by hand`
+      : 'it is not valid JSON';
+  }
+}
+
+/** The file is a link, or sits inside one. The shared writer follows links for most agents; this command writes through none. */
+export function pathIsLinked(file: string): boolean {
+  return isLink(file) || hasSymlinkOnPath(file, os.homedir());
 }
 
 function isLink(file: string): boolean {

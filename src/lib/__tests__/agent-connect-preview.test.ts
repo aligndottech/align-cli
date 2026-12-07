@@ -161,6 +161,25 @@ describe('previewClient: what the real writer would do, shown without doing it',
     if (!out.ok) expect(out.reason).toContain('symbolic link');
   });
 
+  it('refuses a Codex file whose hand-written [mcp_servers.align] table would end up beside Align\'s block, which is invalid TOML', () => {
+    const codex = client('Codex');
+    put(codex.configPath, 'model = "x"\n\n[mcp_servers.align]\ncommand = "mine"\n');
+    const out = previewClient(codex, 'prod-agent');
+    expect(out.ok).toBe(false);
+    if (!out.ok) {
+      expect(out.reason).toContain(codex.configPath);
+      expect(out.reason).toContain('not valid TOML');
+    }
+  });
+
+  it('refuses a JSON file whose servers key is not an object, where the writer would drop the entry and still report success', () => {
+    const claude = client('Claude Code');
+    put(claude.configPath, JSON.stringify({ mcpServers: [] }));
+    const out = previewClient(claude, 'prod-agent');
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.reason).toContain('"mcpServers" is not an object');
+  });
+
   it('can preview against an empty file, for the manual instructions of an agent that is not installed', () => {
     const zed = client('Zed');
     const out = previewClient(zed, 'prod-agent', { emptyBefore: true });

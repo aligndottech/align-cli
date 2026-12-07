@@ -98,7 +98,8 @@ export function alignServerEntry(
   }
 }
 
-function jsonTopKey(format: McpFormat): string {
+/** The top-level key each JSON format keeps its servers under. */
+export function jsonTopKey(format: McpFormat): string {
   switch (format) {
     case 'vscode':
       return 'servers';

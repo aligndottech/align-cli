@@ -29,6 +29,8 @@ export interface FakeTokenRow {
   agent_scope: 'tenant' | 'owner' | 'space' | null;
   agent_capabilities: string[] | null;
   expires_at: string | null;
+  /** The secret this row belongs to. Deleting the row ends that token, as the real DELETE does (the row IS the token). */
+  secret?: string;
 }
 
 export interface FakeGateway {
@@ -42,6 +44,8 @@ export interface FakeGateway {
   agentProbeOverride: { status: number; body: unknown } | null;
   /** Answer /auth/me with a body that is not an Align answer. */
   meBody: unknown | null;
+  /** Accept the connection on /auth/me and never answer, like a stalled server. */
+  hangMe: boolean;
   close(): Promise<void>;
 }
 
@@ -61,7 +65,8 @@ export async function startFakeGateway(): Promise<FakeGateway> {
     searchStatus: 200,
     agentProbeOverride: null,
     meBody: null,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    hangMe: false,
+    close: () => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
   };
   const server: Server = createServer(async (req, res) => {
     await readBody(req);
@@ -74,6 +79,7 @@ export async function startFakeGateway(): Promise<FakeGateway> {
     };
     const bearer = typeof authorization === 'string' && authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
     const who = gw.tokens.get(bearer);
+    if (gw.hangMe && path === '/auth/me') return;
     if (!who) return send(401, { error: 'unauthorized', message: 'Invalid token' });
 
     if (req.method === 'GET' && path === '/auth/me') {
@@ -90,12 +96,13 @@ export async function startFakeGateway(): Promise<FakeGateway> {
         if (gw.agentProbeOverride) return send(gw.agentProbeOverride.status, gw.agentProbeOverride.body);
         return send(403, { error: 'forbidden', message: 'An agent token cannot do this. It is for the person who owns the token.' });
       }
-      if (req.method === 'GET' && path === '/auth/api-tokens') return send(200, { tokens: gw.rows });
+      if (req.method === 'GET' && path === '/auth/api-tokens') return send(200, { tokens: gw.rows.map(({ secret: _s, ...row }) => row) });
       if (req.method === 'DELETE') {
         const id = path.split('/').pop()!;
         const at = gw.rows.findIndex((r) => r.id === id);
         if (at === -1) return send(404, { error: 'not_found', message: 'Token not found' });
-        gw.rows.splice(at, 1);
+        const [gone] = gw.rows.splice(at, 1);
+        if (gone?.secret) gw.tokens.delete(gone.secret);
         return send(204, null);
       }
     }

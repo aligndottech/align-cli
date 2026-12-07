@@ -14,13 +14,17 @@ export function capabilityLine(target: Pick<EditorTarget, 'hooks'>): string {
     : 'Adds the Align MCP server only. This agent has no edit hook here, so nothing checks its edits: Align answers when the agent asks.';
 }
 
-/** A destination name an agent config will carry, made from the machine's name. Lowercase letters, digits and hyphens. */
-export function tokenNameFor(host: string): string {
-  const slug = host.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-  return `align-agent-${slug || 'machine'}`;
+/**
+ * The name the person is asked to give the token: the machine, plus a few letters that are new on every run. The
+ * server gives the CLI no way to tie a pasted secret to its row, so the name is the only handle, and a name that
+ * repeats would let an old token's row stand in for the new one (its capabilities judged, its id revoked later).
+ */
+export function tokenNameFor(host: string, suffix: string): string {
+  const slug = host.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+  return `align-agent-${slug || 'machine'}-${suffix}`;
 }
 
-export function tokenInstructions(a: { appUrl: string; appUrlGuessed: boolean; gatewayUrl: string; tokenName: string; canTypeIt: boolean }): string {
+export function tokenInstructions(a: { appUrl: string; appUrlGuessed: boolean; gatewayUrl: string; tokenName: string }): string {
   return [
     `Align needs an agent token for ${a.gatewayUrl}. Your own login is never put in an agent's config.`,
     'Align cannot make this token for you from here: the server lets only a browser sign-in create one. It takes a minute:',
@@ -29,9 +33,7 @@ export function tokenInstructions(a: { appUrl: string; appUrlGuessed: boolean; g
     '  3. Tick "This token is for an agent".',
     '  4. Under "What may it do?" leave only "Read decisions and run checks". Pick no spaces unless this agent needs them.',
     '  5. Generate the token and copy it. The page shows it once.',
-    a.canTypeIt
-      ? 'Paste it below. It is stored in this CLI\'s credential file, mode 0600, and nowhere else.'
-      : 'Then run this again with the token in ALIGN_AGENT_TOKEN. It is stored in this CLI\'s credential file, mode 0600, and nowhere else.',
+    'Paste it below (or run this again with it in ALIGN_AGENT_TOKEN). It is stored in this CLI\'s credential file, mode 0600, and nowhere else.',
     'Agent tokens have no expiry. To end this one: align connect agents --undo, or Settings, API tokens.',
   ].join('\n');
 }

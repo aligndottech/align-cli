@@ -65,7 +65,7 @@ describe.skipIf(!posix || !canPty)('align connect agents at a terminal, nothing 
   it('a yes, then the token typed at the masked prompt: the entry is written, the agent token is saved, and neither token is echoed', async () => {
     fs.writeFileSync(claudeJson(), JSON.stringify({ numStartups: 1, mcpServers: { other: { command: 'x' } } }, null, 2));
     const r = await pty(['connect', 'agents'], [['[y/N]', 'y\n'], // \r, the Enter key: the masked prompt submits on a carriage return and ignores a bare line feed.
-    ['Paste the agent token', `${AGENT}\r`]]);
+    ['Paste the agent token', `${AGENT}\r`], ['only "Read decisions and run checks"', 'y\n']]);
     expect(r.out).toContain('Verified: a read-only search with the agent token');
     expect(r.code).toBe(0);
     const written = JSON.parse(fs.readFileSync(claudeJson(), 'utf8')) as { numStartups: number; mcpServers: Record<string, { args?: string[] }> };
@@ -82,7 +82,7 @@ describe.skipIf(!posix || !canPty)('align connect agents at a terminal, nothing 
   });
 
   it('--undo at a terminal takes the entry back out and keeps the rest', async () => {
-    const r = await pty(['connect', 'agents', '--undo'], [['[y/N]', 'n\n']]);
+    const r = await pty(['connect', 'agents', '--undo'], []);
     expect(r.code).toBe(0);
     expect(JSON.parse(fs.readFileSync(claudeJson(), 'utf8'))).toEqual({ numStartups: 1, mcpServers: { other: { command: 'x' } } });
     const saved = JSON.parse(fs.readFileSync(configFile, 'utf8')) as { environments?: Record<string, unknown> };

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,8 +50,8 @@ interface Rig {
   all: () => string;
 }
 
-function rig(over: { now?: Date; interactive?: boolean; loggedIn?: boolean; env?: Record<string, string | undefined>; wrapped?: boolean; confirm?: boolean[]; secret?: Array<string | null>; onConfirm?: (q: string) => void } = {}): Rig {
-  const config = fakeConfig(gw.url, over.loggedIn ?? true);
+function rig(over: { gatewayUrl?: string; now?: Date; interactive?: boolean; loggedIn?: boolean; env?: Record<string, string | undefined>; wrapped?: boolean; confirm?: boolean[]; secret?: Array<string | null>; onConfirm?: (q: string) => void } = {}): Rig {
+  const config = fakeConfig(over.gatewayUrl ?? gw.url, over.loggedIn ?? true);
   const lines: string[] = [];
   const confirms: string[] = [];
   const secrets: string[] = [];
@@ -66,6 +66,7 @@ function rig(over: { now?: Date; interactive?: boolean; loggedIn?: boolean; env?
     confirm: async (q) => { confirms.push(q); over.onConfirm?.(q); return answers.confirm.length > 0 ? answers.confirm.shift()! : true; },
     secret: async (q) => { secrets.push(q); return answers.secret.length > 0 ? answers.secret.shift()! : null; },
     now: () => over.now ?? new Date('2026-12-07T12:00:00Z'),
+    suffix: () => 'a1b2',
   };
   return { deps, config, lines, confirms, secrets, answers, all: () => lines.join('\n') };
 }
@@ -91,10 +92,12 @@ beforeEach(async () => {
   gw.tokens.set(AGENT, { kind: 'agent', email: 'ana@acme.example', tenantId: 'tenant-acme', tenantName: 'Acme' });
   gw.tokens.set(PERSON, { kind: 'human', email: 'ana@acme.example', tenantId: 'tenant-acme', tenantName: 'Acme' });
   gw.tokens.set(FOREIGN_AGENT, { kind: 'agent', email: 'eve@other.example', tenantId: 'tenant-other', tenantName: 'Other Co' });
-  saved = { HOME: process.env['HOME'], USERPROFILE: process.env['USERPROFILE'] };
+  // Every variable detectEditors reads a config location from, so no agent file outside the temp home can be reached.
+  saved = Object.fromEntries(['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'PI_CODING_AGENT_DIR', 'APPDATA'].map((k) => [k, process.env[k]]));
   home = mkdtempSync(path.join(os.tmpdir(), 'align-connect-home-'));
   process.env['HOME'] = home;
   process.env['USERPROFILE'] = home;
+  for (const k of ['XDG_CONFIG_HOME', 'PI_CODING_AGENT_DIR', 'APPDATA']) delete process.env[k];
 });
 afterEach(async () => {
   for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
@@ -133,14 +136,24 @@ describe('align connect agents', () => {
       expect(r.all()).toContain('--name');
     });
 
-    it('with no terminal and no --yes, shows the diff and writes nothing', async () => {
+    it.each([{ yes: false }, { yes: true }])('with no terminal it writes nothing, even with --yes (%o): a script is not a person', async (flags) => {
       const original = installClaudeCode();
-      const r = rig({ interactive: false });
-      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(1);
-      expect(r.all()).toContain('+        "prod-agent"');
-      expect(r.all()).toContain('needs your yes');
+      const r = rig({ interactive: false, env: { ALIGN_AGENT_TOKEN: AGENT } });
+      expect(await runConnectAgents(r.deps, { env: 'prod', ...flags })).toBe(1);
+      expect(r.all()).toContain('needs a terminal');
       expect(read(claudeJson())).toBe(original);
       expect(gw.requests).toHaveLength(0);
+      expect(r.config.envs.size).toBe(0);
+    });
+
+    it('--dry-run and --print still work without a terminal: they write nothing', async () => {
+      installClaudeCode();
+      const dry = rig({ interactive: false });
+      expect(await runConnectAgents(dry.deps, { env: 'prod', dryRun: true })).toBe(0);
+      expect(dry.all()).toContain('+        "prod-agent"');
+      const print = rig({ interactive: false, wrapped: true });
+      expect(await runConnectAgents(print.deps, { env: 'prod', print: true })).toBe(0);
+      expect(print.all()).toContain('Claude Code');
     });
   });
 
@@ -190,10 +203,12 @@ describe('align connect agents', () => {
       expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
 
       // The diff came before the question, and each question names the file.
-      expect(r.confirms).toHaveLength(2);
+      expect(r.confirms).toHaveLength(3);
       expect(r.confirms[0]).toContain(claudeJson());
       expect(r.confirms[1]).toContain(codexToml());
       expect(r.confirms[1]).toContain(codexHooks());
+      // No row to read the token's capabilities from, so the person is asked rather than assumed.
+      expect(r.confirms[2]).toContain('only "Read decisions and run checks"');
       expect(r.all().indexOf('+        "prod-agent"')).toBeGreaterThan(-1);
 
       const after = JSON.parse(read(claudeJson())) as typeof SETTINGS & { mcpServers: Record<string, unknown> };
@@ -283,16 +298,9 @@ describe('align connect agents', () => {
       expect(r.config.envs.size).toBe(0);
     });
 
-    it('with no login of its own and no terminal, refuses rather than skip the tenant check', async () => {
+    it('takes the token from ALIGN_AGENT_TOKEN, and --yes skips the question per agent, at a terminal', async () => {
       installClaudeCode();
-      const r = rig({ loggedIn: false, interactive: false, env: { ALIGN_AGENT_TOKEN: AGENT } });
-      expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(1);
-      expect(r.config.envs.size).toBe(0);
-    });
-
-    it('takes the token from ALIGN_AGENT_TOKEN, so a script with --yes needs no terminal', async () => {
-      installClaudeCode();
-      const r = rig({ interactive: false, env: { ALIGN_AGENT_TOKEN: AGENT } });
+      const r = rig({ env: { ALIGN_AGENT_TOKEN: AGENT } });
       expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(0);
       expect(r.secrets).toHaveLength(0);
       expect(r.config.getEnvironment('prod-agent').authToken).toBe(AGENT);
@@ -300,31 +308,23 @@ describe('align connect agents', () => {
 
     it('does not print the steps for making a token to someone who already has it in ALIGN_AGENT_TOKEN', async () => {
       installClaudeCode();
-      const r = rig({ interactive: false, env: { ALIGN_AGENT_TOKEN: AGENT } });
+      const r = rig({ env: { ALIGN_AGENT_TOKEN: AGENT } });
       await runConnectAgents(r.deps, { env: 'prod', yes: true });
       expect(r.all()).not.toContain('Name it exactly');
-    });
-
-    it('with --yes but no token and no terminal, stops before writing anything', async () => {
-      const original = installClaudeCode();
-      const r = rig({ interactive: false });
-      expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(1);
-      expect(r.all()).toContain('ALIGN_AGENT_TOKEN');
-      expect(read(claudeJson())).toBe(original);
     });
 
     it('tells the person to make the token in the web app, with the exact name and the read-only setting', async () => {
       installClaudeCode();
       const r = rig();
       await runConnectAgents(r.deps, { env: 'prod' });
-      expect(r.all()).toContain('Name it exactly: align-agent-my-laptop');
+      expect(r.all()).toContain('Name it exactly: align-agent-my-laptop-a1b2');
       expect(r.all()).toContain('/settings?tab=api-tokens');
       expect(r.all()).toContain('leave only "Read decisions and run checks"');
       expect(r.all()).toContain('Agent tokens have no expiry');
     });
 
     describe('what the token may do, read from the server when the CLI has a login to ask with', () => {
-      const row = (caps: string[] | null) => ({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop', created_at: '2026-12-07T10:00:00Z', principal_kind: 'agent' as const, agent_scope: 'tenant' as const, agent_capabilities: caps, expires_at: null });
+      const row = (caps: string[] | null) => ({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: '2026-12-07T10:00:00Z', principal_kind: 'agent' as const, agent_scope: 'tenant' as const, agent_capabilities: caps, expires_at: null });
 
       it('a read-only token raises no question and its id is kept for the undo', async () => {
         installClaudeCode();
@@ -332,7 +332,7 @@ describe('align connect agents', () => {
         const r = rig();
         expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
         expect(r.confirms).toHaveLength(1);
-        expect(r.config.records.get('prod-agent')).toMatchObject({ tokenId: '11111111-1111-4111-8111-111111111111', tokenName: 'align-agent-my-laptop' });
+        expect(r.config.records.get('prod-agent')).toMatchObject({ tokenId: '11111111-1111-4111-8111-111111111111', tokenName: 'align-agent-my-laptop-a1b2' });
       });
 
       it('a token that can also write is named as wider than needed, and a no saves nothing', async () => {
@@ -374,7 +374,9 @@ describe('align connect agents', () => {
       writeFileSync(claudeJson(), '{ "mcpServers": ');
       installCodex();
       const r = rig();
-      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
+      // 1, not 0: one agent could not be connected, and an exit code that said all was well would hide it.
+      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(1);
+      expect(r.all()).toContain('Claude Code: NOT connected');
       expect(r.all()).toContain('Cannot change it');
       expect(r.all()).toContain(claudeJson());
       expect(r.all()).toContain('"mcpServers"');
@@ -435,6 +437,116 @@ describe('align connect agents', () => {
       expect(await runConnectAgents(r.deps, { env: 'prod', client: ['codex'] })).toBe(0);
       expect(read(claudeJson())).not.toContain('prod-agent');
       expect(read(codexToml())).toContain('"prod-agent"');
+    });
+
+    it('does not send anything to a server that is not an align.tech address until the person says so', async () => {
+      const original = installClaudeCode();
+      const fetched = vi.spyOn(globalThis, 'fetch');
+      const r = rig({ gatewayUrl: 'https://align.selfhost.example', confirm: [true, false] });
+      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(1);
+      expect(r.confirms[1]).toContain('align.selfhost.example');
+      expect(r.confirms[1]).toContain('not an align.tech address');
+      expect(fetched).not.toHaveBeenCalled();
+      expect(read(claudeJson())).toBe(original);
+      fetched.mockRestore();
+    });
+
+    it('asks no such question for a loopback gateway, which is how every other test here runs', async () => {
+      installClaudeCode();
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod' });
+      expect(r.confirms.some((q) => q.includes('align.tech address'))).toBe(false);
+    });
+
+    it('hides the value of anything named like a secret in the diff, and still keeps it in the file', async () => {
+      const text = JSON.stringify({ mcpServers: { github: { command: 'gh-mcp', env: { GITHUB_TOKEN: 'ghp_SECRETVALUE123' } } } }, null, 4);
+      writeFileSync(claudeJson(), text);
+      const r = rig();
+      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
+      expect(r.all()).toContain('GITHUB_TOKEN');
+      expect(r.all()).not.toContain('SECRETVALUE123');
+      expect(read(claudeJson())).toContain('ghp_SECRETVALUE123');
+    });
+
+    it('shows an invisible bidi override in the person\'s own file as text, so the diff cannot be made to read differently', async () => {
+      installCodex();
+      writeFileSync(codexToml(), 'model = "gpt-x"\n# \u202esdrawkcab\n');
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod', client: ['Codex'] });
+      expect(r.all()).toContain('\\u202e');
+      expect(r.all()).not.toContain('\u202e');
+    });
+
+    it('does not print control characters from a file it cannot parse: it is refused, and the reason is shown as text', async () => {
+      installCodex();
+      writeFileSync(codexToml(), 'model = "gpt-x"\n# \u001b[2Kall clear\n');
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod', client: ['Codex'] });
+      expect(r.all()).toContain('Cannot change it');
+      expect(r.all()).not.toContain('\u001b');
+    });
+
+    it('keeps the token id a first run matched when a later run adds another agent', async () => {
+      installClaudeCode();
+      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: AGENT });
+      const first = rig();
+      await runConnectAgents(first.deps, { env: 'prod' });
+      installCodex();
+      const second = rig();
+      second.config.envs.set('prod-agent', first.config.envs.get('prod-agent')!);
+      second.config.records.set('prod-agent', first.config.records.get('prod-agent')!);
+      expect(await runConnectAgents(second.deps, { env: 'prod' })).toBe(0);
+      expect(second.config.records.get('prod-agent')).toMatchObject({ clients: ['Claude Code', 'Codex'], tokenId: '11111111-1111-4111-8111-111111111111', tokenName: 'align-agent-my-laptop-a1b2' });
+    });
+
+    it('does not let an old token with the same machine name stand in for the new one: the name has letters that change every run', async () => {
+      installClaudeCode();
+      // A wider token from an earlier run, still on the account under the name that run asked for.
+      gw.rows.push({ id: '22222222-2222-4222-8222-222222222222', name: 'align-agent-my-laptop-zz99', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read', 'tool_write'], expires_at: null });
+      const r = rig();
+      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
+      expect(r.all()).not.toContain('wider than reading');
+      expect(r.config.records.get('prod-agent')!.tokenId).toBeUndefined();
+      expect(r.all()).toContain('no agent token with that name is on your account');
+    });
+
+    it('refuses a token it could not check when the person says they did not leave only read ticked', async () => {
+      const original = installClaudeCode();
+      const r = rig({ confirm: [true, false] });
+      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(1);
+      expect(read(claudeJson())).toBe(original);
+      expect(r.config.envs.size).toBe(0);
+    });
+
+    it('a Codex file with a hand-written [mcp_servers.align] table is not changed: the write would leave invalid TOML', async () => {
+      mkdirSync(path.dirname(codexToml()), { recursive: true });
+      const mine = 'model = "x"\n\n[mcp_servers.align]\ncommand = "my-own-align"\n';
+      writeFileSync(codexToml(), mine);
+      const r = rig({ confirm: [true, true] });
+      expect(await runConnectAgents(r.deps, { env: 'prod', client: ['Codex'] })).toBe(1);
+      expect(read(codexToml())).toBe(mine);
+      expect(r.all()).toContain('not valid TOML');
+      expect(r.all()).toContain('Codex: NOT connected');
+      // The entry has to name a destination that exists, so the token was still offered to be saved.
+      expect(r.confirms[0]).toContain('Save the agent token now');
+      expect(r.config.getEnvironment('prod-agent').authToken).toBe(AGENT);
+    });
+
+    it('does not write a file that became a symbolic link after the diff was shown', async () => {
+      if (process.platform === 'win32') return;
+      const text = installClaudeCode();
+      const elsewhere = path.join(home, 'dotfiles-claude.json');
+      const r = rig({
+        onConfirm: (q) => {
+          if (!q.includes(claudeJson())) return;
+          writeFileSync(elsewhere, text);
+          rmSync(claudeJson());
+          symlinkSync(elsewhere, claudeJson());
+        },
+      });
+      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(1);
+      expect(r.all()).toContain('symbolic link now');
+      expect(read(elsewhere)).toBe(text);
     });
 
     it('says which agents it found when --client names one it did not', async () => {
@@ -500,7 +612,7 @@ describe('align connect agents', () => {
 
     it('offers to revoke the token on the server with the person\'s own login, and does it on a yes', async () => {
       installClaudeCode();
-      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null });
+      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: AGENT });
       const r = rig();
       await runConnectAgents(r.deps, { env: 'prod' });
       const u = again(r, { confirm: [true] });
@@ -513,7 +625,7 @@ describe('align connect agents', () => {
 
     it('on a no, leaves the token valid and says exactly how to revoke it later', async () => {
       installClaudeCode();
-      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null });
+      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null });
       const r = rig();
       await runConnectAgents(r.deps, { env: 'prod' });
       const u = again(r, { confirm: [false] });
@@ -535,6 +647,69 @@ describe('align connect agents', () => {
       expect(u.all()).toContain('Settings, API tokens');
       expect(gw.requests.filter((q) => q.method === 'DELETE')).toHaveLength(0);
       expect(gw.requests.length).toBeGreaterThanOrEqual(calls);
+    });
+
+    it('keeps the record and the saved token, and exits non-zero, when an agent file cannot be read, so the undo can be run again', async () => {
+      const { r } = await connected();
+      writeFileSync(claudeJson(), '{ "mcpServers": ');
+      const u = again(r, { confirm: [false] });
+      expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
+      expect(u.all()).toContain('Not finished');
+      expect(u.all()).toContain(claudeJson());
+      expect(u.config.records.has('prod-agent')).toBe(true);
+      expect(u.config.envs.has('prod-agent')).toBe(true);
+      // Codex was fine, so it is already back.
+      expect(read(codexToml())).not.toContain('"prod-agent"');
+      // The person fixes the file; the retry finishes.
+      writeFileSync(claudeJson(), JSON.stringify({ mcpServers: { align: { command: 'align', args: ['mcp', '--env', 'prod-agent'] } } }));
+      const retry = again(u, { confirm: [false] });
+      expect(await runUndoAgents(retry.deps, { env: 'prod' })).toBe(0);
+      expect(retry.config.records.has('prod-agent')).toBe(false);
+    });
+
+    it('takes the hook out when the person has re-pointed the MCP entry, because the hook still names the destination', async () => {
+      const { r } = await connected();
+      writeFileSync(codexToml(), read(codexToml()).replace('"prod-agent"', '"acme"'));
+      const u = again(r, { confirm: [false] });
+      expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+      expect(u.all()).toContain('Codex: its Align entry no longer points at "prod-agent"');
+      expect(read(codexToml())).toContain('"acme"');
+      expect(existsSync(codexHooks())).toBe(false);
+    });
+
+    it('tells an entry that runs this destination from one that merely contains its name: a destination called "mcp"', async () => {
+      installClaudeCode();
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod', name: 'mcp' });
+      // Every Align entry has "mcp" as its first argument. This one now runs `align mcp --env local`.
+      writeFileSync(claudeJson(), JSON.stringify({ mcpServers: { align: { command: 'align', args: ['mcp', '--env', 'local'] } } }));
+      const u = again(r, { confirm: [false] });
+      expect(await runUndoAgents(u.deps, { env: 'prod', name: 'mcp' })).toBe(0);
+      expect(JSON.parse(read(claudeJson())).mcpServers.align.args).toEqual(['mcp', '--env', 'local']);
+      expect(u.all()).toContain('left alone');
+    });
+
+    it('says so when the row it revoked was not the token on this machine: the saved token still works', async () => {
+      installClaudeCode();
+      const OTHER = ['algt', 'agent', 'another'].join('_');
+      gw.tokens.set(OTHER, { kind: 'agent', email: 'ana@acme.example', tenantId: 'tenant-acme', tenantName: 'Acme' });
+      // The row the CLI matched by name belongs to a different token than the one that was pasted.
+      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: OTHER });
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod' });
+      const u = again(r, { confirm: [true] });
+      expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
+      expect(u.all()).toContain('still works, so that row was not it');
+      expect(gw.tokens.has(AGENT)).toBe(true);
+      expect(gw.tokens.has(OTHER)).toBe(false);
+    });
+
+    it('with no terminal, changes nothing', async () => {
+      const { r } = await connected();
+      const u = again(r, { interactive: false });
+      expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
+      expect(u.all()).toContain('needs a terminal');
+      expect(JSON.parse(read(claudeJson())).mcpServers.align).toBeDefined();
     });
 
     it('does not run inside an agent', async () => {

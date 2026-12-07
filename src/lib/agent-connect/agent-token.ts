@@ -10,6 +10,27 @@ import { visible } from '../share/visible.js';
  */
 
 const TIMEOUT_MS = 10_000;
+/** The shared gateway client has no timeout of its own, so each call it makes is raced against this. */
+const CLIENT_DEADLINE_MS = 15_000;
+const TIMED_OUT = Symbol('timed out');
+
+async function bounded<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clock = new Promise<typeof TIMED_OUT>((resolve) => { timer = setTimeout(() => resolve(TIMED_OUT), ms); timer.unref?.(); });
+  try {
+    return await Promise.race([work, clock]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const waited = (ms: number): string => (ms >= 1000 ? `${Math.round(ms / 1000)} seconds` : `${ms} ms`);
+
+/** `verifyToken` with a deadline: a server that accepts the connection and never answers ends in a refusal, not a hang. */
+export async function verifyBounded(gatewayUrl: string, token: string, ms: number = CLIENT_DEADLINE_MS): Promise<VerifiedIdentity | string> {
+  const r = await bounded(verifyToken(gatewayUrl, token), ms);
+  return r === TIMED_OUT ? `did not answer within ${waited(ms)} (${visible(new URL(gatewayUrl).host)}).` : r;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type AgentTokenCheck =
@@ -21,6 +42,8 @@ export interface CheckAgentTokenInput {
   token: string;
   /** Who the CLI's own login for this environment is, when it has one. The agent token must be that person's, in that tenant. */
   own: { email: string; tenantId: string } | null;
+  /** How long each call through the shared client may take. Default 15 s. */
+  deadlineMs?: number;
 }
 
 type Probe = 'agent' | 'person' | 'unclear';
@@ -50,7 +73,8 @@ async function probe(gatewayUrl: string, token: string): Promise<Probe | { faile
 
 export async function checkAgentToken(input: CheckAgentTokenInput): Promise<AgentTokenCheck> {
   const { gatewayUrl, token, own } = input;
-  const who = await verifyToken(gatewayUrl, token);
+  const deadline = input.deadlineMs ?? CLIENT_DEADLINE_MS;
+  const who = await verifyBounded(gatewayUrl, token, deadline);
   if (typeof who === 'string') return { ok: false, reason: `The server ${who}` };
 
   if (own !== null) {
@@ -76,7 +100,8 @@ export async function checkAgentToken(input: CheckAgentTokenInput): Promise<Agen
 
   // The same read an agent's align_ask makes (POST /decisions/smart-search). A read, so it changes nothing.
   try {
-    const found = await createGatewayClient({ gatewayUrl, authToken: token, tenantId: null, mode: 'auth' }).searchDecisions('what decisions have been made', 1);
+    const found = await bounded(createGatewayClient({ gatewayUrl, authToken: token, tenantId: null, mode: 'auth' }).searchDecisions('what decisions have been made', 1), deadline);
+    if (found === TIMED_OUT) return { ok: false, reason: `The token was accepted, but a read-only search with it did not answer within ${waited(deadline)}. It was not saved.` };
     return { ok: true, identity: who, visibleCount: Array.isArray(found?.results) ? found.results.length : 0 };
   } catch (e) {
     return { ok: false, reason: `The token was accepted, but a read-only search with it failed (${visible(String((e as Error).message).slice(0, 120))}). It was not saved.` };

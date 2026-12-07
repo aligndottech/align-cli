@@ -53,10 +53,10 @@ describe('align connect agents (command wiring)', () => {
     expect(process.exitCode).toBeUndefined();
   });
 
-  it('--undo on a machine that never connected says there is nothing to undo, and exits 0', async () => {
+  it('--undo needs a terminal, so under the test runner it refuses and says why (the terminal path is connect-agents-pty.test.ts)', async () => {
     await run(['--undo']);
-    expect(out.join('\n')).toContain('Nothing to undo');
-    expect(process.exitCode).toBeUndefined();
+    expect(out.join('\n')).toContain('needs a terminal');
+    expect(process.exitCode).toBe(1);
   });
 
   it('a name that is not an environment stops with the list of real ones and exit code 2', async () => {

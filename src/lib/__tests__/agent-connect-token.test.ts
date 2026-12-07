@@ -100,6 +100,16 @@ describe('checkAgentToken', () => {
     gw = await startFakeGateway();
   });
 
+  it('ends in a refusal, not a hang, when the server accepts the connection and never answers', async () => {
+    gw.hangMe = true;
+    const started = Date.now();
+    const r = await checkAgentToken({ gatewayUrl: gw.url, token: AGENT, own: null, deadlineMs: 150 });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toContain('did not answer within 150 ms');
+    expect(Date.now() - started).toBeLessThan(2_000);
+    gw.hangMe = false;
+  });
+
   it('never puts the token in any reason it returns', async () => {
     for (const [token, setup] of [
       [PERSON, () => undefined],
