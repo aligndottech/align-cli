@@ -649,6 +649,17 @@ describe('align connect agents', () => {
       expect(r.config.records.get('prod-agent')!.clients).toEqual(['Copilot CLI']);
     });
 
+    it('makes the record BEFORE the first agent file is written, so a stop half way leaves something for undo and the login guard to find', async () => {
+      installClaudeCode();
+      const r = rig();
+      const atFirstRecord: string[] = [];
+      const original = r.config.setAgentConnect;
+      r.config.setAgentConnect = (name, rec) => { atFirstRecord.push(read(claudeJson())); original(name, rec); };
+      await runConnectAgents(r.deps, { env: 'prod' });
+      expect(atFirstRecord.length).toBeGreaterThanOrEqual(2);
+      expect(atFirstRecord[0]).not.toContain('prod-agent');
+    });
+
     it('saves the exact files it wrote, by agent', async () => {
       installClaudeCode();
       installCodex();
@@ -868,7 +879,7 @@ describe('align connect agents', () => {
 
     it('leaves an entry alone when a different program takes the same --env argument', async () => {
       const { r } = await connected();
-      writeFileSync(claudeJson(), JSON.stringify({ mcpServers: { align: { command: 'some-other-mcp', args: ['--env', 'prod-agent'] } } }));
+      writeFileSync(claudeJson(), JSON.stringify({ mcpServers: { align: { command: 'some-other-mcp', args: ['mcp', '--env', 'prod-agent'] } } }));
       const u = again(r, { confirm: [false] });
       await runUndoAgents(u.deps, { env: 'prod' });
       expect(JSON.parse(read(claudeJson())).mcpServers.align.command).toBe('some-other-mcp');
