@@ -732,15 +732,20 @@ describe('align connect agents', () => {
 
     it('sends the login only to the server the record was made for', async () => {
       installClaudeCode();
-      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: AGENT });
       const r = rig();
       await runConnectAgents(r.deps, { env: 'prod' });
-      const u = again(r, { yes: true } as never);
-      u.config.records.set('prod-agent', { ...u.config.records.get('prod-agent')!, gatewayUrl: 'https://somewhere-else.example' });
-      const before = gw.requests.length;
-      await runUndoAgents(u.deps, { env: 'prod', yes: true });
-      expect(gw.requests.slice(before).filter((q) => q.method === 'DELETE')).toHaveLength(0);
-      expect(gw.requests.slice(before).every((q) => q.authorization !== `Bearer ${PERSON}`)).toBe(true);
+      // The record now names a different, reachable server: it must never be sent the person's login.
+      const other = await startFakeGateway();
+      other.tokens.set(PERSON, { kind: 'human', email: 'ana@acme.example', tenantId: 'tenant-acme', tenantName: 'Acme' });
+      try {
+        const u = again(r);
+        u.config.records.set('prod-agent', { ...u.config.records.get('prod-agent')!, gatewayUrl: other.url, tokenId: '11111111-1111-4111-8111-111111111111', tokenName: 'x' });
+        await runUndoAgents(u.deps, { env: 'prod', yes: true });
+        expect(other.requests.filter((q) => q.authorization === `Bearer ${PERSON}`)).toHaveLength(0);
+        expect(other.requests.filter((q) => q.method === 'DELETE')).toHaveLength(0);
+      } finally {
+        await other.close();
+      }
     });
 
     it('says so when the row it revoked was not the token on this machine: the saved token still works', async () => {
