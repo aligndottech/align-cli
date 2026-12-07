@@ -71,7 +71,22 @@ async function probe(gatewayUrl: string, token: string): Promise<Probe | { faile
   return body?.error === 'forbidden' && typeof body.message === 'string' && /agent token/i.test(body.message) ? 'agent' : 'unclear';
 }
 
+/**
+ * A self-hosted gateway chooses the text of its own errors, and the shared client copies it into the message. A server that echoes the
+ * credential back must not get it printed: every occurrence of the token (and of the person's own login) is replaced before a reason is shown.
+ */
+function scrubbed(r: AgentTokenCheck, secrets: Array<string | null | undefined>): AgentTokenCheck {
+  if (r.ok) return r;
+  let reason = r.reason;
+  for (const s of secrets) if (s && s.length >= 4) reason = reason.split(s).join('[token]');
+  return { ok: false, reason };
+}
+
 export async function checkAgentToken(input: CheckAgentTokenInput): Promise<AgentTokenCheck> {
+  return scrubbed(await checkAgentTokenRaw(input), [input.token]);
+}
+
+async function checkAgentTokenRaw(input: CheckAgentTokenInput): Promise<AgentTokenCheck> {
   const { gatewayUrl, token, own } = input;
   const deadline = input.deadlineMs ?? CLIENT_DEADLINE_MS;
   const who = await verifyBounded(gatewayUrl, token, deadline);

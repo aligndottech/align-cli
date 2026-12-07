@@ -39,7 +39,7 @@ export function tokenInstructions(a: { appUrl: string; appUrlGuessed: boolean; g
 }
 
 /** The exact steps for an agent Align cannot, or was not allowed to, write: the file and what goes in it. */
-export function manualBlock(target: EditorTarget, preview: ClientPreview, destination: string): string {
+export function manualBlock(target: EditorTarget, preview: ClientPreview, destination: string, setup: string): string {
   if (!preview.ok) return `${target.name}: could not build the entry (${preview.reason}).`;
   const lines = [`${target.name}`];
   for (const file of preview.files) {
@@ -47,7 +47,7 @@ export function manualBlock(target: EditorTarget, preview: ClientPreview, destin
     lines.push(`  In ${file.path} ${file.before === null ? '(create it)' : '(merge into it; keep everything else)'}:`);
     lines.push(...file.after.trimEnd().split('\n').map((l) => `    ${l}`));
   }
-  lines.push(`  The entry runs \`align mcp --env ${destination}\`, so that destination has to exist: run align connect agents once to create it.`);
+  lines.push(`  The entry runs \`align mcp --env ${destination}\`, so that destination has to exist: run \`${setup}\` to create it.`);
   lines.push(`  ${capabilityLine(target)}`);
   return lines.join('\n');
 }

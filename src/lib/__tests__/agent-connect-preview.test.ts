@@ -189,6 +189,14 @@ describe('previewClient: what the real writer would do, shown without doing it',
     if (!out.ok) expect(out.reason).toContain('"mcpServers" is not an object');
   });
 
+  it('refuses a hook file whose root is an array: the writer would serialise it back as [] and install nothing', () => {
+    const copilot = client('Copilot CLI');
+    put(copilot.hooks!.path, '[]');
+    const out = previewClient(copilot, 'prod-agent');
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.reason).toContain('hooks object');
+  });
+
   it('can preview against an empty file, for the manual instructions of an agent that is not installed', () => {
     const zed = client('Zed');
     const out = previewClient(zed, 'prod-agent', { emptyBefore: true });

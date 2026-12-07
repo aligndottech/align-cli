@@ -50,7 +50,7 @@ interface Rig {
   all: () => string;
 }
 
-function rig(over: { suffix?: string; gatewayUrl?: string; now?: Date; interactive?: boolean; loggedIn?: boolean; env?: Record<string, string | undefined>; wrapped?: boolean; confirm?: boolean[]; secret?: Array<string | null>; onConfirm?: (q: string) => void } = {}): Rig {
+function rig(over: { deadlineMs?: number; suffix?: string; gatewayUrl?: string; now?: Date; interactive?: boolean; loggedIn?: boolean; env?: Record<string, string | undefined>; wrapped?: boolean; confirm?: boolean[]; secret?: Array<string | null>; onConfirm?: (q: string) => void } = {}): Rig {
   const config = fakeConfig(over.gatewayUrl ?? gw.url, over.loggedIn ?? true);
   const lines: string[] = [];
   const confirms: string[] = [];
@@ -67,6 +67,7 @@ function rig(over: { suffix?: string; gatewayUrl?: string; now?: Date; interacti
     secret: async (q) => { secrets.push(q); return answers.secret.length > 0 ? answers.secret.shift()! : null; },
     now: () => over.now ?? new Date('2026-12-07T12:00:00Z'),
     suffix: () => over.suffix ?? 'a1b2',
+    ...(over.deadlineMs === undefined ? {} : { deadlineMs: over.deadlineMs }),
   };
   return { deps, config, lines, confirms, secrets, answers, all: () => lines.join('\n') };
 }
@@ -187,11 +188,14 @@ describe('align connect agents', () => {
     });
 
     it('with no supported agent on the machine, prints the manual entries and exits cleanly', async () => {
-      const r = rig();
+      const r = rig({ confirm: [false] });
       expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
       expect(r.all()).toContain('No supported agent was found');
       expect(r.all()).toContain('mcpServers');
+      // The printed entries name a destination that does not exist yet, so it is offered; a no saves nothing.
+      expect(r.confirms[0]).toContain('Save the agent token now');
       expect(r.secrets).toHaveLength(0);
+      expect(r.config.envs.size).toBe(0);
     });
   });
 
@@ -393,6 +397,8 @@ describe('align connect agents', () => {
       if (os.userInfo().uid === 0) return; // root writes through 0444
       expect(code).toBe(1);
       expect(r.all()).toContain('not written');
+      // The record was made before the write, so a login guard or an undo started from a half-written agent finds it.
+      expect(r.config.records.get('prod-agent')).toMatchObject({ env: 'prod', clients: [] });
     });
 
     it('is idempotent: a second run changes no file, asks for no token, and keeps the record as it was', async () => {
@@ -581,6 +587,79 @@ describe('align connect agents', () => {
       expect(read(elsewhere)).toBe(text);
     });
 
+    it('offers to save the destination when every agent already carries the entry but no destination exists', async () => {
+      writeFileSync(claudeJson(), JSON.stringify({ mcpServers: { align: { command: 'align', args: ['mcp', '--env', 'prod-agent'] } } }, null, 2));
+      const r = rig();
+      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
+      expect(r.confirms[0]).toContain('Save the agent token now');
+      expect(r.config.getEnvironment('prod-agent').authToken).toBe(AGENT);
+    });
+
+    it('the manual instructions name the env and name this run was given, so the command creates the destination the entry uses', async () => {
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod', name: 'work-agent', print: true });
+      expect(r.all()).toContain('align connect agents --env prod --name work-agent');
+      expect(r.all()).not.toContain('run align connect agents once');
+    });
+
+    it('a diff is on screen before the question about its file is asked', async () => {
+      installClaudeCode();
+      let seen = '';
+      const r = rig({ onConfirm: (q) => { if (q.includes(claudeJson())) seen = r.all(); } });
+      await runConnectAgents(r.deps, { env: 'prod' });
+      expect(seen).toContain('+        "prod-agent"');
+    });
+
+    it('a new token replaces the old reference: logging out of the destination and connecting again keeps no stale token id', async () => {
+      installClaudeCode();
+      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: AGENT });
+      const first = rig();
+      await runConnectAgents(first.deps, { env: 'prod' });
+      // Logged out of the destination: entry and record stay, the token is gone. The person pastes a different token, unknown to the list.
+      const NEW = ['algt', 'agent', 'replacement'].join('_');
+      gw.tokens.set(NEW, { kind: 'agent', email: 'ana@acme.example', tenantId: 'tenant-acme', tenantName: 'Acme' });
+      const second = rig({ secret: [NEW], suffix: 'zz99', confirm: [true] });
+      second.config.envs.set('prod-agent', { ...first.config.envs.get('prod-agent')!, authToken: null });
+      second.config.records.set('prod-agent', first.config.records.get('prod-agent')!);
+      expect(await runConnectAgents(second.deps, { env: 'prod' })).toBe(0);
+      expect(second.config.getEnvironment('prod-agent').authToken).toBe(NEW);
+      expect(second.config.records.get('prod-agent')!.tokenId).toBeUndefined();
+    });
+
+    it('does not print the token back when a gateway echoes it in an error', async () => {
+      installClaudeCode();
+      gw.searchStatus = 500;
+      gw.searchError = `rejected credential ${AGENT}`;
+      const r = rig();
+      expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(1);
+      expect(r.all()).toContain('read-only search with it failed');
+      expect(r.all()).not.toContain(AGENT);
+    });
+
+    it('records an agent whose MCP file was written and whose hook file could not be, so undo can take the entry back out', async () => {
+      if (process.platform === 'win32' || os.userInfo().uid === 0) return;
+      const copilot = path.join(home, '.copilot');
+      mkdirSync(path.join(copilot, 'hooks'), { recursive: true });
+      const r = rig({ onConfirm: (q) => { if (q.includes('mcp-config.json')) chmodSync(path.join(copilot, 'hooks'), 0o555); } });
+      const code = await runConnectAgents(r.deps, { env: 'prod', client: ['Copilot CLI'] });
+      chmodSync(path.join(copilot, 'hooks'), 0o755);
+      expect(code).toBe(1);
+      expect(read(path.join(copilot, 'mcp-config.json'))).toContain('prod-agent');
+      expect(r.all()).toContain('its MCP entry was written and its hook was not');
+      expect(r.config.records.get('prod-agent')!.clients).toEqual(['Copilot CLI']);
+    });
+
+    it('saves the exact files it wrote, by agent', async () => {
+      installClaudeCode();
+      installCodex();
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod' });
+      expect(r.config.records.get('prod-agent')!.paths).toEqual({
+        'Claude Code': { config: claudeJson() },
+        Codex: { config: codexToml(), hooks: codexHooks() },
+      });
+    });
+
     it('says which agents it found when --client names one it did not', async () => {
       installClaudeCode();
       const r = rig();
@@ -759,6 +838,9 @@ describe('align connect agents', () => {
       const u = again(r, { confirm: [true] });
       expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
       expect(u.all()).toContain('still works, so that row was not it');
+      // Kept on this machine, so the person can retry: the live token is not dropped before it is known to be dead.
+      expect(u.config.envs.has('prod-agent')).toBe(true);
+      expect(u.config.records.has('prod-agent')).toBe(true);
       expect(gw.tokens.has(AGENT)).toBe(true);
       expect(gw.tokens.has(OTHER)).toBe(false);
     });
@@ -769,6 +851,76 @@ describe('align connect agents', () => {
       expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
       expect(u.all()).toContain('needs a terminal');
       expect(JSON.parse(read(claudeJson())).mcpServers.align).toBeDefined();
+    });
+
+    it('undoes the files that were written, not whatever path the agent name resolves to today', async () => {
+      const { r } = await connected();
+      const moved = path.join(home, 'elsewhere.json');
+      writeFileSync(moved, read(claudeJson()));
+      rmSync(claudeJson());
+      const u = again(r, { confirm: [false] });
+      const rec = u.config.records.get('prod-agent')!;
+      u.config.records.set('prod-agent', { ...rec, paths: { ...rec.paths!, 'Claude Code': { config: moved } } });
+      expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+      expect(JSON.parse(read(moved)).mcpServers.align).toBeUndefined();
+      expect(JSON.parse(read(moved)).mcpServers.other).toBeDefined();
+    });
+
+    it('leaves an entry alone when a different program takes the same --env argument', async () => {
+      const { r } = await connected();
+      writeFileSync(claudeJson(), JSON.stringify({ mcpServers: { align: { command: 'some-other-mcp', args: ['--env', 'prod-agent'] } } }));
+      const u = again(r, { confirm: [false] });
+      await runUndoAgents(u.deps, { env: 'prod' });
+      expect(JSON.parse(read(claudeJson())).mcpServers.align.command).toBe('some-other-mcp');
+      expect(u.all()).toContain('left alone');
+    });
+
+    it('keeps the hook file when it holds an Align hook that names another destination, and removes the entry', async () => {
+      const { r } = await connected();
+      writeFileSync(codexHooks(), read(codexHooks()).replace('--env prod-agent', '--env prod-agent-extra'));
+      const u = again(r, { confirm: [false] });
+      expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+      expect(read(codexToml())).not.toContain('"prod-agent"');
+      expect(read(codexHooks())).toContain('--env prod-agent-extra');
+      expect(u.all()).toContain('names another destination');
+    });
+
+    it('does not take a hook out of the hook file when only a longer destination name starts with this one (no MCP entry left)', async () => {
+      const { r } = await connected();
+      writeFileSync(codexToml(), 'model = "x"\n');
+      writeFileSync(codexHooks(), read(codexHooks()).replaceAll('--env prod-agent', '--env prod-agent-extra'));
+      const u = again(r, { confirm: [false] });
+      await runUndoAgents(u.deps, { env: 'prod' });
+      expect(read(codexHooks())).toContain('prod-agent-extra');
+    });
+
+    it('keeps the record when a recorded file cannot be read at all (not "absent"): a directory where the file was', async () => {
+      const { r } = await connected();
+      rmSync(claudeJson());
+      mkdirSync(claudeJson());
+      const u = again(r, { confirm: [false] });
+      expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
+      expect(u.all()).toContain('Not finished');
+      expect(u.config.records.has('prod-agent')).toBe(true);
+    });
+
+    it('names the env in the undo command it prints, even for prod', async () => {
+      const { r } = await connected();
+      expect(r.all()).toContain('Undo: align connect agents --undo --env prod');
+    });
+
+    it('reports an unanswered check as unresolved: exit 1, nothing dropped locally, and how to check again', async () => {
+      installClaudeCode();
+      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: AGENT });
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod' });
+      gw.hangMe = true;
+      const u = again(r, { deadlineMs: 150 });
+      expect(await runUndoAgents(u.deps, { env: 'prod', yes: true })).toBe(1);
+      expect(u.all()).toContain('Could not tell whether the saved token still works');
+      expect(u.all()).toContain('align connect agents --undo --env prod');
+      expect(u.config.envs.has('prod-agent')).toBe(true);
+      gw.hangMe = false;
     });
 
     it('does not run inside an agent', async () => {

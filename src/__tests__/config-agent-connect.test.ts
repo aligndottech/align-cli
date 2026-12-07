@@ -45,7 +45,10 @@ describe('agent connect record (align connect agents --undo reads it)', () => {
 
   it('holds no secret: the record has a token id and name at most, never a token', () => {
     const c = createConfigStore();
+    c.saveTeamDestination('prod-agent', { gatewayUrl: 'https://api.acme.example', appUrl: 'https://app.acme.example', authToken: ['algt', 'dummy', 'secret'].join('_'), tenantId: 't1' });
     c.setAgentConnect('prod-agent', { ...REC, tokenId: '11111111-1111-4111-8111-111111111111', tokenName: 'align-agent-laptop' });
     expect(Object.keys(c.getAgentConnect('prod-agent')!).sort()).toEqual(['clients', 'connectedAt', 'env', 'gatewayUrl', 'tokenId', 'tokenName']);
+    expect(JSON.stringify(c.getAgentConnect('prod-agent'))).not.toContain('dummy');
+    expect(c.getEnvironment('prod-agent').authToken).toBe(['algt', 'dummy', 'secret'].join('_'));
   });
 });

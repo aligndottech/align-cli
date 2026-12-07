@@ -85,8 +85,8 @@ export function previewClient(target: EditorTarget, envArg: string | undefined, 
     }
     // The writer can report success and still leave a file that does not mean what the diff says: a hand-written
     // `[mcp_servers.align]` table beside Align's block is invalid TOML, and a servers key that is not an object loses the entry.
-    const problem = entryProblem(scratchTarget, readIfThere(scratchPaths[0]!));
-    if (problem) return { ok: false, reason: `${real[0]!} would not hold a working Align entry after this change: ${problem}.` };
+    const problem = entryProblem(scratchTarget, readIfThere(scratchPaths[0]!)) ?? (scratchTarget.hooks ? hookProblem(readIfThere(scratchPaths[1]!)) : null);
+    if (problem) return { ok: false, reason: `${real[0]!} would not hold a working Align setup after this change: ${problem}.` };
     const files: FilePreview[] = real.map((file, i) => {
       const after = existsSync(scratchPaths[i]!) ? readFileSync(scratchPaths[i]!, 'utf8') : null;
       const diff = after === null ? null : unifiedDiff(file, before[i] ?? null, after);
@@ -113,6 +113,17 @@ function entryProblem(target: EditorTarget, text: string | null | Error): string
     return target.format === 'codex'
       ? `it is not valid TOML (${(err as Error).message.split('\n')[0]}). An [mcp_servers.align] table written by hand, outside Align's markers, causes this: remove it or convert it by hand`
       : 'it is not valid JSON';
+  }
+}
+
+/** The hook file the writer produced must be a JSON object: the writer adds keys to an array and serialises it back as `[]`, installing nothing. */
+function hookProblem(text: string | null | Error): string | null {
+  if (text === null || text instanceof Error) return 'the hook file was not written';
+  try {
+    const root = JSON.parse(text) as unknown;
+    return typeof root === 'object' && root !== null && !Array.isArray(root) && typeof (root as { hooks?: unknown }).hooks === 'object' ? null : 'its hook file does not hold a hooks object';
+  } catch {
+    return 'its hook file is not valid JSON';
   }
 }
 

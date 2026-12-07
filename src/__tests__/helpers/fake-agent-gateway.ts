@@ -44,6 +44,8 @@ export interface FakeGateway {
   agentProbeOverride: { status: number; body: unknown } | null;
   /** Answer /auth/me with a body that is not an Align answer. */
   meBody: unknown | null;
+  /** The `error` text of a failed search. Default 'boom'. */
+  searchError: string;
   /** Answer the search with this body instead of `{ results: [] }`. */
   searchBody: unknown | null;
   /** Accept the connection on /auth/me and never answer, like a stalled server. */
@@ -69,6 +71,7 @@ export async function startFakeGateway(): Promise<FakeGateway> {
     meBody: null,
     hangMe: false,
     searchBody: null,
+    searchError: 'boom',
     close: () => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
   };
   const server: Server = createServer(async (req, res) => {
@@ -110,7 +113,7 @@ export async function startFakeGateway(): Promise<FakeGateway> {
       }
     }
     if (req.method === 'POST' && path === '/decisions/smart-search') {
-      return gw.searchStatus === 200 ? send(200, gw.searchBody ?? { results: [] }) : send(gw.searchStatus, { error: 'boom' });
+      return gw.searchStatus === 200 ? send(200, gw.searchBody ?? { results: [] }) : send(gw.searchStatus, { error: gw.searchError });
     }
     return send(404, { error: 'not_found' });
   });

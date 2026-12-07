@@ -47,6 +47,8 @@ export interface AgentConnectRecord {
   /** The agent token's id on the server when it could be matched by name, else absent. Never the token. */
   tokenId?: string;
   tokenName?: string;
+  /** The exact files written, by agent name, so undo works on those paths even if an XDG variable has changed since. */
+  paths?: Record<string, { config: string; hooks?: string }>;
   connectedAt: string;
 }
 

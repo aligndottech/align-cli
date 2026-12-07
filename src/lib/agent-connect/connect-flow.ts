@@ -8,6 +8,7 @@ import { resolveAppUrl } from '../env-resolver.js';
 import { detectEditors, type EditorTarget, jsonTopKey, removeMcpConfig, writeMcpConfig } from '../mcp-setup.js';
 import { visible } from '../share/visible.js';
 import { removeUserHooks } from '../user-hooks.js';
+import type { AgentConnectRecord } from '../config.js';
 import { capabilityConcern, checkAgentToken, findOwnAgentToken, revokeOwnToken, verifyBounded } from './agent-token.js';
 import { capabilityLine, manualBlock, tokenInstructions, tokenNameFor } from './messages.js';
 import { pathIsLinked, previewClient } from './preview.js';
@@ -41,6 +42,8 @@ export interface ConnectAgentsDeps {
   /** One hidden line, or null when cancelled. Only called on a terminal. */
   secret(question: string): Promise<string | null>;
   now(): Date;
+  /** How long the server gets to answer the checks. Default 15 s. */
+  deadlineMs?: number;
   /** A few letters that are new on every run, for the token's name. Default: random. */
   suffix?(): string;
 }
@@ -122,7 +125,7 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
 
   if (opts.print) {
     d.out(`Entries for every supported agent, pointing at the destination "${dest}". Nothing is read or written.\n`);
-    for (const t of detectEditors(() => true)) d.out(`${manualBlock(t, previewClient(t, dest, { emptyBefore: true }), dest)}\n`);
+    for (const t of detectEditors(() => true)) d.out(`${manualBlock(t, previewClient(t, dest, { emptyBefore: true }), dest, setupCommand(opts))}\n`);
     return 0;
   }
 
@@ -136,8 +139,10 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
   if (typeof picked === 'string') return refuse(d, picked);
   if (picked.length === 0) {
     d.out('\nNo supported agent was found on this machine. Add the entry by hand:\n');
-    for (const t of detectEditors(() => true)) d.out(`${manualBlock(t, previewClient(t, dest, { emptyBefore: true }), dest)}\n`);
-    return 0;
+    for (const t of detectEditors(() => true)) d.out(`${manualBlock(t, previewClient(t, dest, { emptyBefore: true }), dest, setupCommand(opts))}\n`);
+    if (opts.dryRun || existing !== null || !(await d.confirm('Save the agent token now, so those entries work once you add them?'))) return 0;
+    const made = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: false });
+    return typeof made === 'number' ? made : 0;
   }
 
   // 1. Look and show. Nothing is written in this step.
@@ -150,7 +155,7 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
     d.out(`  ${capabilityLine(target)}`);
     if (!preview.ok) {
       manual.push(target.name);
-      d.out(`  Cannot change it: ${visible(preview.reason)}\n${manualBlock(target, previewClient(target, dest, { emptyBefore: true }), dest)}`);
+      d.out(`  Cannot change it: ${visible(preview.reason)}\n${manualBlock(target, previewClient(target, dest, { emptyBefore: true }), dest, setupCommand(opts))}`);
       continue;
     }
     for (const file of preview.keptEditedHooks) d.out(`  ${file} holds an Align hook you edited. It is left as you wrote it.`);
@@ -169,10 +174,6 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
     d.out('\nNothing was written (--dry-run).');
     return 0;
   }
-  if (todo.length === 0 && manual.length === 0 && existing === null) {
-    d.out('\nNothing to write.');
-    return 0;
-  }
 
   // 2. Ask. A yes here is to the files listed, per agent.
   const approved: typeof todo = [];
@@ -186,23 +187,40 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
     return 0;
   }
   // Only entries to add by hand: the destination they name still has to exist, so offer to make it.
-  if (todo.length === 0 && manual.length > 0 && existing === null) {
-    if (!(await d.confirm('Save the agent token now, so the entries above work once you add them?'))) return refuse(d, 'No agent was connected.');
+  if (todo.length === 0 && existing === null) {
+    const what = manual.length > 0 ? 'so the entries above work once you add them' : 'so the agents that already carry the entry work';
+    if (!(await d.confirm(`Save the agent token now, ${what}?`))) return refuse(d, 'No agent was connected.');
   }
 
   // 3. The credential. Checked BEFORE any agent file is written.
   const cred = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: existing !== null });
   if (typeof cred === 'number') return cred;
 
+  // The record exists BEFORE the first agent file is written: a login guard and an undo that start from a file already pointing at
+  // the destination must find it, even if this process stops half way. Replaced below with the final list.
+  const keepRef = cred.fresh ? (cred.tokenRef ?? {}) : (cred.tokenRef ?? (existing?.tokenId ? { tokenId: existing.tokenId, ...(existing.tokenName ? { tokenName: existing.tokenName } : {}) } : {}));
+  const record = (clients: string[], paths: NonNullable<AgentConnectRecord['paths']>) => d.config.setAgentConnect(dest, {
+    env: opts.env,
+    gatewayUrl,
+    clients,
+    ...keepRef,
+    paths,
+    connectedAt: (existing && !cred.fresh && clients.length === existing.clients.length ? existing.connectedAt : d.now().toISOString()),
+  });
+  const pathsOf = (t: EditorTarget): { config: string; hooks?: string } => ({ config: t.configPath, ...(t.hooks ? { hooks: t.hooks.path } : {}) });
+  const knownPaths: NonNullable<AgentConnectRecord['paths']> = { ...(existing?.paths ?? {}) };
+  if (existing === null || cred.fresh) record(existing?.clients ?? [], knownPaths);
+
   // 4. Write, each file only if it is still what was shown.
   const written: string[] = [];
+  const partial: string[] = [];
   for (const { target, files } of approved) {
     const linked = files.find((f) => pathIsLinked(f.path));
     if (linked) {
       d.out(`${target.name}: ${linked.path} is, or sits inside, a symbolic link now, so it was left alone.`);
       continue;
     }
-    const drifted = files.find((f) => readOrNull(f.path) !== f.before);
+    const drifted = files.find((f) => !holds(f.path, f.before));
     if (drifted) {
       d.out(`${target.name}: ${drifted.path} changed since it was shown, so it was left alone. Run the command again.`);
       continue;
@@ -211,24 +229,22 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
       writeMcpConfig(target, dest);
     } catch (e) {
       d.out(`${target.name}: not written (${visible(String((e as Error).message).slice(0, 200))}).`);
+      // The MCP file is written before the hook file. If only the first landed, the agent already points at this destination, so undo must know.
+      if (entryState(target, dest) === 'ours') {
+        partial.push(target.name);
+        knownPaths[target.name] = pathsOf(target);
+        d.out(`${target.name}: its MCP entry was written and its hook was not. Undo takes the entry back out.`);
+      }
       continue;
     }
-    const mismatch = files.find((f) => readOrNull(f.path) !== f.after);
+    const mismatch = files.find((f) => !holds(f.path, f.after));
     if (mismatch) d.out(`${target.name}: written, but ${mismatch.path} does not match what was shown. Check it.`);
-    else written.push(target.name);
+    else { written.push(target.name); knownPaths[target.name] = pathsOf(target); }
   }
 
   // An idempotent re-run (nothing written, record already there) leaves the record, and its date, as it was.
-  // A re-run that adds an agent keeps the token id the first run matched: this run did not look it up again.
-  if (written.length > 0 || existing === null) {
-    const keep = cred.tokenRef ?? (existing?.tokenId ? { tokenId: existing.tokenId, ...(existing.tokenName ? { tokenName: existing.tokenName } : {}) } : {});
-    d.config.setAgentConnect(dest, {
-      env: opts.env,
-      gatewayUrl,
-      clients: [...new Set([...(existing?.clients ?? []), ...written])],
-      ...keep,
-      connectedAt: d.now().toISOString(),
-    });
+  if (written.length > 0 || partial.length > 0 || existing === null || cred.fresh) {
+    record([...new Set([...(existing?.clients ?? []), ...written, ...partial])], knownPaths);
   }
 
   d.out(`\nVerified: a read-only search with the agent token returned ${cred.visibleCount} decision${cred.visibleCount === 1 ? '' : 's'} visible to it (${cred.tenantName}).`);
@@ -239,7 +255,12 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
   return written.length === approved.length && manual.length === 0 ? 0 : 1;
 }
 
-interface Credential { visibleCount: number; tenantName: string; tokenRef?: { tokenId?: string; tokenName?: string } }
+/** The command that makes the destination a printed entry names, with the same env and name this run was given. */
+function setupCommand(o: { env: EnvName; name?: string }): string {
+  return `align connect agents --env ${o.env}${o.name ? ` --name ${o.name}` : ''}`;
+}
+
+interface Credential { /** A token saved by this run, not one reused from an earlier run. */ fresh?: boolean; visibleCount: number; tenantName: string; tokenRef?: { tokenId?: string; tokenName?: string } }
 
 const WHY_UNCHECKED = {
   none: 'no agent token with that name is on your account',
@@ -331,14 +352,21 @@ async function ensureCredential(
     tenantId: checked.identity.tenantId,
     orgNameClaimed: tenantName,
   }, d.now());
-  return { visibleCount: checked.visibleCount, tenantName, ...(tokenRef ? { tokenRef } : {}) };
+  return { fresh: true, visibleCount: checked.visibleCount, tenantName, ...(tokenRef ? { tokenRef } : {}) };
 }
 
+/** Does the file hold exactly this text (null: not there)? A file that cannot be read holds nothing we can vouch for. */
+function holds(file: string, want: string | null): boolean {
+  try { return readOrNull(file) === want; } catch { return false; }
+}
+
+/** null only for a file that is not there. Any other failure (permissions, a directory) throws, so it is never read as "absent". */
 function readOrNull(file: string): string | null {
   try {
     return readFileSync(file, 'utf8');
-  } catch {
-    return null;
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ENOENT') return null;
+    throw e;
   }
 }
 
@@ -352,17 +380,24 @@ export interface UndoOptions {
 
 type EntryState = 'ours' | 'foreign' | 'absent' | 'unreadable';
 
-/** Does this entry run `align mcp --env <destination>`? Compared argument by argument, not as text. */
+/**
+ * Does this entry run `align mcp --env <destination>`? The argument list must END with exactly those three, so a different program that
+ * merely takes `--env <destination>` somewhere is not ours. The command may be `align` or the Windows `cmd /c align` wrapper.
+ */
 function runsDestination(entry: unknown, dest: string): boolean {
   if (typeof entry !== 'object' || entry === null) return false;
-  return Object.values(entry).some((v) => Array.isArray(v) && v.some((arg, i) => arg === '--env' && v[i + 1] === dest));
+  const e = entry as Record<string, unknown>;
+  const argv: unknown[] = Array.isArray(e['command']) ? (e['command'] as unknown[]) : [e['command'], ...(Array.isArray(e['args']) ? (e['args'] as unknown[]) : [])];
+  const n = argv.length;
+  if (n < 4 || argv[n - 3] !== 'mcp' || argv[n - 2] !== '--env' || argv[n - 1] !== dest) return false;
+  return argv.slice(0, n - 3).some((x) => x === 'align');
 }
 
 /** What this agent's `align` entry is, as the file stands now. `unreadable` is a file that cannot be parsed, never "not ours". */
 function entryState(target: EditorTarget, dest: string): EntryState {
-  const raw = readOrNull(target.configPath);
-  if (raw === null) return 'absent';
   try {
+    const raw = readOrNull(target.configPath);
+    if (raw === null) return 'absent';
     const entry = target.format === 'codex'
       ? (parseToml(raw) as { mcp_servers?: Record<string, unknown> }).mcp_servers?.['align']
       : ((JSON.parse(raw) as Record<string, Record<string, unknown> | undefined>)[jsonTopKey(target.format)])?.['align'];
@@ -373,7 +408,20 @@ function entryState(target: EditorTarget, dest: string): EntryState {
   }
 }
 
-const envPart = (o: { env: EnvName }): string => (o.env === 'prod' ? '' : ` --env ${o.env}`);
+// Always names the env: a person whose default env is another one would otherwise undo the wrong destination.
+/**
+ * May the hook file be taken out for this destination? Every Align hook command in it must name exactly this destination. A hook the person
+ * re-pointed (`prod-agent-extra`) or a destination shared with another connection keeps the file as it is. null: no Align hook there.
+ */
+function hooksOnlyForDest(file: string, dest: string): boolean | null {
+  const text = readOrNull(file);
+  if (text === null) return null;
+  const cmds = [...text.matchAll(/align check --advisory --format \w+(?: --env ([^\s"]+))?/g)];
+  if (cmds.length === 0) return null;
+  return cmds.every((m) => m[1] === dest);
+}
+
+const envPart = (o: { env: EnvName | string }): string => ` --env ${o.env}`;
 
 /** Take back exactly what `connect agents` did, for this destination. Safe to run twice. */
 export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Promise<number> {
@@ -393,26 +441,36 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
   const all = detectEditors(() => true);
   let unfinished = 0;
   for (const name of record.clients) {
-    const target = all.find((t) => t.name === name);
-    if (!target) continue;
-    const state = entryState(target, dest);
+    const base = all.find((t) => t.name === name);
+    if (!base) continue;
+    // The paths written at connect time win over today's: an XDG variable or a moved home must not send undo to a different file.
+    const saved = record.paths?.[name];
+    const target: EditorTarget = saved
+      ? { ...base, configPath: saved.config, ...(base.hooks ? { hooks: { ...base.hooks, path: saved.hooks ?? base.hooks.path } } : {}) }
+      : base;
     try {
+      const state = entryState(target, dest);
+      const hookState = target.hooks ? hooksOnlyForDest(target.hooks.path, dest) : null;
       if (state === 'unreadable') {
         unfinished++;
         d.out(`${name}: ${target.configPath} cannot be read as ${target.format === 'codex' ? 'TOML' : 'JSON'}, so its Align entry was not removed. Fix the file or delete the "align" entry by hand, then run this again.`);
       } else if (state === 'ours') {
-        removeMcpConfig(target);
+        // The shared remover takes a whole Align hook group out whatever it names. Only let it if every Align hook here names this destination.
+        const { hooks: _drop, ...noHooks } = target;
+        const withHook: EditorTarget = target.hooks && hookState === false ? noHooks : target;
+        removeMcpConfig(withHook);
         // The remover's yes/no also counts a hook it took out, and leaves a Codex table whose marker line was deleted by hand. Look again.
         if (entryState(target, dest) === 'ours') {
           unfinished++;
           d.out(`${name}: its Align entry in ${target.configPath} is still there (it is not inside Align's markers, so it could not be removed safely). Delete the "align" entry by hand, then run this again.`);
         } else {
-          d.out(`${name}: removed the Align entry${target.hooks ? ' and hook' : ''} from ${[target.configPath, target.hooks?.path].filter(Boolean).join(' and ')}`);
+          d.out(`${name}: removed the Align entry${withHook.hooks ? ' and hook' : ''} from ${[target.configPath, withHook.hooks?.path].filter(Boolean).join(' and ')}`);
+          if (target.hooks && hookState === false) d.out(`${name}: ${target.hooks.path} was left as it is: it holds an Align hook that names another destination.`);
         }
       } else {
         d.out(state === 'foreign' ? `${name}: its Align entry no longer points at "${dest}", so it was left alone.` : `${name}: no Align entry to remove.`);
-        // The hook is a separate file that names the destination too. It goes when it still names this one.
-        if (target.hooks && (readOrNull(target.hooks.path) ?? '').includes(`--env ${dest}`) && removeUserHooks(target.hooks)) {
+        // The hook is a separate file that names the destination too. It goes only when every Align hook in it names this one.
+        if (target.hooks && hookState === true && removeUserHooks(target.hooks)) {
           d.out(`${name}: removed its Align hook from ${target.hooks.path}, which still named "${dest}".`);
         }
       }
@@ -426,12 +484,12 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
     return 1;
   }
 
-  // Held in memory past the delete, to check below that a revoke reached THIS token and not another that shares a name.
-  let savedToken: string | null = null;
-  try { savedToken = d.config.getEnvironment(dest as EnvName).authToken; } catch { savedToken = null; }
-  d.config.clear(dest as EnvName);
-  d.config.clearAgentConnect(dest);
-  d.out(`Removed the saved agent token for "${dest}" from this machine.`);
+  const savedToken = (() => { try { return d.config.getEnvironment(dest as EnvName).authToken; } catch { return null; } })();
+  const clearLocal = () => {
+    d.config.clear(dest as EnvName);
+    d.config.clearAgentConnect(dest);
+    d.out(`Removed the saved agent token for "${dest}" from this machine.`);
+  };
 
   // The server still holds the token until it is revoked. The person's own login (never the agent's) does that.
   let ownToken: string | null = null;
@@ -441,22 +499,35 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
     ownToken = ownEnv.gatewayUrl.replace(/\/+$/, '') === record.gatewayUrl ? ownEnv.authToken : null;
   } catch { ownToken = null; }
   const id = opts.revoke ?? record.tokenId;
+  const undoCmd = `align connect agents --undo${envPart(record)}${opts.name ? ` --name ${opts.name}` : ''}`;
   if (ownToken && id) {
     const label = record.tokenName && id === record.tokenId ? `"${visible(record.tokenName)}" (${id})` : id;
     if (opts.yes === true || await d.confirm(`Also revoke the agent token ${label} on ${record.gatewayUrl}?`)) {
       const r = await revokeOwnToken({ gatewayUrl: record.gatewayUrl, ownToken, id });
       d.out(r.ok ? `Revoked ${label} on ${record.gatewayUrl}.` : r.reason === 'not_found' ? `${label} is already gone from ${record.gatewayUrl}.` : `Could not revoke it (${r.reason}). Do it in Settings, API tokens.`);
-      if (r.ok || r.reason === 'not_found') {
-        // The row was matched by name. If the token that was on this machine still works, the row was a different token's.
-        if (savedToken && typeof await verifyBounded(record.gatewayUrl, savedToken) !== 'string') {
-          d.out(`The token that was saved on this machine still works, so that row was not it. Revoke it in Settings, API tokens${record.tokenName ? `: the one you made for this run, not "${visible(record.tokenName)}"` : ''}.`);
+      if (!r.ok && r.reason !== 'not_found') {
+        d.out(`The saved token is kept on this machine. Run this again, or revoke it in Settings, API tokens.`);
+        return 1;
+      }
+      // The row was matched by name, which is not an identity. Ask the server whether the token that is saved here still works BEFORE it is
+      // dropped locally: if it does, or the answer is unknown, the row was another token's and this machine still holds the live one.
+      if (savedToken) {
+        const probe = await verifyBounded(record.gatewayUrl, savedToken, d.deadlineMs);
+        if (typeof probe !== 'string') {
+          d.out(`The token saved on this machine still works, so that row was not it. It is kept here so you can retry. Revoke it in Settings, API tokens${record.tokenName ? `: the one you made for this run, not "${visible(record.tokenName)}"` : ''}.`);
+          return 1;
+        }
+        if (/did not answer|Cannot reach/i.test(probe)) {
+          d.out(`Could not tell whether the saved token still works (${visible(probe.slice(0, 120))}). It is kept here: run ${undoCmd} again to check, or revoke it in Settings, API tokens.`);
           return 1;
         }
       }
-      return r.ok || r.reason === 'not_found' ? 0 : 1;
+      clearLocal();
+      return 0;
     }
   }
-  d.out(`The token is still valid on ${record.gatewayUrl} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}${ownToken ? `, or: align connect agents --undo${envPart(opts)}${opts.name ? ` --name ${opts.name}` : ''} --revoke ${id ?? '<token id>'}` : ''}.`);
+  clearLocal();
+  d.out(`The token is still valid on ${record.gatewayUrl} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}${ownToken ? `, or: ${undoCmd} --revoke ${id ?? '<token id>'}` : ''}.`);
   return 0;
 }
 
