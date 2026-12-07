@@ -231,6 +231,7 @@ Want a hand setting it up? I do free 30-minute calls: https://calendly.com/tom-a
 | [MCP server](docs/mcp.md) | Editor config, the tools your agent gets |
 | [Configuration](docs/configuration.md) | AI providers, env vars, auth, self-hosting |
 | [Join your team's graph](docs/join-your-team.md) | `align join`, hosted and self-hosted |
+| [Connect your agents](docs/connect-agents.md) | `align connect agents`: a diff first, an agent token, and an undo |
 | [Choosing an access path](docs/access-capability.md) | API, CLI JSON or MCP, and why |
 | [All commands](docs/commands.md) | Full reference |
 

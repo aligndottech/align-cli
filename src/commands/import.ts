@@ -12,6 +12,7 @@ import { resolveAppUrl } from '../lib/env-resolver.js';
 import { renderTable } from '../lib/table.js';
 import { registerImportGitCommand } from './import/git.js';
 import { registerImportDocsCommand } from './import/docs.js';
+import { registerConnectAgentsCommand } from './connect-agents-cmd.js';
 import { registerImportGitHubCommand } from './import/github.js';
 import { registerImportGitLabCommand } from './import/gitlab.js';
 import { registerImportLinearCommand } from './import/linear.js';
@@ -271,7 +272,9 @@ export function registerImportCommand(program: Command): void {
     .option('--approve', 'Auto-approve all suggestions when scan completes')
     // preAction, not preSubcommand: Commander handles a child's --help before preAction runs, so
     // `align connect docs --help` works before setup. It also runs before connect's own action.
-    .hook('preAction', (thisCommand) => {
+    .hook('preAction', (thisCommand, actionCommand) => {
+      // `connect agents` has no import to run, and with no login of its own it asks the person to confirm the tenant instead.
+      if (actionCommand.name() === 'agents') return;
       refuseUnlessSetUp(thisCommand.opts<ConnectGroupOpts>().env);
     })
     .hook('preSubcommand', (thisCommand, subcommand) => {
@@ -448,6 +451,7 @@ export function registerImportCommand(program: Command): void {
   registerImportListCommands(importCmd);
   registerImportGitCommand(importCmd);
   registerImportDocsCommand(importCmd);
+  registerConnectAgentsCommand(importCmd);
   registerImportGitHubCommand(importCmd);
   registerImportGitLabCommand(importCmd);
   registerImportLinearCommand(importCmd);

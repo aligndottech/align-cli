@@ -31,6 +31,8 @@ align connect git             Import local git commit history (no auth required)
                               flags: --limit --since --from --to --branch --approve --env
 align connect docs            Import ADRs and RFCs, decision logs, CLAUDE.md/AGENTS.md, tenets and architecture docs, and the rules in README, CONTRIBUTING and the changelog (no auth required)
                               flags: --limit --approve --docs-path --env
+align connect agents          Connect the coding agents on this machine to your Align server with a read-only agent token: shows each diff first, --undo takes it back (a terminal only)
+                              flags: --env --name --client --yes --dry-run --print --undo --revoke
 align connect github          Import your GitHub PRs and issues
                               flags: --token --personal --limit --since --repo --all --approve --env
 align connect gitlab          Import your GitLab merge requests

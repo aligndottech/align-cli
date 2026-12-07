@@ -98,7 +98,8 @@ export function alignServerEntry(
   }
 }
 
-function jsonTopKey(format: McpFormat): string {
+/** The top-level key each JSON format keeps its servers under. */
+export function jsonTopKey(format: McpFormat): string {
   switch (format) {
     case 'vscode':
       return 'servers';
@@ -117,7 +118,13 @@ function vscodeUserDir(home: string): string {
   return path.join(home, '.config', 'Code', 'User');
 }
 
-export function detectEditors(): EditorTarget[] {
+/**
+ * Every agent whose config align can write, with the file each one reads. `exists` is the
+ * probe for "is this agent installed here": `align connect agents --print` passes a probe that
+ * says yes to everything, so the manual fallback lists every supported agent from THIS table
+ * instead of a second copy of the paths that could drift from it.
+ */
+export function detectEditors(exists: (p: string) => boolean = existsSync): EditorTarget[] {
   const home = os.homedir();
   const found: EditorTarget[] = [];
 
@@ -130,7 +137,7 @@ export function detectEditors(): EditorTarget[] {
   } else {
     claudeDesktopDir = path.join(home, '.config', 'Claude');
   }
-  if (existsSync(claudeDesktopDir)) {
+  if (exists(claudeDesktopDir)) {
     found.push({
       name: 'Claude Desktop',
       configPath: path.join(claudeDesktopDir, 'claude_desktop_config.json'),
@@ -139,12 +146,12 @@ export function detectEditors(): EditorTarget[] {
   }
 
   // Claude Code (global ~/.claude.json)
-  if (existsSync(path.join(home, '.claude.json'))) {
+  if (exists(path.join(home, '.claude.json'))) {
     found.push({ name: 'Claude Code', configPath: path.join(home, '.claude.json'), format: 'mcpServers' });
   }
 
   // Cursor (~/.cursor/mcp.json). Hooks: ~/.cursor/hooks.json, Cursor 1.7+.
-  if (existsSync(path.join(home, '.cursor'))) {
+  if (exists(path.join(home, '.cursor'))) {
     found.push({
       name: 'Cursor',
       configPath: path.join(home, '.cursor', 'mcp.json'),
@@ -154,7 +161,7 @@ export function detectEditors(): EditorTarget[] {
   }
 
   // Windsurf (~/.codeium/windsurf/mcp_config.json)
-  if (existsSync(path.join(home, '.codeium', 'windsurf'))) {
+  if (exists(path.join(home, '.codeium', 'windsurf'))) {
     found.push({
       name: 'Windsurf',
       configPath: path.join(home, '.codeium', 'windsurf', 'mcp_config.json'),
@@ -164,17 +171,17 @@ export function detectEditors(): EditorTarget[] {
 
   // VS Code (Copilot) - user-profile mcp.json, top-level `servers`, entry needs type:stdio
   const vscodeDir = vscodeUserDir(home);
-  if (existsSync(vscodeDir)) {
+  if (exists(vscodeDir)) {
     found.push({ name: 'VS Code', configPath: path.join(vscodeDir, 'mcp.json'), format: 'vscode' });
   }
 
   // Zed (~/.config/zed/settings.json, `context_servers`)
-  if (existsSync(path.join(home, '.config', 'zed'))) {
+  if (exists(path.join(home, '.config', 'zed'))) {
     found.push({ name: 'Zed', configPath: path.join(home, '.config', 'zed', 'settings.json'), format: 'zed' });
   }
 
   // OpenAI Codex CLI (~/.codex/config.toml). Hooks: ~/.codex/hooks.json.
-  if (existsSync(path.join(home, '.codex'))) {
+  if (exists(path.join(home, '.codex'))) {
     found.push({
       name: 'Codex',
       configPath: path.join(home, '.codex', 'config.toml'),
@@ -185,7 +192,7 @@ export function detectEditors(): EditorTarget[] {
 
   // GitHub Copilot CLI (~/.copilot/mcp-config.json). Hooks: one file of ours under
   // ~/.copilot/hooks/, which Copilot loads alongside any others there.
-  if (existsSync(path.join(home, '.copilot'))) {
+  if (exists(path.join(home, '.copilot'))) {
     found.push({
       name: 'Copilot CLI',
       configPath: path.join(home, '.copilot', 'mcp-config.json'),
@@ -200,7 +207,7 @@ export function detectEditors(): EditorTarget[] {
   // half: it covers every project on the machine, and it never rewrites another host's config.
   const piAgentDir = process.env['PI_CODING_AGENT_DIR'];
   const piRoot = piAgentDir ?? path.join(home, '.pi');
-  if (existsSync(piRoot)) {
+  if (exists(piRoot)) {
     found.push({
       name: 'pi',
       configPath: path.join(piAgentDir ?? path.join(home, '.pi', 'agent'), 'mcp.json'),
@@ -209,7 +216,7 @@ export function detectEditors(): EditorTarget[] {
   }
 
   // Gemini CLI (~/.gemini/settings.json, `mcpServers`)
-  if (existsSync(path.join(home, '.gemini'))) {
+  if (exists(path.join(home, '.gemini'))) {
     found.push({ name: 'Gemini CLI', configPath: path.join(home, '.gemini', 'settings.json'), format: 'mcpServers' });
   }
 
@@ -219,7 +226,7 @@ export function detectEditors(): EditorTarget[] {
   // instead is fine: OpenCode merges every config it finds, so our file simply sits beside it.
   const xdgConfig = process.env['XDG_CONFIG_HOME'];
   const openCodeDir = path.join(xdgConfig && path.isAbsolute(xdgConfig) ? xdgConfig : path.join(home, '.config'), 'opencode');
-  if (existsSync(openCodeDir)) {
+  if (exists(openCodeDir)) {
     found.push({ name: 'OpenCode', configPath: path.join(openCodeDir, 'opencode.json'), format: 'opencode' });
   }
 

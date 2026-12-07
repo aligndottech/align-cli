@@ -20,6 +20,14 @@ export function registerLoginCommands(program: Command): void {
       const envName = resolveEnv(opts.env);
       const env = config.getEnvironment(envName);
 
+      // A destination `align connect agents` made holds an AGENT token, and every agent wired to it runs on that token. A login would
+      // replace it with the person's own, and those agents would then act as them, with their role.
+      if (config.getAgentConnect(envName)) {
+        console.error(chalk.red(`"${envName}" holds the agent token that align connect agents saved. A login would replace it with yours, and every agent wired to it would then act as you. Run: align connect agents --undo${envName === 'prod' ? '' : ` --name ${envName}`}`));
+        process.exit(1);
+        return;
+      }
+
       if (opts.token && env.kind === 'team') {
         const r = await saveTeamToken(env, envName, opts.token, config, {
           wrapped: (process.env['ALIGN_WRAPPED'] ?? '') !== '',
@@ -67,7 +75,9 @@ export function registerLoginCommands(program: Command): void {
       const envName = resolveEnv(opts.env);
       const env = config.getEnvironment(envName);
       if (!env.authToken && env.mode !== 'demo') {
-        console.log(chalk.yellow(`Not logged in to ${envName}. Run: align login --env ${envName}`));
+        // An agent destination refuses `align login`; what fixes it is a new agent token, through connect agents.
+        const agentFix = config.getAgentConnect(envName) ? `Run: align connect agents --env ${config.getAgentConnect(envName)!.env} --name ${envName}  (it asks for a new agent token), or undo it with --undo.` : `Run: align login --env ${envName}`;
+        console.log(chalk.yellow(`Not logged in to ${envName}. ${agentFix}`));
         process.exit(1);
       }
       try {

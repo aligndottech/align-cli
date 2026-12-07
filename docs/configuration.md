@@ -200,6 +200,7 @@ align search "auth" --env local   # one-off override on any command
 | `ALIGN_TOKEN_STORE` | `file` keeps local connector tokens in `config.json` instead of the OS credential store, without the fallback notice |
 | `ALIGN_ENV` | Default environment (`prod`, `preview`, `local`) |
 | `ALIGN_GATEWAY_URL` | Override gateway URL (self-hosted) |
+| `ALIGN_AGENT_TOKEN` | The agent token `align connect agents` should save, instead of asking you to paste it. A terminal is still needed. [Connect your agents](connect-agents.md#the-agent-token) |
 | `ALIGN_TENANT_ID` | Override tenant ID (self-hosted / CI). Against `preview` or `prod` it needs `ALIGN_TOKEN` set too: a tenant on its own authenticates nothing, and the CLI refuses rather than sending it |
 | `ALIGN_TELEMETRY` | Set it to anything other than `1`/`true`/`yes`/`on` to send no usage events at all (empty counts as unset, so leaves them on). `DO_NOT_TRACK=1` does the same. Local mode also sends anonymous usage counts by default, after a one-time notice in a terminal. [Telemetry](telemetry.md) lists every event and field |
 | `ALIGN_DEBUG` | Set to any value to print the full stack trace when the CLI crashes with an unexpected error |
