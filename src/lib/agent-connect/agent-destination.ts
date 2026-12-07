@@ -38,7 +38,12 @@ export function joinRefusalForAgentName(config: Records, name: string): string |
 
 /** Why `align mcp` will not start on this destination, or null. */
 export function mcpRefusalForSwappedToken(config: Records, name: string, heldToken: string | null | undefined): string | null {
+  const record = config.getAgentConnect(name);
+  if (record === null || !heldToken) return null;
+  const redo = `align connect agents --env ${record.env}${name === `${record.env}-agent` ? '' : ` --name ${name}`}`;
+  // No fingerprint means a record from before they were kept: it cannot say whether this is the agent token, so the agents are not
+  // started on it. Connecting again checks the token with the server and writes the fingerprint.
+  if (record.tokenSha256 === undefined) return `"${name}" was made by align connect agents before it kept a fingerprint of the agent token, so Align cannot tell this token from a person's (no fingerprint). Nothing was started. Run: ${redo}`;
   if (!agentTokenSwapped(config, name, heldToken)) return null;
-  const record = config.getAgentConnect(name)!;
   return `"${name}" was made for agents by align connect agents, but the token it holds now is not the one that was saved then (align join --replace, or a hand edit of the config). An agent would run as whoever that token belongs to. Nothing was started. Run: align connect agents --undo --env ${record.env}${name === `${record.env}-agent` ? '' : ` --name ${name}`}`;
 }

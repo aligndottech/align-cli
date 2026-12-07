@@ -154,6 +154,10 @@ export async function runJoin(deps: JoinDeps, input: JoinInput): Promise<JoinRes
     deps.out(`\n  Heads up: the invite said "${claimed}" but you are signed in to "${tenantName}". Both come from ${gwHost}, so neither proves who runs it.`);
   }
 
+  // The browser step can take minutes. A connect that finished meanwhile made this name an agent destination, and it is not overwritten.
+  const madeMeanwhile = joinRefusalForAgentName(deps.config, name);
+  if (madeMeanwhile) return refuseLate(madeMeanwhile, { host: gwHost, ...(received.expiresAt ? { expiresAt: received.expiresAt } : {}) });
+
   deps.config.saveTeamDestination(name, {
     gatewayUrl: link.gatewayUrl,
     appUrl: peekApp,

@@ -647,4 +647,18 @@ describe('runJoin: a name that align connect agents made holds an agent token', 
     expect(r.ok).toBe(true);
     expect(h.config.getEnvironment('acme-agent' as never).authToken).toBe(AGENT_TOKEN);
   });
+
+  it('checks again after the browser step: an agent destination made while it waited is not overwritten', async () => {
+    installFakeGateway();
+    const h = makeHarness({ typed: TYPED });
+    const wait = h.deps.waitForCallback;
+    h.deps.waitForCallback = async (o) => {
+      seed(h);
+      return wait(o);
+    };
+    const r = await runJoin(h.deps, { link: linkFor(), name: 'acme-agent' });
+    expect(r.ok).toBe(false);
+    expect(h.config.getEnvironment('acme-agent' as never).authToken).toBe(AGENT_TOKEN);
+    expect(h.out.join('\n')).toContain('holds the agent token');
+  });
 });

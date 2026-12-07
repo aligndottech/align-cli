@@ -737,16 +737,29 @@ describe('align connect agents', () => {
     describe('a destination whose token is no longer the one connect saved', () => {
       const swap = (r: Rig) => r.config.envs.set('prod-agent', { ...r.config.envs.get('prod-agent')!, authToken: PERSON });
 
-      it('takes the agent wiring out, keeps the destination and the person\'s token in it, and drops only the record', async () => {
+      it('takes the agent wiring out, keeps the destination and the person\'s token in it, KEEPS the record so align mcp still refuses the name, and exits 1', async () => {
         const { r, claudeBefore } = await connected();
         swap(r);
         const u = again(r, { confirm: [false] });
-        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
         expect(JSON.parse(read(claudeJson()))).toEqual(JSON.parse(claudeBefore));
         expect(u.config.envs.get('prod-agent')?.authToken).toBe(PERSON);
-        expect(u.config.records.has('prod-agent')).toBe(false);
+        const rec = u.config.records.get('prod-agent')!;
+        expect(rec.tokenSha256).toBe(tokenFingerprint(AGENT));
+        expect(rec.clients).toEqual([]);
         expect(u.all()).toContain('holds a different token from the one connect agents saved');
-        expect(u.all()).toContain('was left as it is');
+        expect(u.all()).toContain('Delete or rename');
+      });
+
+      it('once the person has removed that destination by hand, the next undo finishes and drops the record', async () => {
+        const { r } = await connected();
+        swap(r);
+        const first = again(r, { confirm: [false] });
+        await runUndoAgents(first.deps, { env: 'prod' });
+        first.config.envs.delete('prod-agent');
+        const second = again(first, { confirm: [false] });
+        expect(await runUndoAgents(second.deps, { env: 'prod' })).toBe(0);
+        expect(second.config.records.has('prod-agent')).toBe(false);
       });
 
       it('does not offer the saved-token probe or clear anything even when the person says yes to revoking', async () => {
@@ -755,7 +768,7 @@ describe('align connect agents', () => {
         r.config.records.set('prod-agent', { ...r.config.records.get('prod-agent')!, tokenId: '22222222-2222-4222-8222-222222222222' });
         swap(r);
         const u = again(r, { confirm: [true] });
-        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(0);
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
         expect(u.config.envs.get('prod-agent')?.authToken).toBe(PERSON);
         expect(u.all()).not.toContain('still works, so that row was not it');
       });

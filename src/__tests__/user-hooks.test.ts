@@ -494,4 +494,27 @@ describe('removeUserHooks - a Codex group the person added a command to', () => 
     removeUserHooks(t);
     expect(readJson('other-group.json').hooks.PreToolUse).toEqual([theirs]);
   });
+
+  it('keeps a handler of theirs that only MENTIONS our command (a wrapper, a log line), as the session path does', () => {
+    const t = target('codex', 'mentions.json');
+    writeUserHooks(t);
+    const cfg = readJson('mentions.json');
+    const wrapper = { type: 'command', command: 'tee -a /tmp/x.log # wraps align check --advisory output', timeout: 5 };
+    const echoing = { type: 'command', command: 'echo "align check --advisory is on"', timeout: 5 };
+    cfg.hooks.PreToolUse[0].hooks.push(wrapper, echoing);
+    writeFileSync(t.path, JSON.stringify(cfg));
+    expect(removeUserHooks(t)).toBe(true);
+    expect(readJson('mentions.json').hooks.PreToolUse[0].hooks).toEqual([wrapper, echoing]);
+  });
+
+  it('still takes out our handler with an --env, and the Copilot guard form', () => {
+    const t = target('codex', 'env.json');
+    writeUserHooks(t, 'acme');
+    expect(removeUserHooks(t)).toBe(true);
+    expect(existsSync(t.path)).toBe(false);
+    const c = target('copilot', 'c.json');
+    writeUserHooks(c, 'acme');
+    expect(removeUserHooks(c)).toBe(true);
+    expect(existsSync(c.path)).toBe(false);
+  });
 });

@@ -803,8 +803,8 @@ Claude Code config (~/.claude.json or workspace .mcp.json):
       // otherwise the agent's very first call 401s. A logged-in user is never redirected.
       // A machine with nothing set up serves the local graph too, not an anonymous cloud gateway.
       const { name: resolvedEnv, env } = resolveMcpEnvironment(opts.env, config);
-      // A destination `align connect agents` made must still hold the agent token it saved. Anything else (align join --replace, a hand
-      // edit, ALIGN_TOKEN) would run the agents as a person. stderr only: stdout is the protocol channel.
+      // A destination `align connect agents` made must still hold the agent token it saved. Anything else (a hand
+      // edit, or a login that reached the name) would run the agents as a person. stderr only: stdout is the protocol channel.
       const swapped = mcpRefusalForSwappedToken(config, resolvedEnv, env.authToken);
       if (swapped !== null) {
         process.stderr.write(`${swapped}\n`);

@@ -45,6 +45,14 @@ describe('the refusal texts', () => {
     expect(mcpRefusalForSwappedToken(store(record()), 'prod-agent', PERSON)).toContain('not the one that was saved');
     expect(mcpRefusalForSwappedToken(store(record()), 'prod-agent', AGENT)).toBeNull();
   });
+  it('mcp: a record with no fingerprint cannot vouch for the token, so it refuses and says to connect again (records only exist on builds from main)', () => {
+    const { tokenSha256: _gone, ...legacy } = record();
+    const t = mcpRefusalForSwappedToken(store(legacy), 'prod-agent', AGENT)!;
+    expect(t).toContain('align connect agents --env prod');
+    expect(t).toContain('no fingerprint');
+    expect(mcpRefusalForSwappedToken(store(legacy), 'prod-agent', null)).toBeNull();
+    expect(mcpRefusalForSwappedToken(store(null), 'acme', PERSON)).toBeNull();
+  });
 });
 
 describe('align mcp on a destination whose token was swapped', () => {

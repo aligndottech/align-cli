@@ -491,13 +491,15 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
   // somebody's own login: it is never cleared or probed here. The agent wiring is already out, so only the record goes, and the
   // name is the person's again.
   const swapped = agentTokenSwapped(d.config, dest, heldNow);
-  const savedToken = swapped ? null : heldNow;
+  if (swapped) {
+    // The wiring is out, but an agent entry undo did not know about (one added by hand, or an agent connect left alone) may still name
+    // this destination. The record is what makes align mcp refuse the name, so it stays until the person has dealt with the token.
+    d.config.setAgentConnect(dest, { ...record, clients: [] });
+    d.out(`\n"${dest}" holds a different token from the one connect agents saved, so it was left as it is on this machine. Delete or rename that destination in your Align config file yourself, then run this again: the record stays so that no agent can start on that token meanwhile. The agent token itself is still valid on ${record.gatewayUrl} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}.`);
+    return 1;
+  }
+  const savedToken = heldNow;
   const clearLocal = () => {
-    if (swapped) {
-      d.config.clearAgentConnect(dest);
-      d.out(`"${dest}" holds a different token from the one connect agents saved, so it was left as it is on this machine. Only the agent record was removed; the name is yours again.`);
-      return;
-    }
     d.config.clear(dest as EnvName);
     d.config.clearAgentConnect(dest);
     d.out(`Removed the saved agent token for "${dest}" from this machine.`);
