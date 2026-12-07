@@ -446,6 +446,36 @@ describe('align connect agents', () => {
       expect(second.config.records.get('prod-agent')).toEqual({ ...legacy, tokenSha256: tokenFingerprint(AGENT) });
     });
 
+    describe('a record from before fingerprints, on a machine where no agent is detected', () => {
+      const legacyRig = (held: string) => {
+        const r = rig({ now: new Date('2026-12-08T09:00:00Z') });
+        r.config.envs.set('prod-agent', { kind: 'team', mode: 'auth', gatewayUrl: gw.url, appUrl: gw.url, authToken: held, tenantId: 'tenant-acme' });
+        r.config.records.set('prod-agent', { env: 'prod', gatewayUrl: gw.url, clients: [], connectedAt: '2026-12-07T12:00:00.000Z' });
+        return r;
+      };
+
+      it('re-checks the saved agent token and writes the fingerprint, so the refusal align mcp printed can end', async () => {
+        const r = legacyRig(AGENT);
+        expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(0);
+        expect(r.config.records.get('prod-agent')?.tokenSha256).toBe(tokenFingerprint(AGENT));
+        expect(r.config.records.get('prod-agent')?.connectedAt).toBe('2026-12-07T12:00:00.000Z');
+        expect(r.secrets).toHaveLength(0);
+      });
+
+      it('mirror: a person\'s token under the name is refused, and the record stays without a fingerprint', async () => {
+        const r = legacyRig(PERSON);
+        expect(await runConnectAgents(r.deps, { env: 'prod' })).toBe(1);
+        expect(r.config.records.get('prod-agent')?.tokenSha256).toBeUndefined();
+        expect(r.all()).toContain('personal token');
+      });
+
+      it('--dry-run changes nothing', async () => {
+        const r = legacyRig(AGENT);
+        expect(await runConnectAgents(r.deps, { env: 'prod', dryRun: true })).toBe(0);
+        expect(r.config.records.get('prod-agent')?.tokenSha256).toBeUndefined();
+      });
+    });
+
     it('says so, and does not write, when the saved agent token has been revoked since', async () => {
       installClaudeCode();
       const first = rig();

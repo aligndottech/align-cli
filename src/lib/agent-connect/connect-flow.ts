@@ -141,7 +141,17 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
   if (picked.length === 0) {
     d.out('\nNo supported agent was found on this machine. Add the entry by hand:\n');
     for (const t of detectEditors(() => true)) d.out(`${manualBlock(t, previewClient(t, dest, { emptyBefore: true }), dest, setupCommand(opts))}\n`);
-    if (opts.dryRun || existing !== null || !(await d.confirm('Save the agent token now, so those entries work once you add them?'))) return 0;
+    if (opts.dryRun) return 0;
+    if (existing !== null) {
+      // The destination exists already, so nothing is saved. But a record from before fingerprints is refused by align mcp until connect
+      // has re-checked the saved token with the server and written the fingerprint, and this is the path a machine with no detected agent
+      // takes: it must not return before that (a person's token under the name is refused here too).
+      const again = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: true });
+      if (typeof again === 'number') return again;
+      if (existing.tokenSha256 !== again.tokenSha256) d.config.setAgentConnect(dest, { ...existing, tokenSha256: again.tokenSha256 });
+      return 0;
+    }
+    if (!(await d.confirm('Save the agent token now, so those entries work once you add them?'))) return 0;
     const made = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: false });
     return typeof made === 'number' ? made : 0;
   }
