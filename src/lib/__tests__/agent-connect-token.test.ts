@@ -85,6 +85,13 @@ describe('checkAgentToken', () => {
     if (!r.ok) expect(r.reason).toMatch(/read-only/i);
   });
 
+  it('refuses a search that answers 200 with no results list, which is not what a search answers', async () => {
+    gw.searchBody = { hello: 'world' };
+    const r = await checkAgentToken({ gatewayUrl: gw.url, token: AGENT, own: null });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/did not answer the way/i);
+  });
+
   it('refuses a gateway that answers /auth/me with something that is not an Align answer', async () => {
     gw.meBody = { hello: 'world' };
     const r = await checkAgentToken({ gatewayUrl: gw.url, token: AGENT, own: null });

@@ -102,7 +102,9 @@ export async function checkAgentToken(input: CheckAgentTokenInput): Promise<Agen
   try {
     const found = await bounded(createGatewayClient({ gatewayUrl, authToken: token, tenantId: null, mode: 'auth' }).searchDecisions('what decisions have been made', 1), deadline);
     if (found === TIMED_OUT) return { ok: false, reason: `The token was accepted, but a read-only search with it did not answer within ${waited(deadline)}. It was not saved.` };
-    return { ok: true, identity: who, visibleCount: Array.isArray(found?.results) ? found.results.length : 0 };
+    // An answer with no results list is not the answer a search gives, so it is not a pass.
+    if (!Array.isArray(found?.results)) return { ok: false, reason: 'The token was accepted, but the read-only search did not answer the way an Align gateway answers. It was not saved.' };
+    return { ok: true, identity: who, visibleCount: found.results.length };
   } catch (e) {
     return { ok: false, reason: `The token was accepted, but a read-only search with it failed (${visible(String((e as Error).message).slice(0, 120))}). It was not saved.` };
   }

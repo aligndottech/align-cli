@@ -486,6 +486,30 @@ describe('align connect agents', () => {
       expect(r.all()).not.toContain('\u001b');
     });
 
+    it('hides a secret whose value holds an escaped quote, all of it, and a secret under a quoted TOML key', async () => {
+      writeFileSync(claudeJson(), String.raw`{"mcpServers":{"x":{"command":"c","env":{"API_KEY":"abc\"LEAKED-TAIL"}}}}`);
+      installCodex();
+      writeFileSync(codexToml(), 'model = "x"\n"api-token" = "TOMLLEAK123"\n');
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod' });
+      expect(r.all()).toContain('API_KEY');
+      expect(r.all()).not.toContain('LEAKED-TAIL');
+      expect(r.all()).not.toContain('TOMLLEAK123');
+    });
+
+    it('refuses a saved agent destination that names a different server, and sends it nothing', async () => {
+      installClaudeCode();
+      const first = rig();
+      await runConnectAgents(first.deps, { env: 'prod' });
+      const calls = gw.requests.length;
+      const second = rig();
+      second.config.envs.set('prod-agent', { ...first.config.envs.get('prod-agent')!, gatewayUrl: 'https://other.example' });
+      second.config.records.set('prod-agent', first.config.records.get('prod-agent')!);
+      expect(await runConnectAgents(second.deps, { env: 'prod' })).toBe(1);
+      expect(second.all()).toContain('is saved for https://other.example');
+      expect(gw.requests.slice(calls).every((q) => q.authorization !== `Bearer ${AGENT}`)).toBe(true);
+    });
+
     it('keeps the token id a first run matched when a later run adds another agent', async () => {
       installClaudeCode();
       gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: AGENT });
@@ -695,6 +719,28 @@ describe('align connect agents', () => {
       expect(await runUndoAgents(u.deps, { env: 'prod', name: 'mcp' })).toBe(0);
       expect(JSON.parse(read(claudeJson())).mcpServers.align.args).toEqual(['mcp', '--env', 'local']);
       expect(u.all()).toContain('left alone');
+    });
+
+    it('keeps the record when the entry survives the remover (a Codex block whose marker line was deleted by hand)', async () => {
+      const { r } = await connected();
+      writeFileSync(codexToml(), read(codexToml()).replace(/^# >>>.*\n/m, '').replace(/^# <<<.*\n/m, ''));
+      const u = again(r, { confirm: [false] });
+      expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
+      expect(u.all()).toContain('is still there');
+      expect(u.config.records.has('prod-agent')).toBe(true);
+    });
+
+    it('sends the login only to the server the record was made for', async () => {
+      installClaudeCode();
+      gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: AGENT });
+      const r = rig();
+      await runConnectAgents(r.deps, { env: 'prod' });
+      const u = again(r, { yes: true } as never);
+      u.config.records.set('prod-agent', { ...u.config.records.get('prod-agent')!, gatewayUrl: 'https://somewhere-else.example' });
+      const before = gw.requests.length;
+      await runUndoAgents(u.deps, { env: 'prod', yes: true });
+      expect(gw.requests.slice(before).filter((q) => q.method === 'DELETE')).toHaveLength(0);
+      expect(gw.requests.slice(before).every((q) => q.authorization !== `Bearer ${PERSON}`)).toBe(true);
     });
 
     it('says so when the row it revoked was not the token on this machine: the saved token still works', async () => {

@@ -59,6 +59,24 @@ describe('align connect agents (command wiring)', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it('--undo with --dry-run or --print is refused before anything runs: undo changes files and those two promise not to', async () => {
+    for (const flag of ['--dry-run', '--print']) {
+      out = [];
+      process.exitCode = undefined;
+      await run(['--undo', flag]);
+      expect(out.join('\n')).toContain('cannot be combined');
+      expect(process.exitCode).toBe(2);
+    }
+  });
+
+  it('--dry-run reaches the flow on a machine with no login, where the connect group would otherwise stop with "Align is not set up"', async () => {
+    delete process.env['ALIGN_GATEWAY_URL'];
+    await run(['--dry-run']);
+    expect(out.join('\n')).not.toContain('not set up');
+    expect(out.join('\n')).toContain('Instance: https://api.align.tech');
+    expect(process.exitCode).toBeUndefined();
+  });
+
   it('a name that is not an environment stops with the list of real ones and exit code 2', async () => {
     await run(['--env', 'nowhere', '--print']);
     expect(out.join('\n')).toContain('Unknown environment "nowhere"');

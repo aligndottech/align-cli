@@ -79,8 +79,14 @@ function pickClients(all: EditorTarget[], wanted: string[] | undefined): EditorT
   return all.filter((t) => lower.includes(t.name.toLowerCase()));
 }
 
-const SECRET_JSON = /("[^"\n]*(?:token|secret|key|password|passwd|auth)[^"\n]*"\s*:\s*)"[^"\n]*"/gi;
-const SECRET_TOML = /^([+\- ]\s*[\w.-]*(?:token|secret|key|password|passwd|auth)[\w.-]*\s*=\s*).*$/gim;
+// A JSON string token is `"`, then non-quote non-backslash characters or backslash pairs, then `"`: an escaped quote inside a value does
+// not end it early. A TOML key may be quoted too.
+const STR = String.raw`"(?:[^"\\\n]|\\.)*"`;
+const NAMED = String.raw`(?:token|secret|key|password|passwd|auth)`;
+const SECRET_JSON = new RegExp(String.raw`("(?:[^"\\\n]|\\.)*${NAMED}(?:[^"\\\n]|\\.)*"\s*:\s*)${STR}`, 'gi');
+// A TOML line `key = value`, the key bare or quoted. Whether the key is secret-named is decided in the replacer, so a quoted key counts.
+const TOML_LINE = /^([+\- ]\s*)((?:[\w.-]|"[^"\n]*"|'[^'\n]*')+)(\s*=\s*).*$/gim;
+const NAMED_KEY = new RegExp(NAMED, 'i');
 
 /**
  * A diff is for a person to approve, and a config it reformats can hold other tools' keys. Escapes are made
@@ -88,7 +94,9 @@ const SECRET_TOML = /^([+\- ]\s*[\w.-]*(?:token|secret|key|password|passwd|auth)
  * movement in it), and the value of anything named like a secret is hidden: the structure is what is approved.
  */
 function showDiff(diff: string): string {
-  return visible(diff, { keepNewline: true }).replace(SECRET_JSON, '$1"***"').replace(SECRET_TOML, '$1"***"');
+  return visible(diff, { keepNewline: true })
+    .replace(SECRET_JSON, '$1"***"')
+    .replace(TOML_LINE, (line, lead: string, key: string, eq: string) => (NAMED_KEY.test(key) ? `${lead}${key}${eq}"***"` : line));
 }
 
 export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgentsOptions): Promise<number> {
@@ -183,7 +191,7 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
   }
 
   // 3. The credential. Checked BEFORE any agent file is written.
-  const cred = await ensureCredential(d, { dest, gatewayUrl, envCfg, existing: existing !== null });
+  const cred = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: existing !== null });
   if (typeof cred === 'number') return cred;
 
   // 4. Write, each file only if it is still what was shown.
@@ -243,7 +251,7 @@ const WHY_UNCHECKED = {
 /** The agent token for this destination, saved only after it passed every check. A number is an exit code. */
 async function ensureCredential(
   d: ConnectAgentsDeps,
-  a: { dest: string; gatewayUrl: string; envCfg: ReturnType<ConnectAgentsDeps['config']['getEnvironment']>; existing: boolean },
+  a: { dest: string; env: EnvName; name?: string; gatewayUrl: string; envCfg: ReturnType<ConnectAgentsDeps['config']['getEnvironment']>; existing: boolean },
 ): Promise<Credential | number> {
   // A server address that came from the shell (ALIGN_GATEWAY_URL) or an unfamiliar host is about to be sent the person's own
   // login, to check the token. Say so first. A destination saved by align join was confirmed then, and plain http is only loopback.
@@ -259,7 +267,12 @@ async function ensureCredential(
 
   // A destination from an earlier run is reused, and re-checked: a revoked token should say so now, not at the agent's first call.
   if (a.existing) {
-    const saved = d.config.getEnvironment(a.dest as EnvName).authToken;
+    const savedEnv = d.config.getEnvironment(a.dest as EnvName);
+    // A saved destination that names another server is not this one's token: it would be sent to the wrong place, and shown as verified.
+    if (savedEnv.gatewayUrl.replace(/\/+$/, '') !== a.gatewayUrl) {
+      return refuse(d, `"${a.dest}" is saved for ${visible(savedEnv.gatewayUrl)}, not ${a.gatewayUrl}. Run align connect agents --undo${envPart({ env: a.env })}${a.name ? ` --name ${a.name}` : ''}, then connect again.`);
+    }
+    const saved = savedEnv.authToken;
     if (saved) {
       const again = await checkAgentToken({ gatewayUrl: a.gatewayUrl, token: saved, own: ownIdentity });
       if (again.ok) return { visibleCount: again.visibleCount, tenantName: visible(again.identity.tenantName).slice(0, NAME_MAX) };
@@ -389,7 +402,13 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
         d.out(`${name}: ${target.configPath} cannot be read as ${target.format === 'codex' ? 'TOML' : 'JSON'}, so its Align entry was not removed. Fix the file or delete the "align" entry by hand, then run this again.`);
       } else if (state === 'ours') {
         removeMcpConfig(target);
-        d.out(`${name}: removed the Align entry${target.hooks ? ' and hook' : ''} from ${[target.configPath, target.hooks?.path].filter(Boolean).join(' and ')}`);
+        // The remover's yes/no also counts a hook it took out, and leaves a Codex table whose marker line was deleted by hand. Look again.
+        if (entryState(target, dest) === 'ours') {
+          unfinished++;
+          d.out(`${name}: its Align entry in ${target.configPath} is still there (it is not inside Align's markers, so it could not be removed safely). Delete the "align" entry by hand, then run this again.`);
+        } else {
+          d.out(`${name}: removed the Align entry${target.hooks ? ' and hook' : ''} from ${[target.configPath, target.hooks?.path].filter(Boolean).join(' and ')}`);
+        }
       } else {
         d.out(state === 'foreign' ? `${name}: its Align entry no longer points at "${dest}", so it was left alone.` : `${name}: no Align entry to remove.`);
         // The hook is a separate file that names the destination too. It goes when it still names this one.
@@ -416,7 +435,11 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
 
   // The server still holds the token until it is revoked. The person's own login (never the agent's) does that.
   let ownToken: string | null = null;
-  try { ownToken = d.config.getEnvironment(record.env as EnvName).authToken; } catch { ownToken = null; }
+  try {
+    const ownEnv = d.config.getEnvironment(record.env as EnvName);
+    // The login is sent only to the server this record was made for. An env that points somewhere else now (ALIGN_GATEWAY_URL) gets nothing.
+    ownToken = ownEnv.gatewayUrl.replace(/\/+$/, '') === record.gatewayUrl ? ownEnv.authToken : null;
+  } catch { ownToken = null; }
   const id = opts.revoke ?? record.tokenId;
   if (ownToken && id) {
     const label = record.tokenName && id === record.tokenId ? `"${visible(record.tokenName)}" (${id})` : id;
@@ -433,13 +456,14 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
       return r.ok || r.reason === 'not_found' ? 0 : 1;
     }
   }
-  d.out(`The token is still valid on ${record.gatewayUrl} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}${ownToken ? `, or: align connect agents --undo${envPart(opts)} --revoke ${id ?? '<token id>'}` : ''}.`);
+  d.out(`The token is still valid on ${record.gatewayUrl} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}${ownToken ? `, or: align connect agents --undo${envPart(opts)}${opts.name ? ` --name ${opts.name}` : ''} --revoke ${id ?? '<token id>'}` : ''}.`);
   return 0;
 }
 
 /** Revoke one token id with the person's own login, when no undo record is left to say which server. */
 async function revokeOnly(d: ConnectAgentsDeps, env: EnvName, id: string, yes: boolean): Promise<number> {
   const cfg = d.config.getEnvironment(env);
+  try { assertTransport(cfg.gatewayUrl); } catch (e) { return refuse(d, `The server address for ${env} is not acceptable: ${e instanceof TransportError ? e.message : 'not a URL'}.`); }
   if (!cfg.authToken) return refuse(d, `You are not logged in to ${env}, so there is no login to revoke with. Revoke it in Settings, API tokens.`);
   if (!yes && !(await d.confirm(`Revoke token ${id} on ${cfg.gatewayUrl}?`))) {
     d.out('Not revoked.');

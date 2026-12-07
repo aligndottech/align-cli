@@ -71,6 +71,11 @@ export function registerConnectAgentsCommand(importCmd: Command): void {
         process.exitCode = 2;
         return;
       }
+      if (flags.undo && (flags.dryRun || flags.print)) {
+        console.error('--undo cannot be combined with --dry-run or --print: undo changes files, and those two promise to write nothing. Run them separately.');
+        process.exitCode = 2;
+        return;
+      }
       const deps = realDeps();
       const code = flags.undo
         ? await runUndoAgents(deps, { env, ...(flags.name ? { name: flags.name } : {}), ...(flags.revoke ? { revoke: flags.revoke } : {}), ...(flags.yes ? { yes: true } : {}) })

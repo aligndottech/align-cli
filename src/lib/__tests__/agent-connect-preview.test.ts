@@ -11,10 +11,17 @@ const isWin = process.platform === 'win32';
 let home: string;
 let realHome: string | undefined;
 let realProfile: string | undefined;
+let realPi: string | undefined;
+let realXdg: string | undefined;
 
 beforeEach(() => {
   realHome = process.env['HOME'];
   realProfile = process.env['USERPROFILE'];
+  realPi = process.env['PI_CODING_AGENT_DIR'];
+  realXdg = process.env['XDG_CONFIG_HOME'];
+  // Both name a config location that would otherwise win over HOME, so no write can leave the temp folder.
+  delete process.env['PI_CODING_AGENT_DIR'];
+  delete process.env['XDG_CONFIG_HOME'];
   home = mkdtempSync(path.join(os.tmpdir(), 'align-preview-home-'));
   process.env['HOME'] = home;
   process.env['USERPROFILE'] = home;
@@ -23,6 +30,8 @@ afterEach(() => {
   setWriteRecorder(undefined);
   if (realHome === undefined) delete process.env['HOME']; else process.env['HOME'] = realHome;
   if (realProfile === undefined) delete process.env['USERPROFILE']; else process.env['USERPROFILE'] = realProfile;
+  if (realPi === undefined) delete process.env['PI_CODING_AGENT_DIR']; else process.env['PI_CODING_AGENT_DIR'] = realPi;
+  if (realXdg === undefined) delete process.env['XDG_CONFIG_HOME']; else process.env['XDG_CONFIG_HOME'] = realXdg;
   rmSync(home, { recursive: true, force: true });
 });
 
