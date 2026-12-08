@@ -330,8 +330,18 @@ async function ensureCredential(
   const fromEnv = d.env['ALIGN_AGENT_TOKEN'];
   let token = fromEnv && fromEnv.trim() !== '' ? fromEnv.trim() : null;
   // Someone who already holds the token (ALIGN_AGENT_TOKEN) does not need the steps to make one.
-  // ALI-2327: the browser makes the token, with an expiry. Any failure falls back to the by-hand steps below, never to a silent skip.
+  // A token the browser made exists on the server before any check here runs, so every refusal after that revokes it (with the
+  // person's own login, by the id the page sent) or names it for the person to revoke. Never a live token left behind in silence.
   let fromBrowser: HandoffResult | null = null;
+  const refuseMade = async (why: string): Promise<number> => {
+    let tail = `Revoke "${tokenName}" in Settings, API tokens.`;
+    if (fromBrowser?.tokenId && a.envCfg.authToken) {
+      const r = await revokeOwnToken({ gatewayUrl: a.gatewayUrl, ownToken: a.envCfg.authToken, id: fromBrowser.tokenId });
+      tail = r.ok ? 'The token the browser made was revoked.' : `It could not be revoked (${r.reason}). Revoke "${tokenName}" in Settings, API tokens.`;
+    }
+    return refuse(d, `${why} ${tail}`);
+  };
+  // ALI-2327: the browser makes the token, with an expiry. Any failure falls back to the by-hand steps below, never to a silent skip.
   if (token === null && d.handoff && a.paste !== true) {
     const days = a.days ?? AGENT_TOKEN_DEFAULT_DAYS;
     d.out(`\nAlign will open your browser so you can confirm a read-only agent token that expires in ${days} days.`);
@@ -340,9 +350,9 @@ async function ensureCredential(
       d.out(`\nThe browser step did not finish: ${got.error}. Falling back to making the token by hand.`);
     } else {
       const bad = expiryProblem(got.expiresAt, days, d.now());
-      if (bad !== null) return refuse(d, `${bad} The token was not saved. Revoke "${tokenName}" in Settings, API tokens.`);
-      token = got.token;
       fromBrowser = got;
+      if (bad !== null) return refuseMade(`${bad} The token was not saved.`);
+      token = got.token;
     }
   }
   if (token === null) {
@@ -353,13 +363,16 @@ async function ensureCredential(
   if (!TOKEN_SHAPE.test(token)) return refuse(d, 'That does not look like a token (printable characters, 8 to 512 of them).');
 
   const checked = await checkAgentToken({ gatewayUrl: a.gatewayUrl, token, own: ownIdentity });
-  if (!checked.ok) return refuse(d, checked.reason);
+  if (!checked.ok) return fromBrowser !== null ? refuseMade(checked.reason) : refuse(d, checked.reason);
   const tenantName = visible(checked.identity.tenantName).slice(0, NAME_MAX);
 
   // With no login of our own to compare against, the tenant cannot be checked here: a person says it is theirs.
   if (ownIdentity === null) {
     const q = `This token belongs to ${visible(checked.identity.email)} in "${tenantName}" (${visible(checked.identity.tenantId)}). Align could not check that against your own login. Is that right?`;
-    if (!(await d.confirm(q))) return refuse(d, 'The tenant was not confirmed, so the token was not saved. Log in with align login first, and Align checks it for you.');
+    if (!(await d.confirm(q))) {
+      const why = 'The tenant was not confirmed, so the token was not saved. Log in with align login first, and Align checks it for you.';
+      return fromBrowser !== null ? refuseMade(why) : refuse(d, why);
+    }
   }
 
   // What the token may do is read from the server by the name the person was asked to use. A name is not an identity, so this is
@@ -371,10 +384,18 @@ async function ensureCredential(
     if (found.kind === 'found') {
       why = null;
       tokenRef = { tokenId: found.row.id, tokenName };
+      // The server's own row, not the page's word: the expiry the browser step reported is checked against it.
+      if (fromBrowser !== null) {
+        const rowBad = expiryProblem(found.row.expires_at, a.days ?? AGENT_TOKEN_DEFAULT_DAYS, d.now());
+        if (rowBad !== null) return refuseMade(`The server's own record of the token disagrees with the browser step: ${rowBad} The token was not saved.`);
+      }
       const concern = capabilityConcern(found.row);
       if (concern) {
         d.out(`\nThis token is wider than reading only: ${concern}. Align needs only read.`);
-        if (!(await d.confirm('Use it anyway?'))) return refuse(d, 'The token was not saved. Make a new one with only "Read decisions and run checks".');
+        if (!(await d.confirm('Use it anyway?'))) {
+          const why2 = 'The token was not saved. Make a new one with only "Read decisions and run checks".';
+          return fromBrowser !== null ? refuseMade(why2) : refuse(d, why2);
+        }
       }
     } else {
       why = found.kind;
@@ -384,7 +405,7 @@ async function ensureCredential(
     // The page asked for read only, but this process did not see the token's capabilities. Say so, and let the person decide.
     if (fromBrowser.tokenId !== null) tokenRef = { tokenId: fromBrowser.tokenId, tokenName };
     d.out(`\nCould not check what this token may do: ${WHY_UNCHECKED[why]}. The browser page asked for read only.`);
-    if (!(await d.confirm('Keep the token anyway?'))) return refuse(d, `The token was not saved. Revoke "${tokenName}" in Settings, API tokens.`);
+    if (!(await d.confirm('Keep the token anyway?'))) return refuseMade('The token was not saved.');
   } else if (why !== null) {
     d.out(`\nCould not check what this token may do: ${WHY_UNCHECKED[why]}. Settings, API tokens shows it.`);
     if (!(await d.confirm('Did you leave only "Read decisions and run checks" ticked when you made it?'))) return refuse(d, 'The token was not saved. Make a new one with only "Read decisions and run checks".');

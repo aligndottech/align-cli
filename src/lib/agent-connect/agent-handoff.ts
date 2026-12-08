@@ -72,6 +72,14 @@ export async function requestAgentTokenViaBrowser(a: HandoffRequest): Promise<Ha
           return;
         }
         const u = new URL(checked);
+        // The address comes from the server. It must carry THIS run's port and one-time code (another port or code would send the
+        // token somewhere this process is not listening), and it may not pre-set what the page makes: only the CLI chooses those.
+        if (u.searchParams.get('port') !== String(port) || u.searchParams.get('nonce') !== nonce) {
+          refused = 'the sign-in address does not carry this run\'s port and one-time code';
+          stop.abort();
+          return;
+        }
+        for (const k of ['mint', 'days', 'name', 'scope']) u.searchParams.delete(k);
         u.searchParams.set('mint', 'agent');
         u.searchParams.set('days', String(a.days));
         u.searchParams.set('name', a.name);

@@ -1125,7 +1125,7 @@ describe('align connect agents: the browser makes the token', () => {
   const NOW = new Date('2026-12-07T12:00:00Z');
   const inDays = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString();
   const ROW_ID = '11111111-1111-4111-8111-111111111111';
-  const row = (caps: string[] | null) => ({ id: ROW_ID, name: 'align-agent-my-laptop-a1b2', created_at: '2026-12-07T10:00:00Z', principal_kind: 'agent' as const, agent_scope: 'tenant' as const, agent_capabilities: caps, expires_at: inDays(30) });
+  const row = (caps: string[] | null, exp = 30) => ({ id: ROW_ID, name: 'align-agent-my-laptop-a1b2', created_at: '2026-12-07T10:00:00Z', principal_kind: 'agent' as const, agent_scope: 'tenant' as const, agent_capabilities: caps, expires_at: inDays(exp) });
   const withHandoff = (r: Rig, result: unknown) => {
     const handoff = vi.fn().mockResolvedValue(result);
     r.deps.handoff = handoff as unknown as ConnectAgentsDeps['handoff'];
@@ -1147,7 +1147,7 @@ describe('align connect agents: the browser makes the token', () => {
 
   it('asks the browser for the days the person chose', async () => {
     installClaudeCode();
-    gw.rows.push(row(['read']));
+    gw.rows.push(row(['read'], 7));
     const r = rig({ now: NOW });
     const handoff = withHandoff(r, { token: AGENT, tokenId: ROW_ID, expiresAt: inDays(7) });
     expect(await runConnectAgents(r.deps, { env: 'prod', yes: true, days: 7 })).toBe(0);
@@ -1181,9 +1181,55 @@ describe('align connect agents: the browser makes the token', () => {
     expect(r.config.envs.size).toBe(0);
   });
 
+  it('revokes the token it just refused when it has the person\'s login and the id, and says so', async () => {
+    installClaudeCode();
+    gw.rows.push({ ...row(['read']), secret: AGENT });
+    const r = rig({ now: NOW });
+    withHandoff(r, { token: AGENT, tokenId: ROW_ID, expiresAt: null });
+    expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(1);
+    expect(r.all()).toContain('The token the browser made was revoked.');
+    expect(gw.rows.filter((x) => x.id === ROW_ID)).toHaveLength(0);
+  });
+
+  it('asks the person to revoke it instead when there is no login to revoke with, and sends no DELETE', async () => {
+    installClaudeCode();
+    gw.rows.push({ ...row(['read']), secret: AGENT });
+    const r = rig({ now: NOW, loggedIn: false });
+    withHandoff(r, { token: AGENT, tokenId: ROW_ID, expiresAt: null });
+    expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(1);
+    expect(r.all()).toContain('Revoke "align-agent-my-laptop-a1b2" in Settings');
+    expect(gw.requests.some((q) => q.method === 'DELETE')).toBe(false);
+    expect(gw.rows.filter((x) => x.id === ROW_ID)).toHaveLength(1);
+  });
+
+  it('revokes a browser-made token that turns out to be a person token, and a happy path revokes nothing', async () => {
+    installClaudeCode();
+    gw.rows.push({ ...row(['read']), secret: PERSON });
+    const bad = rig({ now: NOW });
+    withHandoff(bad, { token: PERSON, tokenId: ROW_ID, expiresAt: inDays(30) });
+    expect(await runConnectAgents(bad.deps, { env: 'prod', yes: true })).toBe(1);
+    expect(gw.rows.filter((x) => x.id === ROW_ID)).toHaveLength(0);
+    gw.requests.length = 0;
+    gw.rows.push(row(['read']));
+    const ok = rig({ now: NOW });
+    withHandoff(ok, { token: AGENT, tokenId: ROW_ID, expiresAt: inDays(30) });
+    expect(await runConnectAgents(ok.deps, { env: 'prod', yes: true })).toBe(0);
+    expect(gw.requests.some((q) => q.method === 'DELETE')).toBe(false);
+  });
+
+  it('refuses when the server\'s own record of the token has no expiry, whatever the browser step reported, and revokes it', async () => {
+    installClaudeCode();
+    gw.rows.push({ ...row(['read']), expires_at: null, secret: AGENT });
+    const r = rig({ now: NOW });
+    withHandoff(r, { token: AGENT, tokenId: ROW_ID, expiresAt: inDays(30) });
+    expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(1);
+    expect(r.all()).toContain("server's own record of the token disagrees");
+    expect(gw.rows.filter((x) => x.id === ROW_ID)).toHaveLength(0);
+  });
+
   it('accepts an expiry up to one day past the days asked for (clock skew), and not beyond', async () => {
     installClaudeCode();
-    gw.rows.push(row(['read']));
+    gw.rows.push(row(['read'], 8));
     const ok = rig({ now: NOW });
     withHandoff(ok, { token: AGENT, tokenId: ROW_ID, expiresAt: inDays(8) });
     expect(await runConnectAgents(ok.deps, { env: 'prod', yes: true, days: 7 })).toBe(0);

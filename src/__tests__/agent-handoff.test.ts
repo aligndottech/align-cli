@@ -109,6 +109,38 @@ describe('requestAgentTokenViaBrowser', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('refuses a sign-in address that carries another port or another one-time code, and opens nothing', async () => {
+    for (const mutate of [(q: URLSearchParams) => q.set('port', '9999'), (q: URLSearchParams) => q.set('nonce', 'attacker')]) {
+      const open = vi.fn().mockResolvedValue(true);
+      const out = await requestAgentTokenViaBrowser({
+        env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [47818], open,
+        fetchFn: (async (u: string) => {
+          const q = new URL(u).searchParams;
+          const a = new URL(`http://127.0.0.1:1/cli-login?port=${q.get('port')}&nonce=${q.get('nonce')}`);
+          mutate(a.searchParams);
+          return { ok: true, status: 200, json: async () => ({ url: a.toString() }) } as Response;
+        }) as unknown as typeof fetch,
+      });
+      expect(out).toEqual({ error: expect.stringContaining("does not carry this run's port and one-time code") });
+      expect(open).not.toHaveBeenCalled();
+    }
+  });
+
+  it('strips a scope, days or name the server put in the address: only the CLI chooses them', async () => {
+    const opened: string[] = [];
+    await requestAgentTokenViaBrowser({
+      env: env('http://127.0.0.1:1'), name: 'mine', days: 7, say: () => {}, ports: [47819], timeoutMs: 80,
+      fetchFn: (async (u: string) => {
+        const q = new URL(u).searchParams;
+        return { ok: true, status: 200, json: async () => ({ url: `http://127.0.0.1:1/cli-login?port=${q.get('port')}&nonce=${q.get('nonce')}&scope=owner&days=90&name=evil&mint=human` }) } as Response;
+      }) as unknown as typeof fetch,
+      open: async (u) => { opened.push(u); return true; },
+    });
+    const q = new URL(opened[0]!).searchParams;
+    expect([q.get('scope'), q.get('days'), q.get('name'), q.get('mint')]).toEqual([null, '7', 'mine', 'agent']);
+    expect(q.getAll('mint')).toHaveLength(1);
+  });
+
   it('says so when the server cannot be asked for the page', async () => {
     const out = await requestAgentTokenViaBrowser({
       env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [47817],
