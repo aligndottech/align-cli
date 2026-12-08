@@ -74,8 +74,15 @@ Before it saves the token it checks, against your server:
   lookup finds nothing, finds two, or you are not logged in, Align says it could not check and
   asks you to confirm that you left only read ticked.
 
-**Agent tokens have no expiry.** That is how the server issues them today, so this command cannot
-make a short-lived one. Revoke the token when you stop using it (`--undo` offers to).
+**The browser makes the token, and it expires.** Align opens your web app, you confirm a read-only
+agent token there, and the page hands it to this command on your own computer (a loopback port,
+never a URL). It lasts 30 days unless you pass `--expires-in <days>` (1 to 90). A token that comes
+back with no expiry, or one far from what you asked for, is refused and never saved: that means an
+older server ignored the request. Agent tokens cannot be renewed. When one expires, run the command
+again. If the browser step fails, Align says why and falls back to making the token by hand.
+
+**`--paste`, or `ALIGN_AGENT_TOKEN`, skips the browser.** A token made by hand in Settings has no
+expiry. Revoke it when you stop using it (`--undo` offers to).
 
 ## What each agent gets
 

@@ -5,6 +5,7 @@ import * as p from '@clack/prompts';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import { subcommandOpts } from '../lib/command-opts.js';
+import { parseDays, requestAgentTokenViaBrowser } from '../lib/agent-connect/agent-handoff.js';
 import { type ConnectAgentsDeps, runConnectAgents, runUndoAgents } from '../lib/agent-connect/connect-flow.js';
 
 interface ConnectAgentsFlags {
@@ -16,6 +17,8 @@ interface ConnectAgentsFlags {
   print?: boolean;
   undo?: boolean;
   revoke?: string;
+  expiresIn?: string;
+  paste?: boolean;
 }
 
 const collect = (value: string, previous: string[]): string[] => [...previous, value];
@@ -45,6 +48,7 @@ function realDeps(): ConnectAgentsDeps {
       return p.isCancel(v) ? null : v;
     },
     now: () => new Date(),
+    handoff: requestAgentTokenViaBrowser,
   };
 }
 
@@ -60,6 +64,8 @@ export function registerConnectAgentsCommand(importCmd: Command): void {
     .option('--dry-run', 'Show what would change and stop; writes nothing and asks for no token')
     .option('--print', 'Print the entry for every supported agent, to add by hand; reads and writes nothing')
     .option('--undo', 'Take back what this command did: the entries, the saved token, and (asking first) the token on the server')
+    .option('--expires-in <days>', 'Days the agent token lives, 1 to 90 (default 30). The browser step makes it')
+    .option('--paste', 'Do not open the browser: make the agent token by hand in Settings and paste it (it then has no expiry)')
     .option('--revoke <id>', 'With --undo: revoke this agent token on the server too')
     .action(async (_flags: ConnectAgentsFlags, cmd: Command) => {
       const flags = subcommandOpts<ConnectAgentsFlags>(cmd);
@@ -76,6 +82,17 @@ export function registerConnectAgentsCommand(importCmd: Command): void {
         process.exitCode = 2;
         return;
       }
+      const days = parseDays(flags.expiresIn);
+      if (typeof days === 'string') {
+        console.error(days);
+        process.exitCode = 2;
+        return;
+      }
+      if (flags.paste && flags.expiresIn !== undefined) {
+        console.error('--expires-in sets the expiry of a token the browser makes, and --paste skips the browser. Use one.');
+        process.exitCode = 2;
+        return;
+      }
       const deps = realDeps();
       const code = flags.undo
         ? await runUndoAgents(deps, { env, ...(flags.name ? { name: flags.name } : {}), ...(flags.revoke ? { revoke: flags.revoke } : {}), ...(flags.yes ? { yes: true } : {}) })
@@ -86,6 +103,8 @@ export function registerConnectAgentsCommand(importCmd: Command): void {
             ...(flags.yes ? { yes: true } : {}),
             ...(flags.dryRun ? { dryRun: true } : {}),
             ...(flags.print ? { print: true } : {}),
+            ...(flags.expiresIn !== undefined ? { days } : {}),
+            ...(flags.paste ? { paste: true } : {}),
           });
       if (code !== 0) process.exitCode = code;
     });
