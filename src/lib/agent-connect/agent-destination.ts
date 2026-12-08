@@ -24,7 +24,7 @@ const trimSlash = (u: string): string => u.replace(/\/+$/, '');
  * neither a builtin nor a valid destination name is left out of the command rather than printed, so the text stays safe to paste
  * and still says what to do.
  */
-function agentsCommand(record: AgentConnectRecord, name: string, undo: boolean): string {
+export function agentsCommand(record: AgentConnectRecord, name: string, undo: boolean): string {
   const safeEnv = BUILTIN_ENVS.includes(record.env) || validateDestinationName(record.env) === null;
   const verb = `align connect agents${undo ? ' --undo' : ''}`;
   if (!safeEnv) return `${verb} (add --env and --name for this destination)`;

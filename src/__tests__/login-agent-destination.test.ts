@@ -56,7 +56,7 @@ describe('align login on a destination align connect agents made', () => {
     program.exitOverride();
     registerLoginCommands(program);
     try { await program.parseAsync(['whoami', '--env', 'prod-agent'], { from: 'user' }); } catch { /* exit:1 */ }
-    expect(out.join('\n')).toContain('align connect agents --env prod --name prod-agent');
+    expect(out.join('\n')).toContain('Run: align connect agents --env prod  (it asks');
     expect(out.join('\n')).not.toContain('align login --env prod-agent');
   });
 

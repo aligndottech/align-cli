@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConnectRecord, EnvironmentConfig } from '../lib/config.js';
 import { type ConnectAgentsDeps, runConnectAgents, runUndoAgents } from '../lib/agent-connect/connect-flow.js';
-import { tokenFingerprint } from '../lib/agent-connect/agent-destination.js';
+import { agentDestinationChange, tokenFingerprint } from '../lib/agent-connect/agent-destination.js';
 import { alignServerEntry } from '../lib/mcp-setup.js';
 import { type FakeGateway, startFakeGateway } from './helpers/fake-agent-gateway.js';
 
@@ -31,7 +31,8 @@ function fakeConfig(gatewayUrl: string, loggedIn: boolean) {
   return {
     envs,
     records,
-    getEnvironment: (name: string) => held(name),
+    // Like the real store: the token is withheld once it no longer matches the agent record. Undo must therefore read getHeldEnvironment.
+    getEnvironment: (name: string) => { const e = held(name); return agentDestinationChange({ getAgentConnect: (n: string) => records.get(n) ?? null }, name, e) === null ? e : { ...e, authToken: null }; },
     getHeldEnvironment: (name: string) => held(name),
     hasTeamDestination: (name: string) => envs.has(name),
     saveTeamDestination: (name: string, d: { gatewayUrl: string; appUrl: string; authToken: string; tenantId: string | null; orgNameClaimed?: string }) => {
@@ -792,6 +793,18 @@ describe('align connect agents', () => {
         const second = again(first, { confirm: [false] });
         expect(await runUndoAgents(second.deps, { env: 'prod' })).toBe(0);
         expect(second.config.records.has('prod-agent')).toBe(false);
+      });
+
+      it('a hand-edited gateway with the saved token says it is the gateway, and keeps the destination and the record', async () => {
+        const { r } = await connected();
+        const e = r.config.envs.get('prod-agent')!;
+        r.config.envs.set('prod-agent', { ...e, gatewayUrl: 'https://api.elsewhere.example' });
+        const u = again(r, { confirm: [false] });
+        expect(await runUndoAgents(u.deps, { env: 'prod' })).toBe(1);
+        expect(u.all()).toContain('different gateway');
+        expect(u.all()).not.toContain('holds a different token');
+        expect(u.config.envs.get('prod-agent')?.authToken).toBe(AGENT);
+        expect(u.config.records.has('prod-agent')).toBe(true);
       });
 
       it('does not offer the saved-token probe or clear anything even when the person says yes to revoking', async () => {

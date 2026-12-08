@@ -106,7 +106,9 @@ describe('the login choke point: loginInteractive and saveTeamToken refuse an ag
     c.saveTeamDestination('acme', dest(PERSON));
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
     const r = await saveTeamToken(c.getEnvironment('acme'), 'acme', AGENT, c, { wrapped: false, tty: true });
-    expect(r).not.toBe(loginRefusalForAgentName(c, 'acme'));
+    // It got as far as asking the gateway, which is what the refusal would have prevented.
+    expect(r).toContain('api.acme.example');
+    expect(r).not.toContain('agent token that align connect agents saved');
   });
 });
 

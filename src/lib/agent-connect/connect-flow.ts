@@ -9,7 +9,7 @@ import { detectEditors, type EditorTarget, jsonTopKey, removeMcpConfig, writeMcp
 import { visible } from '../share/visible.js';
 import { removeUserHooks } from '../user-hooks.js';
 import type { AgentConnectRecord } from '../config.js';
-import { agentTokenSwapped, tokenFingerprint } from './agent-destination.js';
+import { agentDestinationChange, tokenFingerprint } from './agent-destination.js';
 import { capabilityConcern, checkAgentToken, findOwnAgentToken, revokeOwnToken, verifyBounded } from './agent-token.js';
 import { capabilityLine, manualBlock, tokenInstructions, tokenNameFor } from './messages.js';
 import { pathIsLinked, previewClient } from './preview.js';
@@ -433,7 +433,8 @@ function hooksOnlyForDest(file: string, dest: string): boolean | null {
   return cmds.every((m) => m[1] === dest);
 }
 
-const envPart = (o: { env: EnvName | string }): string => ` --env ${o.env}`;
+// o.env can come from a record in a hand-editable file: only a builtin or a valid destination name is printed.
+const envPart = (o: { env: EnvName | string }): string => (['local', 'preview', 'prod'].includes(o.env) || validateDestinationName(o.env) === null ? ` --env ${o.env}` : '');
 
 /** Take back exactly what `connect agents` did, for this destination. Safe to run twice. */
 export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Promise<number> {
@@ -500,12 +501,12 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
   // The destination was made for an agent token. If it holds another token now (align join --replace, a hand edit), that token is
   // somebody's own login: it is never cleared or probed here. The agent wiring is already out, so only the record goes, and the
   // name is the person's again.
-  const swapped = agentTokenSwapped(d.config, dest, heldNow?.authToken, heldNow?.gatewayUrl);
-  if (swapped) {
+  const change = agentDestinationChange(d.config, dest, { authToken: heldNow?.authToken, gatewayUrl: heldNow?.gatewayUrl });
+  if (change !== null) {
     // The wiring is out, but an agent entry undo did not know about (one added by hand, or an agent connect left alone) may still name
     // this destination. The record is what makes align mcp refuse the name, so it stays until the person has dealt with the token.
     d.config.setAgentConnect(dest, { ...record, clients: [] });
-    d.out(`\n"${dest}" holds a different token from the one connect agents saved, so it was left as it is on this machine. Delete or rename that destination in your Align config file yourself, then run this again: the record stays so that no agent can start on that token meanwhile. The agent token itself is still valid on ${visible(record.gatewayUrl)} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}.`);
+    d.out(`\n"${dest}" ${change === 'gateway' ? 'now points at a different gateway from the one connect agents saved, so its token was left' : 'holds a different token from the one connect agents saved, so it was left'} as it is on this machine. Delete or rename that destination in your Align config file yourself, then run this again: the record stays so that no agent can start on that token meanwhile. The agent token itself is still valid on ${visible(record.gatewayUrl)} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}.`);
     return 1;
   }
   const savedToken = heldNow?.authToken ?? null;

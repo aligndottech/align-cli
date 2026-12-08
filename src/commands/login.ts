@@ -4,7 +4,7 @@ import * as p from '@clack/prompts';
 import chalk from 'chalk';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
-import { loginRefusalForAgentName } from '../lib/agent-connect/agent-destination.js';
+import { agentsCommand, loginRefusalForAgentName } from '../lib/agent-connect/agent-destination.js';
 import { loginInteractive, saveTeamToken } from '../lib/login-flow.js';
 import { visible } from '../lib/share/visible.js';
 import { commandIntro } from '../lib/brand.js';
@@ -85,7 +85,7 @@ export function registerLoginCommands(program: Command): void {
       const env = config.getEnvironment(envName);
       if (!env.authToken && env.mode !== 'demo') {
         // An agent destination refuses `align login`; what fixes it is a new agent token, through connect agents.
-        const agentFix = config.getAgentConnect(envName) ? `Run: align connect agents --env ${config.getAgentConnect(envName)!.env} --name ${envName}  (it asks for a new agent token), or undo it with --undo.` : `Run: align login --env ${envName}`;
+        const agentFix = config.getAgentConnect(envName) ? `Run: ${agentsCommand(config.getAgentConnect(envName)!, envName, false)}  (it asks for a new agent token), or undo it with --undo.` : `Run: align login --env ${envName}`;
         console.log(chalk.yellow(`Not logged in to ${envName}. ${agentFix}`));
         process.exit(1);
       }
