@@ -5,7 +5,7 @@ import { visible } from '../share/visible.js';
 import type { EnvironmentConfig } from '../config.js';
 
 /**
- * ALI-2327: the browser handoff that makes the agent token. The server lets only a browser sign-in create one, so the CLI does not
+ * The browser handoff that makes the agent token. The server lets only a browser sign-in create one, so the CLI does not
  * make it: it opens the web app's /cli-login page with `mint=agent`, the person confirms there, and the page posts the token to this
  * process's loopback listener (the same one `align login` uses, same nonce check). Nothing about the token passes through a URL.
  */

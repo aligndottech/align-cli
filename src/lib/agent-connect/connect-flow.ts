@@ -48,7 +48,7 @@ export interface ConnectAgentsDeps {
   deadlineMs?: number;
   /** A few letters that are new on every run, for the token's name. Default: random. */
   suffix?(): string;
-  /** ALI-2327: makes the agent token through the browser. Absent, or --paste, and the person makes it by hand and pastes it. */
+  /** Makes the agent token through the browser. Absent, or --paste, and the person makes it by hand and pastes it. */
   handoff?(a: HandoffRequest): Promise<HandoffResult | { error: string }>;
 }
 
@@ -341,7 +341,7 @@ async function ensureCredential(
     }
     return refuse(d, `${why} ${tail}`);
   };
-  // ALI-2327: the browser makes the token, with an expiry. Any failure falls back to the by-hand steps below, never to a silent skip.
+  // The browser makes the token, with an expiry. Any failure falls back to the by-hand steps below, never to a silent skip.
   if (token === null && d.handoff && a.paste !== true) {
     const days = a.days ?? AGENT_TOKEN_DEFAULT_DAYS;
     d.out(`\nAlign will open your browser so you can confirm a read-only agent token that expires in ${days} days.`);

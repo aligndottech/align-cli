@@ -1120,7 +1120,7 @@ describe('align connect agents', () => {
 
 vi.setConfig({ testTimeout: 15_000 });
 
-// ALI-2327: the browser handoff makes the agent token, with an expiry, instead of the person pasting one.
+// The browser handoff makes the agent token, with an expiry, instead of the person pasting one.
 describe('align connect agents: the browser makes the token', () => {
   const NOW = new Date('2026-12-07T12:00:00Z');
   const inDays = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString();
