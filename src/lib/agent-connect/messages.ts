@@ -34,7 +34,7 @@ export function tokenInstructions(a: { appUrl: string; appUrlGuessed: boolean; g
     '  4. Under "What may it do?" leave only "Read decisions and run checks". Pick no spaces unless this agent needs them.',
     '  5. Generate the token and copy it. The page shows it once.',
     'Paste it below (or run this again with it in ALIGN_AGENT_TOKEN). It is stored in this CLI\'s credential file, mode 0600, and nowhere else.',
-    'Agent tokens have no expiry. To end this one: align connect agents --undo, or Settings, API tokens.',
+    'Agent tokens made by hand have no expiry. To end this one: align connect agents --undo, or Settings, API tokens. For one that expires instead: align connect agents --undo, then run this again without --paste.',
   ].join('\n');
 }
 

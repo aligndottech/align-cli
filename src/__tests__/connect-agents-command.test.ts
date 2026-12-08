@@ -41,7 +41,19 @@ describe('align connect agents (command wiring)', () => {
   it('is a subcommand of connect, with the flags the flow reads', () => {
     const connect = buildProgram().commands.find((c) => c.name() === 'connect')!;
     const agents = connect.commands.find((c) => c.name() === 'agents')!;
-    expect(agents.options.map((o) => o.long).sort()).toEqual(['--client', '--dry-run', '--env', '--name', '--print', '--revoke', '--undo', '--yes']);
+    expect(agents.options.map((o) => o.long).sort()).toEqual(['--client', '--dry-run', '--env', '--expires-in', '--name', '--paste', '--print', '--revoke', '--undo', '--yes']);
+  });
+
+  it.each(['0', '91', 'abc'])('--expires-in %s is refused with exit 2 before anything runs', async (v) => {
+    await run(['--expires-in', v]);
+    expect(out.join('\n')).toContain('whole number of days from 1 to 90');
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('--expires-in and --paste together are refused: one sets the browser token expiry, the other skips the browser', async () => {
+    await run(['--expires-in', '7', '--paste']);
+    expect(out.join('\n')).toContain('Use one');
+    expect(process.exitCode).toBe(2);
   });
 
   it('--print reaches the flow and prints every supported agent, with the self-hosted address already accepted', async () => {

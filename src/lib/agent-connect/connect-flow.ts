@@ -11,6 +11,7 @@ import { removeUserHooks } from '../user-hooks.js';
 import type { AgentConnectRecord } from '../config.js';
 import { agentDestinationChange, tokenFingerprint } from './agent-destination.js';
 import { capabilityConcern, checkAgentToken, findOwnAgentToken, revokeOwnToken, verifyBounded } from './agent-token.js';
+import { AGENT_TOKEN_DEFAULT_DAYS, expiryProblem, type HandoffRequest, type HandoffResult } from './agent-handoff.js';
 import { capabilityLine, manualBlock, tokenInstructions, tokenNameFor } from './messages.js';
 import { pathIsLinked, previewClient } from './preview.js';
 
@@ -47,6 +48,8 @@ export interface ConnectAgentsDeps {
   deadlineMs?: number;
   /** A few letters that are new on every run, for the token's name. Default: random. */
   suffix?(): string;
+  /** Makes the agent token through the browser. Absent, or --paste, and the person makes it by hand and pastes it. */
+  handoff?(a: HandoffRequest): Promise<HandoffResult | { error: string }>;
 }
 
 export interface ConnectAgentsOptions {
@@ -61,6 +64,10 @@ export interface ConnectAgentsOptions {
   dryRun?: boolean;
   /** Print the entry for every supported agent, and stop. Reads and writes nothing. */
   print?: boolean;
+  /** Days the agent token lives, 1 to 90 (default 30). Used by the browser handoff only. */
+  days?: number;
+  /** Skip the browser handoff: make the token by hand in Settings and paste it. */
+  paste?: boolean;
 }
 
 const TOKEN_SHAPE = /^[\x21-\x7e]{8,512}$/;
@@ -146,13 +153,13 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
       // The destination exists already, so nothing is saved. But a record from before fingerprints is refused by align mcp until connect
       // has re-checked the saved token with the server and written the fingerprint, and this is the path a machine with no detected agent
       // takes: it must not return before that (a person's token under the name is refused here too).
-      const again = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: true });
+      const again = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), ...(opts.days !== undefined ? { days: opts.days } : {}), ...(opts.paste ? { paste: true } : {}), gatewayUrl, envCfg, existing: true });
       if (typeof again === 'number') return again;
       if (existing.tokenSha256 !== again.tokenSha256) d.config.setAgentConnect(dest, { ...existing, tokenSha256: again.tokenSha256 });
       return 0;
     }
     if (!(await d.confirm('Save the agent token now, so those entries work once you add them?'))) return 0;
-    const made = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: false });
+    const made = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), ...(opts.days !== undefined ? { days: opts.days } : {}), ...(opts.paste ? { paste: true } : {}), gatewayUrl, envCfg, existing: false });
     return typeof made === 'number' ? made : 0;
   }
 
@@ -204,7 +211,7 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
   }
 
   // 3. The credential. Checked BEFORE any agent file is written.
-  const cred = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), gatewayUrl, envCfg, existing: existing !== null });
+  const cred = await ensureCredential(d, { dest, env: opts.env, ...(opts.name ? { name: opts.name } : {}), ...(opts.days !== undefined ? { days: opts.days } : {}), ...(opts.paste ? { paste: true } : {}), gatewayUrl, envCfg, existing: existing !== null });
   if (typeof cred === 'number') return cred;
 
   // The record exists BEFORE the first agent file is written: a login guard and an undo that start from a file already pointing at
@@ -284,7 +291,7 @@ const WHY_UNCHECKED = {
 /** The agent token for this destination, saved only after it passed every check. A number is an exit code. */
 async function ensureCredential(
   d: ConnectAgentsDeps,
-  a: { dest: string; env: EnvName; name?: string; gatewayUrl: string; envCfg: ReturnType<ConnectAgentsDeps['config']['getEnvironment']>; existing: boolean },
+  a: { dest: string; env: EnvName; name?: string; gatewayUrl: string; envCfg: ReturnType<ConnectAgentsDeps['config']['getEnvironment']>; existing: boolean; days?: number; paste?: boolean },
 ): Promise<Credential | number> {
   // A server address that came from the shell (ALIGN_GATEWAY_URL) or an unfamiliar host is about to be sent the person's own
   // login, to check the token. Say so first. A destination saved by align join was confirmed then, and plain http is only loopback.
@@ -323,21 +330,52 @@ async function ensureCredential(
   const fromEnv = d.env['ALIGN_AGENT_TOKEN'];
   let token = fromEnv && fromEnv.trim() !== '' ? fromEnv.trim() : null;
   // Someone who already holds the token (ALIGN_AGENT_TOKEN) does not need the steps to make one.
+  // A token the browser made exists on the server before any check here runs, so every refusal after that revokes it (with the
+  // person's own login, by the id the page sent) or names it for the person to revoke. Never a live token left behind in silence.
+  let fromBrowser: HandoffResult | null = null;
+  const refuseMade = async (why: string): Promise<number> => {
+    let tail = `Revoke "${tokenName}" in Settings, API tokens.`;
+    if (fromBrowser?.tokenId && a.envCfg.authToken) {
+      const r = await revokeOwnToken({ gatewayUrl: a.gatewayUrl, ownToken: a.envCfg.authToken, id: fromBrowser.tokenId });
+      tail = r.ok ? 'The token the browser made was revoked.' : `It could not be revoked (${r.reason}). Revoke "${tokenName}" in Settings, API tokens.`;
+    }
+    return refuse(d, `${why} ${tail}`);
+  };
+  // The browser makes the token, with an expiry. Any failure falls back to the by-hand steps below, never to a silent skip.
+  if (token === null && d.handoff && a.paste !== true) {
+    const days = a.days ?? AGENT_TOKEN_DEFAULT_DAYS;
+    d.out(`\nAlign will open your browser so you can confirm a read-only agent token that expires in ${days} days.`);
+    const got = await d.handoff({ env: a.envCfg, name: tokenName, days, say: (l) => d.out(l) });
+    if ('error' in got) {
+      d.out(`\nThe browser step did not finish: ${got.error}. Falling back to making the token by hand.`);
+    } else {
+      const bad = expiryProblem(got.expiresAt, days, d.now());
+      fromBrowser = got;
+      if (bad !== null) return refuseMade(`${bad} The token was not saved.`);
+      token = got.token;
+    }
+  }
   if (token === null) {
     d.out(`\n${tokenInstructions({ appUrl: resolveAppUrl(a.envCfg), appUrlGuessed: !(a.envCfg.kind === 'team' && a.envCfg.appUrl), gatewayUrl: a.gatewayUrl, tokenName })}`);
     token = (await d.secret('Paste the agent token (it is not shown): '))?.trim() ?? null;
     if (token === null || token === '') return refuse(d, 'No token was entered.');
   }
-  if (!TOKEN_SHAPE.test(token)) return refuse(d, 'That does not look like a token (printable characters, 8 to 512 of them).');
+  if (!TOKEN_SHAPE.test(token)) {
+    const why = 'That does not look like a token (printable characters, 8 to 512 of them).';
+    return fromBrowser !== null ? refuseMade(why) : refuse(d, why);
+  }
 
   const checked = await checkAgentToken({ gatewayUrl: a.gatewayUrl, token, own: ownIdentity });
-  if (!checked.ok) return refuse(d, checked.reason);
+  if (!checked.ok) return fromBrowser !== null ? refuseMade(checked.reason) : refuse(d, checked.reason);
   const tenantName = visible(checked.identity.tenantName).slice(0, NAME_MAX);
 
   // With no login of our own to compare against, the tenant cannot be checked here: a person says it is theirs.
   if (ownIdentity === null) {
     const q = `This token belongs to ${visible(checked.identity.email)} in "${tenantName}" (${visible(checked.identity.tenantId)}). Align could not check that against your own login. Is that right?`;
-    if (!(await d.confirm(q))) return refuse(d, 'The tenant was not confirmed, so the token was not saved. Log in with align login first, and Align checks it for you.');
+    if (!(await d.confirm(q))) {
+      const why = 'The tenant was not confirmed, so the token was not saved. Log in with align login first, and Align checks it for you.';
+      return fromBrowser !== null ? refuseMade(why) : refuse(d, why);
+    }
   }
 
   // What the token may do is read from the server by the name the person was asked to use. A name is not an identity, so this is
@@ -349,16 +387,29 @@ async function ensureCredential(
     if (found.kind === 'found') {
       why = null;
       tokenRef = { tokenId: found.row.id, tokenName };
+      // The server's own row, not the page's word: the expiry the browser step reported is checked against it.
+      if (fromBrowser !== null) {
+        const rowBad = expiryProblem(found.row.expires_at, a.days ?? AGENT_TOKEN_DEFAULT_DAYS, d.now());
+        if (rowBad !== null) return refuseMade(`The server's own record of the token disagrees with the browser step: ${rowBad} The token was not saved.`);
+      }
       const concern = capabilityConcern(found.row);
       if (concern) {
         d.out(`\nThis token is wider than reading only: ${concern}. Align needs only read.`);
-        if (!(await d.confirm('Use it anyway?'))) return refuse(d, 'The token was not saved. Make a new one with only "Read decisions and run checks".');
+        if (!(await d.confirm('Use it anyway?'))) {
+          const why2 = 'The token was not saved. Make a new one with only "Read decisions and run checks".';
+          return fromBrowser !== null ? refuseMade(why2) : refuse(d, why2);
+        }
       }
     } else {
       why = found.kind;
     }
   }
-  if (why !== null) {
+  if (why !== null && fromBrowser !== null) {
+    // The page asked for read only, but this process did not see the token's capabilities. Say so, and let the person decide.
+    if (fromBrowser.tokenId !== null) tokenRef = { tokenId: fromBrowser.tokenId, tokenName };
+    d.out(`\nCould not check what this token may do: ${WHY_UNCHECKED[why]}. The browser page asked for read only.`);
+    if (!(await d.confirm('Keep the token anyway?'))) return refuseMade('The token was not saved.');
+  } else if (why !== null) {
     d.out(`\nCould not check what this token may do: ${WHY_UNCHECKED[why]}. Settings, API tokens shows it.`);
     if (!(await d.confirm('Did you leave only "Read decisions and run checks" ticked when you made it?'))) return refuse(d, 'The token was not saved. Make a new one with only "Read decisions and run checks".');
   }
