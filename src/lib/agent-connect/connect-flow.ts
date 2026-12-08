@@ -305,6 +305,12 @@ async function ensureCredential(
     if (savedEnv.gatewayUrl.replace(/\/+$/, '') !== a.gatewayUrl) {
       return refuse(d, `"${a.dest}" is saved for ${visible(savedEnv.gatewayUrl)}, not ${a.gatewayUrl}. Run align connect agents --undo${envPart({ env: a.env })}${a.name ? ` --name ${a.name}` : ''}, then connect again.`);
     }
+    // The record vouches for one token and one gateway. If the file now says otherwise (a hand edit), the held token is not sent anywhere:
+    // checking it here would hand it to whichever server the edit named, and re-fingerprint it as the agent's.
+    const changed = agentDestinationChange(d.config, a.dest, savedEnv);
+    if (changed !== null) {
+      return refuse(d, `"${a.dest}" no longer holds ${changed === 'gateway' ? 'the gateway' : 'the token'} that align connect agents saved, so nothing was sent. Run align connect agents --undo${envPart({ env: a.env })}${a.name ? ` --name ${a.name}` : ''}, then connect again.`);
+    }
     const saved = savedEnv.authToken;
     if (saved) {
       const again = await checkAgentToken({ gatewayUrl: a.gatewayUrl, token: saved, own: ownIdentity });

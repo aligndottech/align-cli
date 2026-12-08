@@ -572,6 +572,22 @@ describe('align connect agents', () => {
       expect(gw.requests.slice(calls).every((q) => q.authorization !== `Bearer ${AGENT}`)).toBe(true);
     });
 
+    it('refuses a reconnect when the saved gateway was hand-edited to the one now selected, and sends the held token nowhere', async () => {
+      installClaudeCode();
+      const first = rig();
+      await runConnectAgents(first.deps, { env: 'prod' });
+      const calls = gw.requests.length;
+      const second = rig();
+      second.config.envs.set('prod-agent', first.config.envs.get('prod-agent')!);
+      // The record vouches for another server than the one the destination (and the selected env) now name.
+      second.config.records.set('prod-agent', { ...first.config.records.get('prod-agent')!, gatewayUrl: 'https://original.example' });
+      expect(await runConnectAgents(second.deps, { env: 'prod' })).toBe(1);
+      expect(second.all()).toContain('no longer holds the gateway');
+      expect(second.all()).toContain('--undo');
+      expect(gw.requests.slice(calls).every((q) => q.authorization !== `Bearer ${AGENT}`)).toBe(true);
+      expect(second.config.records.get('prod-agent')?.tokenSha256).toBe(first.config.records.get('prod-agent')?.tokenSha256);
+    });
+
     it('keeps the token id a first run matched when a later run adds another agent', async () => {
       installClaudeCode();
       gw.rows.push({ id: '11111111-1111-4111-8111-111111111111', name: 'align-agent-my-laptop-a1b2', created_at: 'x', principal_kind: 'agent', agent_scope: 'tenant', agent_capabilities: ['read'], expires_at: null, secret: AGENT });

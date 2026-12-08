@@ -60,6 +60,18 @@ describe('align login on a destination align connect agents made', () => {
     expect(out.join('\n')).not.toContain('align login --env prod-agent');
   });
 
+  it('whoami on an agent destination whose gateway was edited points at undo, not at a reconnect that would refuse', async () => {
+    const c = createConfigStore();
+    c.saveTeamDestination('prod-agent', DEST);
+    c.setAgentConnect('prod-agent', { env: 'prod', gatewayUrl: 'https://original.example', clients: ['Claude Code'], connectedAt: '2026-12-07T12:00:00.000Z' });
+    const program = new Command();
+    program.exitOverride();
+    registerLoginCommands(program);
+    try { await program.parseAsync(['whoami', '--env', 'prod-agent'], { from: 'user' }); } catch { /* exit:1 */ }
+    expect(out.join('\n')).toContain('Run: align connect agents --undo --env prod');
+    expect(out.join('\n')).not.toContain('it asks for a new agent token');
+  });
+
   it('whoami on an ordinary logged-out destination still says to log in', async () => {
     const c = createConfigStore();
     c.saveTeamDestination('acme', DEST);

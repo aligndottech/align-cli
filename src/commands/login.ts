@@ -4,7 +4,7 @@ import * as p from '@clack/prompts';
 import chalk from 'chalk';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
-import { agentsCommand, loginRefusalForAgentName } from '../lib/agent-connect/agent-destination.js';
+import { agentDestinationChange, agentsCommand, loginRefusalForAgentName } from '../lib/agent-connect/agent-destination.js';
 import { loginInteractive, saveTeamToken } from '../lib/login-flow.js';
 import { visible } from '../lib/share/visible.js';
 import { commandIntro } from '../lib/brand.js';
@@ -85,7 +85,10 @@ export function registerLoginCommands(program: Command): void {
       const env = config.getEnvironment(envName);
       if (!env.authToken && env.mode !== 'demo') {
         // An agent destination refuses `align login`; what fixes it is a new agent token, through connect agents.
-        const agentFix = config.getAgentConnect(envName) ? `Run: ${agentsCommand(config.getAgentConnect(envName)!, envName, false)}  (it asks for a new agent token), or undo it with --undo.` : `Run: align login --env ${envName}`;
+        const rec = config.getAgentConnect(envName);
+        // A changed gateway is not fixed by a new token: connect refuses it and wants the undo first.
+        const gatewayChanged = rec !== null && agentDestinationChange({ getAgentConnect: () => rec }, envName, config.getHeldEnvironment(envName)) === 'gateway';
+        const agentFix = rec ? (gatewayChanged ? `Its gateway no longer matches the one connect agents saved. Run: ${agentsCommand(rec, envName, true)}, then connect again.` : `Run: ${agentsCommand(rec, envName, false)}  (it asks for a new agent token), or undo it with --undo.`) : `Run: align login --env ${envName}`;
         console.log(chalk.yellow(`Not logged in to ${envName}. ${agentFix}`));
         process.exit(1);
       }
