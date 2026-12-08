@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.96.0](https://github.com/aligndottech/align-cli/compare/cli-v0.95.4...cli-v0.96.0) (2026-12-08)
+
+
+### Features
+
+* **cli:** ask once for a GitHub star after five real agent uses (ALI-2322) ([#780](https://github.com/aligndottech/align-cli/issues/780)) ([51ee593](https://github.com/aligndottech/align-cli/commit/51ee5939c893f949deb69c0f4250ba595c18a6f5))
+* **connect:** align connect agents makes the agent token through the browser, with an expiry (ALI-2327) ([#784](https://github.com/aligndottech/align-cli/issues/784)) ([184afc4](https://github.com/aligndottech/align-cli/commit/184afc4245ddbe0d22720ab4fc7a954b8bf2fb61))
+* **connect:** align connect agents wires your agents to a self-hosted gateway with an agent token (ALI-2286) ([#779](https://github.com/aligndottech/align-cli/issues/779)) ([de061c9](https://github.com/aligndottech/align-cli/commit/de061c96e1230d149dc5e8ab14ff0c8e98ec64dc))
+
+
+### Bug Fixes
+
+* **connect:** the agent-token guard covers every command, login, setup and logout, and the gateway URL (ALI-2357) ([#783](https://github.com/aligndottech/align-cli/issues/783)) ([2b4b38b](https://github.com/aligndottech/align-cli/commit/2b4b38b50b6a0ccafa09818036a0a64ccbf7a9c3))
+* **connect:** undo keeps a person's hook commands; keep a person's token out of an agent destination (ALI-2343, ALI-2329) ([#782](https://github.com/aligndottech/align-cli/issues/782)) ([514e655](https://github.com/aligndottech/align-cli/commit/514e6552311cd4bd33c8047d31d504a306252bf9))
+
 ## [0.95.4](https://github.com/aligndottech/align-cli/compare/cli-v0.95.3...cli-v0.95.4) (2026-12-06)
 
 
