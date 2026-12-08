@@ -805,7 +805,7 @@ Claude Code config (~/.claude.json or workspace .mcp.json):
       const { name: resolvedEnv, env } = resolveMcpEnvironment(opts.env, config);
       // A destination `align connect agents` made must still hold the agent token it saved. Anything else (a hand
       // edit, or a login that reached the name) would run the agents as a person. stderr only: stdout is the protocol channel.
-      const swapped = mcpRefusalForSwappedToken(config, resolvedEnv, env.authToken);
+      const swapped = mcpRefusalForSwappedToken(config, resolvedEnv, env.authToken, env.gatewayUrl);
       if (swapped !== null) {
         process.stderr.write(`${swapped}\n`);
         process.exit(1);

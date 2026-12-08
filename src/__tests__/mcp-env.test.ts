@@ -12,13 +12,15 @@ type Env = { mode: string; authToken: string | null; gatewayUrl?: string; localD
 function store(opts: { defaultEnv?: string; local?: Partial<Env>; cloud?: Partial<Env>; destinations?: string[] } = {}) {
   const { defaultEnv = 'prod', local = {}, cloud = {}, destinations = [] } = opts;
   const writes: string[] = [];
+  const envOf = (e: string): Env =>
+    e === 'local'
+      ? { mode: 'demo', authToken: null, gatewayUrl: 'http://localhost:8080', ...local }
+      : { mode: 'auth', authToken: null, gatewayUrl: 'https://api.align.tech', ...cloud };
   return {
     writes,
     getDefaultEnv: () => defaultEnv,
-    getEnvironment: (e: string): Env =>
-      e === 'local'
-        ? { mode: 'demo', authToken: null, gatewayUrl: 'http://localhost:8080', ...local }
-        : { mode: 'auth', authToken: null, gatewayUrl: 'https://api.align.tech', ...cloud },
+    getEnvironment: (e: string): Env => envOf(e),
+    getHeldEnvironment: (e: string): Env => envOf(e),
     hasTeamDestination: (n: string) => destinations.includes(n),
     listTeamDestinationNames: () => destinations,
     setLocalMode: (p: string) => { writes.push(p); },

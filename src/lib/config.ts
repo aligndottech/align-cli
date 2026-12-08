@@ -8,6 +8,7 @@ import { type ActiveScope, CONFLUENCE_PAGE_ID, type Narrowing, NOTION_ID, type S
 
 import { asDestinationName, type TeamDestinationName, validateDestinationName } from './destination-name.js';
 import { assertTransport } from './destination-trust.js';
+import { agentDestinationChange } from './agent-connect/agent-destination.js';
 import { alignConfigDir, ensurePrivateDir, tightenFile } from './private-files.js';
 import { defaultTokenVault, type TokenVault } from './token-store.js';
 import { envCredentials } from './token-env.js';
@@ -332,32 +333,50 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
   // map, and the segment is what stops a connector field of either name colliding with them.
   const fieldPrefix = (env: EnvName, connectorKey: string) => `${env}:${connectorKey}:field:`;
 
+  const heldEnvironment = (env: EnvName): EnvironmentConfig => {
+    // A team destination is exactly what `align join` stored. No builtin defaults, and none of
+    // the ALIGN_* overrides below: those exist for CI and self-hosts of the builtins, and on a
+    // named destination they would let the shell redirect a saved token to another server (S4, S5).
+    if (!Object.hasOwn(DEFAULTS, env)) {
+      const saved = isTeam(env) ? getEnvs()[env] : undefined;
+      if (saved === undefined) throw new Error(`Unknown environment "${String(env).slice(0, 40)}"`);
+      // The file is a person's to edit: the transport rule is re-checked on READ, so a hand-written plain-http gateway is unusable, not trusted.
+      if (saved.gatewayUrl) assertTransport(saved.gatewayUrl);
+      if (saved.appUrl) assertTransport(saved.appUrl);
+      return { authToken: null, tenantId: null, mode: 'auth', ...saved } as EnvironmentConfig;
+    }
+    const base = { ...DEFAULTS[env as BuiltinEnv], ...(getEnvs()[env] ?? {}) } as EnvironmentConfig;
+    // Env var overrides - useful for CI and self-hosted deployments
+    if (!base.authToken && process.env['ALIGN_TOKEN']) {
+      base.authToken = process.env['ALIGN_TOKEN'];
+    }
+    if (!base.tenantId && process.env['ALIGN_TENANT_ID']) {
+      base.tenantId = process.env['ALIGN_TENANT_ID'];
+    }
+    if (process.env['ALIGN_GATEWAY_URL']) {
+      base.gatewayUrl = process.env['ALIGN_GATEWAY_URL'];
+    }
+    return base;
+  };
+  const agentRecord = (name: string): AgentConnectRecord | null => {
+    const all = store.get('agentConnects') ?? {};
+    return Object.hasOwn(all, name) ? all[name]! : null;
+  };
+
   return {
+    /**
+     * What every command reads. A destination `align connect agents` made is vouched for by its record (token fingerprint and gateway
+     * URL); when what is saved no longer matches, the token is withheld, so no command (an `align check --env <dest>` hook included)
+     * sends a person's token, or the agent token to another host. Connect, undo and `align mcp` compare against the real value
+     * through getHeldEnvironment.
+     */
     getEnvironment(env: EnvName): EnvironmentConfig {
-      // A team destination is exactly what `align join` stored. No builtin defaults, and none of
-      // the ALIGN_* overrides below: those exist for CI and self-hosts of the builtins, and on a
-      // named destination they would let the shell redirect a saved token to another server (S4, S5).
-      if (!Object.hasOwn(DEFAULTS, env)) {
-        const saved = isTeam(env) ? getEnvs()[env] : undefined;
-        if (saved === undefined) throw new Error(`Unknown environment "${String(env).slice(0, 40)}"`);
-        // The file is a person's to edit: the transport rule is re-checked on READ, so a hand-written plain-http gateway is unusable, not trusted.
-        if (saved.gatewayUrl) assertTransport(saved.gatewayUrl);
-        if (saved.appUrl) assertTransport(saved.appUrl);
-        return { authToken: null, tenantId: null, mode: 'auth', ...saved } as EnvironmentConfig;
-      }
-      const base = { ...DEFAULTS[env as BuiltinEnv], ...(getEnvs()[env] ?? {}) } as EnvironmentConfig;
-      // Env var overrides - useful for CI and self-hosted deployments
-      if (!base.authToken && process.env['ALIGN_TOKEN']) {
-        base.authToken = process.env['ALIGN_TOKEN'];
-      }
-      if (!base.tenantId && process.env['ALIGN_TENANT_ID']) {
-        base.tenantId = process.env['ALIGN_TENANT_ID'];
-      }
-      if (process.env['ALIGN_GATEWAY_URL']) {
-        base.gatewayUrl = process.env['ALIGN_GATEWAY_URL'];
-      }
-      return base;
+      const held = heldEnvironment(env);
+      if (held.authToken && agentDestinationChange({ getAgentConnect: agentRecord }, env, held) !== null) return { ...held, authToken: null };
+      return held;
     },
+    /** The destination exactly as saved, with no agent guard: only code that compares it to the agent record should use it. */
+    getHeldEnvironment: heldEnvironment,
     /** One write: a crash cannot leave a token saved without the gateway it belongs to. */
     saveTeamDestination(
       name: string,
@@ -414,10 +433,7 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     listTeamDestinationNames(): string[] {
       return Object.keys(getEnvs()).filter(isTeam).sort();
     },
-    getAgentConnect(name: string): AgentConnectRecord | null {
-      const all = store.get('agentConnects') ?? {};
-      return Object.hasOwn(all, name) ? all[name]! : null;
-    },
+    getAgentConnect: agentRecord,
     setAgentConnect(name: string, record: AgentConnectRecord) {
       store.set('agentConnects', { ...(store.get('agentConnects') ?? {}), [name]: record });
     },

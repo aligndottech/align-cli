@@ -31,7 +31,7 @@ import { pathIsLinked, previewClient } from './preview.js';
 type ConfigStore = ReturnType<typeof createConfigStore>;
 
 export interface ConnectAgentsDeps {
-  config: Pick<ConfigStore, 'getEnvironment' | 'hasTeamDestination' | 'saveTeamDestination' | 'clear' | 'getAgentConnect' | 'setAgentConnect' | 'clearAgentConnect'>;
+  config: Pick<ConfigStore, 'getEnvironment' | 'getHeldEnvironment' | 'hasTeamDestination' | 'saveTeamDestination' | 'clear' | 'getAgentConnect' | 'setAgentConnect' | 'clearAgentConnect'>;
   /** Both stdin and stdout are terminals, so a person can answer. */
   interactive: boolean;
   /** Inside an agent align launched (ALIGN_WRAPPED): such a process is not the person, so it cannot do this. */
@@ -300,7 +300,7 @@ async function ensureCredential(
 
   // A destination from an earlier run is reused, and re-checked: a revoked token should say so now, not at the agent's first call.
   if (a.existing) {
-    const savedEnv = d.config.getEnvironment(a.dest as EnvName);
+    const savedEnv = d.config.getHeldEnvironment(a.dest as EnvName);
     // A saved destination that names another server is not this one's token: it would be sent to the wrong place, and shown as verified.
     if (savedEnv.gatewayUrl.replace(/\/+$/, '') !== a.gatewayUrl) {
       return refuse(d, `"${a.dest}" is saved for ${visible(savedEnv.gatewayUrl)}, not ${a.gatewayUrl}. Run align connect agents --undo${envPart({ env: a.env })}${a.name ? ` --name ${a.name}` : ''}, then connect again.`);
@@ -496,19 +496,19 @@ export async function runUndoAgents(d: ConnectAgentsDeps, opts: UndoOptions): Pr
     return 1;
   }
 
-  const heldNow = (() => { try { return d.config.getEnvironment(dest as EnvName).authToken; } catch { return null; } })();
+  const heldNow = (() => { try { return d.config.getHeldEnvironment(dest as EnvName); } catch { return null; } })();
   // The destination was made for an agent token. If it holds another token now (align join --replace, a hand edit), that token is
   // somebody's own login: it is never cleared or probed here. The agent wiring is already out, so only the record goes, and the
   // name is the person's again.
-  const swapped = agentTokenSwapped(d.config, dest, heldNow);
+  const swapped = agentTokenSwapped(d.config, dest, heldNow?.authToken, heldNow?.gatewayUrl);
   if (swapped) {
     // The wiring is out, but an agent entry undo did not know about (one added by hand, or an agent connect left alone) may still name
     // this destination. The record is what makes align mcp refuse the name, so it stays until the person has dealt with the token.
     d.config.setAgentConnect(dest, { ...record, clients: [] });
-    d.out(`\n"${dest}" holds a different token from the one connect agents saved, so it was left as it is on this machine. Delete or rename that destination in your Align config file yourself, then run this again: the record stays so that no agent can start on that token meanwhile. The agent token itself is still valid on ${record.gatewayUrl} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}.`);
+    d.out(`\n"${dest}" holds a different token from the one connect agents saved, so it was left as it is on this machine. Delete or rename that destination in your Align config file yourself, then run this again: the record stays so that no agent can start on that token meanwhile. The agent token itself is still valid on ${visible(record.gatewayUrl)} until you revoke it: Settings, API tokens${record.tokenName ? `, the one named "${visible(record.tokenName)}"` : ''}.`);
     return 1;
   }
-  const savedToken = heldNow;
+  const savedToken = heldNow?.authToken ?? null;
   const clearLocal = () => {
     d.config.clear(dest as EnvName);
     d.config.clearAgentConnect(dest);

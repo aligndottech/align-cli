@@ -43,7 +43,7 @@ describe('align login on a destination align connect agents made', () => {
     c.saveTeamDestination('prod-agent', DEST);
     c.setAgentConnect('prod-agent', { env: 'prod', gatewayUrl: DEST.gatewayUrl, clients: ['Claude Code'], connectedAt: '2026-12-07T12:00:00.000Z' });
     expect(await login(['--env', 'prod-agent', '--token', 'algt_the_persons_own_token'])).toBe('exit:1');
-    expect(out.join('\n')).toContain('align connect agents --undo --name prod-agent');
+    expect(out.join('\n')).toContain('align connect agents --undo --env prod');
     expect(createConfigStore().getEnvironment('prod-agent').authToken).toBe(DEST.authToken);
   });
 

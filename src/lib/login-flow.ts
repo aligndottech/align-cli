@@ -1,5 +1,6 @@
 import * as p from '@clack/prompts';
 import chalk from 'chalk';
+import { loginRefusalForAgentName } from './agent-connect/agent-destination.js';
 import { assertTransport } from './destination-trust.js';
 import { type VerifiedIdentity, verifyToken } from './join-flow.js';
 import { tryOpenUrl } from './open-url.js';
@@ -40,6 +41,9 @@ export function checkLoginUrl(raw: unknown, env: EnvironmentConfig): string {
 export async function saveTeamToken(
   env: EnvironmentConfig, envName: EnvName, token: string, config: ConfigStore, ctx: { wrapped: boolean; tty: boolean },
 ): Promise<VerifiedIdentity | string> {
+  // The choke point for a token written under a name: a destination connect agents made holds an agent token, and a person's would put every wired agent behind them.
+  const agentName = loginRefusalForAgentName(config, envName);
+  if (agentName) return agentName;
   if (ctx.wrapped) return 'A token for a team destination has to be saved by you, in your own terminal, not from inside an agent. Nothing was saved.';
   if (!ctx.tty) return 'Saving a token for a team destination needs a terminal. Nothing was saved.';
   const who = await verifyToken(env.gatewayUrl, token);
@@ -54,6 +58,11 @@ export async function loginInteractive(
   envName: EnvName,
   config: ConfigStore,
 ): Promise<boolean> {
+  const agentName = loginRefusalForAgentName(config, envName);
+  if (agentName) {
+    p.log.error(agentName);
+    return false;
+  }
   const spinner = p.spinner();
   spinner.start('Opening browser for login...');
 
@@ -100,6 +109,12 @@ export async function loginInteractive(
     return false;
   }
 
+  // The browser step can take minutes, and a connect that finished meanwhile made this name an agent destination.
+  const late = loginRefusalForAgentName(config, envName);
+  if (late) {
+    p.log.error(late);
+    return false;
+  }
   const token = result.data['token'] as string | undefined;
   if (!token) {
     p.log.error('No token received. Try again or use: align login --token <token>');

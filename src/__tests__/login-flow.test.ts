@@ -29,7 +29,7 @@ import type { EnvironmentConfig } from '../lib/config.js';
 const env: EnvironmentConfig = { gatewayUrl: 'https://gw', authToken: null, tenantId: null, mode: 'auth' };
 
 function fakeConfig() {
-  return { setAuthToken: vi.fn(), setTenantId: vi.fn() };
+  return { setAuthToken: vi.fn(), setTenantId: vi.fn(), getAgentConnect: vi.fn(() => null) };
 }
 type ConfigArg = Parameters<typeof loginInteractive>[2];
 const cast = (c: ReturnType<typeof fakeConfig>) => c as unknown as ConfigArg;

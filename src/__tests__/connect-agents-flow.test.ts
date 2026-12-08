@@ -22,15 +22,17 @@ function fakeConfig(gatewayUrl: string, loggedIn: boolean) {
   const envs = new Map<string, EnvironmentConfig>();
   const records = new Map<string, AgentConnectRecord>();
   const builtin = (): EnvironmentConfig => ({ gatewayUrl, authToken: loggedIn ? PERSON : null, tenantId: null, mode: 'auth' });
+  const held = (name: string): EnvironmentConfig => {
+    if (name === 'prod') return builtin();
+    const e = envs.get(name);
+    if (!e) throw new Error(`Unknown environment "${name}"`);
+    return e;
+  };
   return {
     envs,
     records,
-    getEnvironment: (name: string) => {
-      if (name === 'prod') return builtin();
-      const e = envs.get(name);
-      if (!e) throw new Error(`Unknown environment "${name}"`);
-      return e;
-    },
+    getEnvironment: (name: string) => held(name),
+    getHeldEnvironment: (name: string) => held(name),
     hasTeamDestination: (name: string) => envs.has(name),
     saveTeamDestination: (name: string, d: { gatewayUrl: string; appUrl: string; authToken: string; tenantId: string | null; orgNameClaimed?: string }) => {
       envs.set(name, { kind: 'team', mode: 'auth', gatewayUrl: d.gatewayUrl, appUrl: d.appUrl, authToken: d.authToken, tenantId: d.tenantId, ...(d.orgNameClaimed ? { orgNameClaimed: d.orgNameClaimed } : {}) });

@@ -110,8 +110,16 @@ and tells you if it still does. If you say no, it prints the command to revoke i
 (`align connect agents --undo --revoke <token id>`) and where to do it in the web app. Running
 `--undo` twice is safe.
 
-While an agent token is saved under a name, `align login --env <name>` refuses to replace it with
-your own token. Undo first.
+While an agent token is saved under a name, `align login --env <name>`, the login that `align setup`
+offers, and `align logout --env <name>` all refuse. Undo first.
+
+Connect also records a fingerprint of the agent token and the gateway it belongs to. If the file
+later holds a different token, or a different gateway, no command sends that token: `align mcp`
+stops with a reason, and every other command, the `align check` hooks included, behaves as if the
+destination had no token. This guards against accidents. A process that can read your 0600 config
+file can still read the token itself.
+A record from before fingerprints existed has no token fingerprint, so only a changed gateway is
+caught for it, until you run `align connect agents` again.
 
 ## Flags
 
