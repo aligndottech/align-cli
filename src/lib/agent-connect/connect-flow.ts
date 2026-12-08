@@ -360,7 +360,10 @@ async function ensureCredential(
     token = (await d.secret('Paste the agent token (it is not shown): '))?.trim() ?? null;
     if (token === null || token === '') return refuse(d, 'No token was entered.');
   }
-  if (!TOKEN_SHAPE.test(token)) return refuse(d, 'That does not look like a token (printable characters, 8 to 512 of them).');
+  if (!TOKEN_SHAPE.test(token)) {
+    const why = 'That does not look like a token (printable characters, 8 to 512 of them).';
+    return fromBrowser !== null ? refuseMade(why) : refuse(d, why);
+  }
 
   const checked = await checkAgentToken({ gatewayUrl: a.gatewayUrl, token, own: ownIdentity });
   if (!checked.ok) return fromBrowser !== null ? refuseMade(checked.reason) : refuse(d, checked.reason);

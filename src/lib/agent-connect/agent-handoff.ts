@@ -45,7 +45,11 @@ export function parseDays(raw: string | undefined): number | string {
 export function expiryProblem(expiresAt: string | null, days: number, now: Date): string | null {
   if (expiresAt === null) return 'The server made a token with no expiry, so it ignored the expiry that was asked for (an older server).';
   const t = Date.parse(expiresAt);
-  if (Number.isNaN(t)) return 'The server sent an expiry that is not a date.';
+  // Date.parse rolls a day that does not exist (30 February) into the next month, so the calendar date is checked as written.
+  const ymd = /^(\d{4})-(\d{2})-(\d{2})/.exec(expiresAt);
+  if (Number.isNaN(t) || (ymd !== null && new Date(Date.UTC(+ymd[1]!, +ymd[2]! - 1, +ymd[3]!)).toISOString().slice(0, 10) !== ymd[0])) {
+    return 'The server sent an expiry that is not a date.';
+  }
   const ms = t - now.getTime();
   if (ms <= 0) return 'The server sent an expiry that has already passed.';
   if (ms > (days + 1) * 86_400_000) return `The server's expiry is later than the ${days} days asked for.`;
@@ -55,6 +59,9 @@ export function expiryProblem(expiresAt: string | null, days: number, now: Date)
 export async function requestAgentTokenViaBrowser(a: HandoffRequest): Promise<HandoffResult | { error: string }> {
   const doFetch = a.fetchFn ?? fetch;
   const stop = new AbortController();
+  // Once the wait has ended (a token, a refusal or the timeout), a late answer from the server must not open a browser or print
+  // "waiting": the listener is closed and the caller has moved on. Its request is cancelled too.
+  const late = new AbortController();
   let refused = '';
   const wait = waitForCallback({
     ports: a.ports ?? CLI_CALLBACK_PORTS,
@@ -62,7 +69,8 @@ export async function requestAgentTokenViaBrowser(a: HandoffRequest): Promise<Ha
     signal: stop.signal,
     onBound: async (port, nonce) => {
       try {
-        const res = await doFetch(`${a.env.gatewayUrl}/auth/cli-init?port=${port}&nonce=${nonce}`);
+        const res = await doFetch(`${a.env.gatewayUrl}/auth/cli-init?port=${port}&nonce=${nonce}`, { signal: late.signal });
+        if (late.signal.aborted) return;
         if (!res.ok) throw new Error(`the server answered ${res.status}`);
         const body = (await res.json()) as { url?: unknown };
         const checked = checkLoginUrl(body.url, a.env);
@@ -84,10 +92,13 @@ export async function requestAgentTokenViaBrowser(a: HandoffRequest): Promise<Ha
         u.searchParams.set('days', String(a.days));
         u.searchParams.set('name', a.name);
         const url = u.toString();
+        if (late.signal.aborted) return;
         const opened = await (a.open ?? tryOpenUrl)(url);
+        if (late.signal.aborted) return;
         a.say(opened ? `Opened your browser. If nothing happened, open:\n  ${visible(url)}` : `Could not open a browser here. Open:\n  ${visible(url)}`);
         a.say('Confirm the token there. Waiting up to 3 minutes...');
       } catch (e) {
+        if (late.signal.aborted) return;
         refused = `could not ask the server for the sign-in page (${visible(String((e as Error).message).slice(0, 120))})`;
         stop.abort();
       }
@@ -98,6 +109,8 @@ export async function requestAgentTokenViaBrowser(a: HandoffRequest): Promise<Ha
     got = await wait;
   } catch (e) {
     return { error: refused !== '' ? refused : (e as Error).message === 'cancelled' ? 'it was cancelled' : `no token came back (${visible((e as Error).message)})` };
+  } finally {
+    late.abort();
   }
   const token = got.data['token'];
   if (typeof token !== 'string' || token === '') return { error: 'the browser page sent no token' };

@@ -24,6 +24,12 @@ describe('expiryProblem', () => {
     expect(expiryProblem('soon', 7, NOW)).toMatch(/not a date/);
     expect(expiryProblem(days(8.01), 7, NOW)).toMatch(/later than the 7 days/);
   });
+  it('refuses a calendar date that does not exist, which Date.parse would quietly roll into the next month', () => {
+    // 30 February 2027 is about 85 days out, inside a 90-day request, so only the calendar check can refuse it.
+    expect(expiryProblem('2027-02-30T12:00:00Z', 90, NOW)).toMatch(/not a date/);
+    expect(expiryProblem('2027-02-28T12:00:00Z', 90, NOW)).toBeNull();
+    expect(expiryProblem('2027-02-28T12:00:00.123+00:00', 90, NOW)).toBeNull();
+  });
 });
 
 /** The browser, played by the test: it takes the URL the CLI opens and posts to the loopback listener as the web page does. */
@@ -139,6 +145,26 @@ describe('requestAgentTokenViaBrowser', () => {
     const q = new URL(opened[0]!).searchParams;
     expect([q.get('scope'), q.get('days'), q.get('name'), q.get('mint')]).toEqual([null, '7', 'mine', 'agent']);
     expect(q.getAll('mint')).toHaveLength(1);
+  });
+
+  it('a sign-in address that arrives after the wait has ended opens nothing and says nothing, and its request is cancelled', async () => {
+    const open = vi.fn().mockResolvedValue(true);
+    const said: string[] = [];
+    let signal: AbortSignal | undefined;
+    const out = await requestAgentTokenViaBrowser({
+      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: (l) => said.push(l), ports: [47820], timeoutMs: 50, open,
+      fetchFn: (async (u: string, init?: { signal?: AbortSignal }) => {
+        signal = init?.signal ?? undefined;
+        await new Promise((r) => setTimeout(r, 150));
+        const q = new URL(u).searchParams;
+        return { ok: true, status: 200, json: async () => ({ url: `http://127.0.0.1:1/cli-login?port=${q.get('port')}&nonce=${q.get('nonce')}` }) } as Response;
+      }) as unknown as typeof fetch,
+    });
+    expect(out).toEqual({ error: expect.stringContaining('no token came back') });
+    await new Promise((r) => setTimeout(r, 250));
+    expect(signal?.aborted).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    expect(said).toEqual([]);
   });
 
   it('says so when the server cannot be asked for the page', async () => {

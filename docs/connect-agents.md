@@ -50,16 +50,32 @@ destination (default `<env>-agent`). The agent token lives in that destination, 
 config file (mode 0600). No token is written into any agent's config file, and your own login is
 never given to an agent.
 
-Align **cannot make the token for you from the command line**. The server lets only a browser
-sign-in create a token (`POST /auth/api-tokens`), and a CLI token is not one. So the command tells
-you the steps and waits:
+**The browser makes the token, and it expires.** The server lets only a browser sign-in create a
+token (`POST /auth/api-tokens`), and a CLI token is not one. So by default the command opens your
+web app, you confirm a read-only agent token there, and the page hands it to this command on your
+own computer (a loopback port, never a URL). It lasts 30 days unless you pass
+`--expires-in <days>` (1 to 90). A token that comes back with no expiry, or with an expiry later
+than you asked for, is refused and never saved: that means an older server ignored the request.
+The check refuses only an expiry that is missing, already past, or too late. An earlier expiry
+than you asked for is accepted. The server's own record of the token is checked the same way.
+Agent tokens cannot be renewed. When one expires, run `align connect agents --undo` (with the same
+`--env` and `--name` you connected with), then connect again: a plain rerun checks the saved token
+first, and stops when the server refuses it. If the browser step fails, Align says why and falls
+back to making the token by hand.
+
+**By hand: `--paste`, `ALIGN_AGENT_TOKEN`, or the fallback.** With `--paste`, or when the browser
+step fails, the command prints these steps and waits for you to paste the token:
 
 1. Open Settings, API tokens in your web app.
 2. Name the token exactly as printed (`align-agent-<your machine>-<four letters>`). The letters
    change every run, so a token left from an earlier run is never mistaken for this one.
 3. Tick "This token is for an agent".
 4. Leave only "Read decisions and run checks" ticked.
-5. Generate it, copy it, and paste it when asked (or set `ALIGN_AGENT_TOKEN` for a script).
+5. Generate it, copy it, and paste it when asked (or set `ALIGN_AGENT_TOKEN` for a script, which
+   skips the browser too).
+
+A token made by hand in Settings has no expiry. Revoke it when you stop using it (`--undo` offers
+to). To swap it for one that expires, run `--undo`, then connect again without `--paste`.
 
 Before it saves the token it checks, against your server:
 
@@ -73,16 +89,6 @@ Before it saves the token it checks, against your server:
   if it can do more than read. You can accept that or stop. A name is not an identity, so when the
   lookup finds nothing, finds two, or you are not logged in, Align says it could not check and
   asks you to confirm that you left only read ticked.
-
-**The browser makes the token, and it expires.** Align opens your web app, you confirm a read-only
-agent token there, and the page hands it to this command on your own computer (a loopback port,
-never a URL). It lasts 30 days unless you pass `--expires-in <days>` (1 to 90). A token that comes
-back with no expiry, or one far from what you asked for, is refused and never saved: that means an
-older server ignored the request. Agent tokens cannot be renewed. When one expires, run the command
-again. If the browser step fails, Align says why and falls back to making the token by hand.
-
-**`--paste`, or `ALIGN_AGENT_TOKEN`, skips the browser.** A token made by hand in Settings has no
-expiry. Revoke it when you stop using it (`--undo` offers to).
 
 ## What each agent gets
 

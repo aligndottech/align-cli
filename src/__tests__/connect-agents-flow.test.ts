@@ -330,6 +330,8 @@ describe('align connect agents', () => {
       expect(r.all()).toContain('/settings?tab=api-tokens');
       expect(r.all()).toContain('leave only "Read decisions and run checks"');
       expect(r.all()).toContain('Agent tokens made by hand have no expiry');
+      // A plain rerun reuses the saved token, so the way to one that expires goes through --undo first.
+      expect(r.all()).toContain('align connect agents --undo, then run this again without --paste');
     });
 
     describe('what the token may do, read from the server when the CLI has a login to ask with', () => {
@@ -1189,6 +1191,18 @@ describe('align connect agents: the browser makes the token', () => {
     expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(1);
     expect(r.all()).toContain('The token the browser made was revoked.');
     expect(gw.rows.filter((x) => x.id === ROW_ID)).toHaveLength(0);
+  });
+
+  it('revokes a browser-made token that is not token-shaped (a trailing newline), instead of leaving it live', async () => {
+    const original = installClaudeCode();
+    gw.rows.push({ ...row(['read']), secret: AGENT });
+    const r = rig({ now: NOW });
+    withHandoff(r, { token: `${AGENT}\n`, tokenId: ROW_ID, expiresAt: inDays(30) });
+    expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(1);
+    expect(r.all()).toContain('does not look like a token');
+    expect(r.all()).toContain('The token the browser made was revoked.');
+    expect(gw.rows.filter((x) => x.id === ROW_ID)).toHaveLength(0);
+    expect(read(claudeJson())).toBe(original);
   });
 
   it('asks the person to revoke it instead when there is no login to revoke with, and sends no DELETE', async () => {
