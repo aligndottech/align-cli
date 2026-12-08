@@ -4,6 +4,7 @@ import * as p from '@clack/prompts';
 import chalk from 'chalk';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
+import { agentDestinationChange, agentsCommand, loginRefusalForAgentName } from '../lib/agent-connect/agent-destination.js';
 import { loginInteractive, saveTeamToken } from '../lib/login-flow.js';
 import { visible } from '../lib/share/visible.js';
 import { commandIntro } from '../lib/brand.js';
@@ -21,9 +22,10 @@ export function registerLoginCommands(program: Command): void {
       const env = config.getEnvironment(envName);
 
       // A destination `align connect agents` made holds an AGENT token, and every agent wired to it runs on that token. A login would
-      // replace it with the person's own, and those agents would then act as them, with their role.
-      if (config.getAgentConnect(envName)) {
-        console.error(chalk.red(`"${envName}" holds the agent token that align connect agents saved. A login would replace it with yours, and every agent wired to it would then act as you. Run: align connect agents --undo${envName === 'prod' ? '' : ` --name ${envName}`}`));
+      // replace it with the person's own. Checked here for the plain-token path too; the interactive and team paths check again in login-flow.
+      const agentName = loginRefusalForAgentName(config, envName);
+      if (agentName) {
+        console.error(chalk.red(agentName));
         process.exit(1);
         return;
       }
@@ -60,6 +62,13 @@ export function registerLoginCommands(program: Command): void {
     .action((opts: { env?: EnvName }) => {
       const envName = resolveEnv(opts.env);
       const config = createConfigStore();
+      // The agent token is what the wired agents run on. Logging out would strip it and leave the destination open to the next login.
+      const agentName = loginRefusalForAgentName(config, envName, 'logout');
+      if (agentName) {
+        console.error(chalk.red(agentName));
+        process.exit(1);
+        return;
+      }
       // A team destination keeps its entry (gateway, web app) and loses only the token, so `align login --env <name>` renews it.
       if (config.hasTeamDestination(envName)) config.clearTeamToken(envName);
       else config.clear(envName);
@@ -76,7 +85,10 @@ export function registerLoginCommands(program: Command): void {
       const env = config.getEnvironment(envName);
       if (!env.authToken && env.mode !== 'demo') {
         // An agent destination refuses `align login`; what fixes it is a new agent token, through connect agents.
-        const agentFix = config.getAgentConnect(envName) ? `Run: align connect agents --env ${config.getAgentConnect(envName)!.env} --name ${envName}  (it asks for a new agent token), or undo it with --undo.` : `Run: align login --env ${envName}`;
+        const rec = config.getAgentConnect(envName);
+        // A changed gateway is not fixed by a new token: connect refuses it and wants the undo first.
+        const gatewayChanged = rec !== null && agentDestinationChange({ getAgentConnect: () => rec }, envName, config.getHeldEnvironment(envName)) === 'gateway';
+        const agentFix = rec ? (gatewayChanged ? `Its gateway no longer matches the one connect agents saved. Run: ${agentsCommand(rec, envName, true)}, then connect again.` : `Run: ${agentsCommand(rec, envName, false)}  (it asks for a new agent token), or undo it with --undo.`) : `Run: align login --env ${envName}`;
         console.log(chalk.yellow(`Not logged in to ${envName}. ${agentFix}`));
         process.exit(1);
       }

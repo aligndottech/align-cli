@@ -14,7 +14,8 @@ type ConfigStore = ReturnType<typeof createConfigStore>;
  */
 export function resolveMcpEnvironment(flag: string | undefined, config: ConfigStore, localDbPath: string = getLocalDbPath()): { name: EnvName; env: EnvironmentConfig } {
   const name = resolveEnv(flag, { preferLocalEmbedded: true, config });
-  const env = config.getEnvironment(name);
+  // Unguarded on purpose: `align mcp` compares what is held with the agent record itself, so it can say why it refused.
+  const env = config.getHeldEnvironment(name);
   // A set ALIGN_GATEWAY_URL names a server, and a saved team destination (`align join`) means the
   // person belongs to a team graph: neither is "nothing set up", so both keep the old resolution.
   const chosen = Boolean(flag || process.env['ALIGN_ENV'] || process.env['ALIGN_GATEWAY_URL']);
