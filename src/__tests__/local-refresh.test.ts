@@ -355,6 +355,35 @@ describe('the refresh child', () => {
     }
   });
 
+  it('preserves # characters in previously imported --docs-path directories and filenames', async () => {
+    const policies = path.join(repo, 'policies#team');
+    fs.mkdirSync(policies, { recursive: true });
+    fs.writeFileSync(path.join(policies, 'storage.md'), '# Team Storage v1\n\n## Decision\n\nStore artifacts in S3.\n');
+    fs.writeFileSync(path.join(policies, 'note#1.md'), '# Team Note v1\n\n## Decision\n\nRotate keys quarterly.\n');
+    git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'add policies#team docs');
+    const { fetchDocsItems } = await import('../lib/fetchers/docs.js');
+    const { createGatewayClient } = await import('../lib/gateway-client.js');
+    const startCwd = process.cwd();
+    process.chdir(repo);
+    try {
+      const client = createGatewayClient({ mode: 'local-embedded', localDbPath: graph.dbPath } as never);
+      await client.ingestBatch((await fetchDocsItems({ limit: 50, cwd: repo, extraDocsPaths: ['policies#team'] })).items, { classify: false, keyed: true });
+      (client as unknown as { close(): void }).close();
+      await recordImportedHead(repo);
+      fs.writeFileSync(path.join(policies, 'storage.md'), '# Team Storage v2\n\n## Decision\n\nStore artifacts in R2.\n');
+      fs.writeFileSync(path.join(policies, 'note#1.md'), '# Team Note v2\n\n## Decision\n\nRotate keys monthly.\n');
+      fs.writeFileSync(path.join(policies, 'retention.md'), '# Team Retention Policy\n\n## Decision\n\nRetain audit logs for 90 days.\n');
+      git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'update policies#team docs');
+      expect(await runLocalRefresh(repo)).toBe('refreshed');
+      const docs = gitRows().filter((r) => r.platform === 'docs');
+      expect(docs.some((r) => /Team Storage v2/.test(r.title))).toBe(true);
+      expect(docs.some((r) => /Team Note v2/.test(r.title))).toBe(true);
+      expect(docs.some((r) => /Team Retention Policy/.test(r.title))).toBe(true);
+    } finally {
+      process.chdir(startCwd);
+    }
+  });
+
   it('refreshes a newly added ADR even past the 500-file working-tree cap, and reports incomplete on read failure or cap overflow', async () => {
     const { fetchDocsItemsAtCommit } = await import('../lib/fetchers/docs.js');
     // Seed 501 ADRs in a single commit, then add 0502 in a second commit; commit-scoped fetch reads only the changed file.

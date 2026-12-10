@@ -83,6 +83,10 @@ export type RefreshOutcome = 'not-local' | 'no-record' | 'busy' | 'rewritten' | 
 
 const isDocFile = (file: string): boolean => /\.(mdx?|markdown|adoc|asciidoc)$/i.test(file);
 
+/** Strip only a trailing section/rule anchor (`#slug` or `#slug~key`) after a doc extension, preserving `#` in directory or file names. */
+const stripDocAnchor = (url: string): string =>
+  isDocFile(url) ? url : url.replace(/(\.(?:mdx?|markdown|adoc|asciidoc))#[a-z0-9-~]*$/i, '$1');
+
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
@@ -104,13 +108,15 @@ async function storedDocsScope(
   try {
     const rows = db.listDecisions({ platform: 'docs', repo });
     if (rows.length === 0) return null;
-    baseUrls = [...new Set(rows.map((r) => (r.sourceUrl ?? '').split('#')[0]).filter(Boolean))];
+    baseUrls = [...new Set(rows.map((r) => stripDocAnchor(r.sourceUrl ?? '')).filter(Boolean))];
   } finally {
     db.close();
   }
 
   const [remoteUrl, branch] = await Promise.all([getRemoteUrl({ cwd }), getCurrentBranch({ cwd }).catch(() => 'main')]);
-  const localScope = repoWebBase(remoteUrl) ? null : await localBlobScope({ cwd });
+  const web = repoWebBase(remoteUrl);
+  const remotePrefix = web ? (web.kind === 'gitlab' ? `${web.base}/-/blob/` : `${web.base}/blob/`) : null;
+  const localScope = web ? null : await localBlobScope({ cwd });
   const storedPaths = new Set<string>();
   const extraDocsDirs = new Set<string>();
 
@@ -118,11 +124,18 @@ async function storedDocsScope(
   const knownRelPaths: string[] = [];
   const otherBranchUrls: string[] = [];
   for (const url of baseUrls) {
-    const idx = url.indexOf('/blob/');
-    if (idx === -1) continue;
-    let rest = url.slice(idx + 6);
-    if (url.startsWith('git://blob/') && localScope && rest.startsWith(`${localScope}/`)) {
-      rest = rest.slice(localScope.length + 1);
+    let rest: string;
+    if (remotePrefix && url.startsWith(remotePrefix)) {
+      rest = url.slice(remotePrefix.length);
+    } else if (url.startsWith('git://blob/')) {
+      rest = url.slice('git://blob/'.length);
+      if (localScope && rest.startsWith(`${localScope}/`)) {
+        rest = rest.slice(localScope.length + 1);
+      }
+    } else {
+      const idx = url.indexOf('/blob/');
+      if (idx === -1) continue;
+      rest = url.slice(idx + 6);
     }
     if (rest.startsWith(`${branch}/`)) {
       knownRelPaths.push(rest.slice(branch.length + 1));
