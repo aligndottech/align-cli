@@ -7,7 +7,8 @@ import { createConfigStore } from './config.js';
  * callers share it.
  * v1 (the default): one call over the whole set (local-set-classifier.ts). A candidate v1 judged as having no
  * relationship comes back typed `relates` at its similarity, exactly what a judged, unrelated
- * pair reads as to every caller today; a whole-call failure is reported on every candidate.
+ * pair reads as to every caller today; a whole-call failure is reported on every candidate, and an
+ * entry the contract refused is a `classifier_unparseable` failure on its own candidate.
  *
  * `order` picks which side is A in v0's "how does B relate to A" prompt. Every caller now passes
  * 'candidate-first' (the recorded decision is A, the proposed change or new capture is B), so
@@ -44,6 +45,8 @@ export interface CandidateClassification {
   outcomes: ClassificationOutcome[];
   /** v1 only: what its prompt left out for lack of window (#719). */
   cuts?: PromptCuts;
+  /** v1 only: answer entries that named no candidate, so no outcome below holds them. */
+  unattributed?: number;
 }
 
 /**
@@ -82,10 +85,15 @@ async function classifyUnchecked(
     return {
       version,
       ...(result.cuts ? { cuts: result.cuts } : {}),
-      outcomes: result.verdicts.map((v) => ({
-        ok: true,
-        relationship: { type: (v.relation ?? 'relates') as RelationshipType, confidence: v.confidence, ...(v.reason ? { reason: v.reason } : {}), ...(v.evidence ? { evidence: v.evidence } : {}) },
-      })),
+      ...(result.unattributed ? { unattributed: result.unattributed } : {}),
+      // A discarded entry is a failure, not `relates`: reading it as "judged, unrelated" is how an
+      // `incompatible` without evidence turned into a clean pass.
+      outcomes: result.verdicts.map((v): ClassificationOutcome => v.discarded
+        ? { ok: false, reason: 'classifier_unparseable', discarded: true }
+        : {
+          ok: true,
+          relationship: { type: (v.relation ?? 'relates') as RelationshipType, confidence: v.confidence, ...(v.reason ? { reason: v.reason } : {}), ...(v.evidence ? { evidence: v.evidence } : {}) },
+        }),
     };
   }
   const pair = deps.pair ?? classifyRelationship;

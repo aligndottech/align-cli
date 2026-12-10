@@ -79,7 +79,7 @@ export async function judgeAgainstDecisionsFile(
   }));
   const subject = { title: opts.title ?? 'Proposed change', summary: diff, decidedAt: null, platform: 'cli' };
   let cut = false;
-  const { outcomes } = await (deps.classify ?? classifyCandidates)(subject, candidates, 'candidate-first', { set: makeSetClassifier(() => { cut = true; }) });
+  const { outcomes, unattributed = 0 } = await (deps.classify ?? classifyCandidates)(subject, candidates, 'candidate-first', { set: makeSetClassifier(() => { cut = true; }) });
 
   const typed = candidates.map((c, i) => {
     const outcome = outcomes[i];
@@ -102,11 +102,13 @@ export async function judgeAgainstDecisionsFile(
       basis: 'model' as const, // a model's verdict: a question for the owner, never a refusal
     }));
   const confidence = Math.max(0, ...typed.map(({ rel }) => rel?.confidence ?? 0));
-  const failed = typed.find(({ outcome }) => !outcome?.ok);
+  const failed = typed.find(({ outcome }) => outcome?.ok !== true && !outcome?.discarded);
+  // Answer items the judge gave and the contract refused, or that named no decision. Same rule as checkAlignment.
+  const unverified = typed.filter(({ outcome }) => outcome?.ok === false && outcome.discarded).length + unattributed;
 
-  // A question does not refuse, so it must not hide a decision that was cut or not classified:
+  // A question does not refuse, so it must not hide a decision that was cut, not classified or set aside:
   // that check is incomplete, and falls through to `unknown` below.
-  if (conflicts.length && !((cut || failed) && statusForConflicts(conflicts) === 'question')) {
+  if (conflicts.length && !((cut || failed || unverified) && statusForConflicts(conflicts) === 'question')) {
     return {
       status: statusForConflicts(conflicts), // a model's verdict is a question, never a refusal
       confidence,
@@ -143,6 +145,19 @@ export async function judgeAgainstDecisionsFile(
       relevant_decisions,
       conflicts: [],
       message: `Could not check this change against the ${decisions.length} decision(s) in ${opts.file}: the judge did not run. This is NOT a pass.${hint}`,
+    };
+  }
+
+  if (unverified) {
+    return {
+      status: 'unknown',
+      reason: 'classifier_unparseable',
+      confidence: 0,
+      relevant_decisions,
+      conflicts: [],
+      message: `Could not verify ${unverified} of the judge's answer item(s) about the ${decisions.length} decision(s) in ${opts.file}: ` +
+        `it gave a verdict Align could not read (such as a conflict without its evidence quotes), so the item was set aside, not counted as "no conflict".${
+          conflicts.length ? ` It also flagged ${conflicts.length} decision(s).` : ''} This is NOT a pass.`,
     };
   }
 
