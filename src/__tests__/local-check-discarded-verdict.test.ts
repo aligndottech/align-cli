@@ -1,5 +1,5 @@
 /**
- * ALI-2464 (reported by Aleksei Khvostov against 0.96.0): a judge answer the contract refuses must not
+ * Reported against 0.96.0: a judge answer the contract refuses must not
  * read as a pass. The v1 judge named a decision `incompatible` without the evidence quotes the contract
  * requires; the set classifier dropped the entry and the local check said `aligned`, byte for byte
  * the same as a judge that found nothing.
@@ -63,7 +63,7 @@ beforeEach(() => {
 const EV = { new_quote: 'Add Str.__mod__ for printf-style formatting', existing_quote: 'Printf % is removed.' };
 const answer = (similar: unknown[]) => mockProvider.mockResolvedValue({ ok: true, text: JSON.stringify({ relationships: { similar } }) });
 
-describe('local check: a judge item the contract refuses is never a pass (ALI-2464)', () => {
+describe('local check: a judge item the contract refuses is never a pass', () => {
   it('incompatible with no evidence -> unknown, naming how many items could not be verified', async () => {
     answer([{ decision_ref: 1, type: 'incompatible', confidence: 0.95, reasons: ['reintroduces printf'], replaced: null }]);
     const r = await client.checkAlignment(CHANGE);

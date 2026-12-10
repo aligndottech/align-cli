@@ -15,7 +15,7 @@
  * quotes, a type outside the offer) also gets `relation: null`, marked `discarded`. An entry that
  * names no candidate, or a repeat that disagrees with the first entry for its candidate, is counted
  * in `unattributed`. Both are the judge saying something we did not use, which a check must not
- * report as "nothing related" (ALI-2464). A whole-call failure is reported once, for the set.
+ * report as "nothing related". A whole-call failure is reported once, for the set.
  */
 import { DETERMINISTIC_TEMPERATURE } from '@aligndottech/connector-core';
 import { parseRelationshipItem } from '../detector/relationship-contract.js';

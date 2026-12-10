@@ -115,7 +115,7 @@ describe('classifyCandidateSet: verdicts', () => {
     expect(r.ok && r.verdicts[0]!.relation).toBeNull();
   });
 
-  // ALI-2464: the dropped entry is marked, so a check can tell "judged, nothing related" from "the judge
+  // The dropped entry is marked, so a check can tell "judged, nothing related" from "the judge
   // said something the contract refused". Unmarked, both read as no relationship and the check passed.
   it('an entry the contract refuses marks its candidate discarded; an omitted or readable one does not', async () => {
     const r = await classifyCandidateSet(subject, cands(3), fake({ similar: [

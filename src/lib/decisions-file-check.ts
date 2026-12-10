@@ -103,7 +103,7 @@ export async function judgeAgainstDecisionsFile(
     }));
   const confidence = Math.max(0, ...typed.map(({ rel }) => rel?.confidence ?? 0));
   const failed = typed.find(({ outcome }) => outcome?.ok !== true && !outcome?.discarded);
-  // ALI-2464: answer items the judge gave and the contract refused, or that named no decision. Same rule as checkAlignment.
+  // Answer items the judge gave and the contract refused, or that named no decision. Same rule as checkAlignment.
   const unverified = typed.filter(({ outcome }) => outcome?.ok === false && outcome.discarded).length + unattributed;
 
   // A question does not refuse, so it must not hide a decision that was cut, not classified or set aside:

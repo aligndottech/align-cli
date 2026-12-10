@@ -1195,7 +1195,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // `question` does not refuse, so it must not hide an unchecked candidate (CI would exit 0
       // over a decision nobody checked): that check is incomplete, and falls through to `unknown`.
       const unclassified = typed.find(t => !t.typed && !t.discarded);
-      // ALI-2464: the judge DID answer for these, and the contract refused the entry (an `incompatible`
+      // The judge DID answer for these, and the contract refused the entry (an `incompatible`
       // without its evidence quotes) or it named no candidate. Dropped silently, that answer read
       // exactly like "nothing conflicts", so it is counted and kept out of `aligned` like an unchecked one.
       const unverified = typed.filter(t => t.discarded).length + unattributed;

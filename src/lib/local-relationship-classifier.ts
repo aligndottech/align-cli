@@ -69,7 +69,7 @@ export type ClassificationOutcome =
    */
   | {
     ok: false; reason: ClassifierFailureReason; failure?: LlmFailure;
-    /** The judge DID answer for this candidate, and the contract refused its entry (ALI-2464): set aside, not unrun. */
+    /** The judge DID answer for this candidate, and the contract refused its entry: set aside, not unrun. */
     discarded?: true;
   };
 

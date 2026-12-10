@@ -44,7 +44,7 @@ export interface CandidateClassification {
   outcomes: ClassificationOutcome[];
   /** v1 only: what its prompt left out for lack of window (#719). */
   cuts?: PromptCuts;
-  /** v1 only: answer entries that named no candidate, so no outcome below holds them (ALI-2464). */
+  /** v1 only: answer entries that named no candidate, so no outcome below holds them. */
   unattributed?: number;
 }
 
@@ -67,7 +67,7 @@ export async function classifyCandidates(
       ...(result.cuts ? { cuts: result.cuts } : {}),
       ...(result.unattributed ? { unattributed: result.unattributed } : {}),
       // A discarded entry is a failure, not `relates`: reading it as "judged, unrelated" is how an
-      // `incompatible` without evidence turned into a clean pass (ALI-2464).
+      // `incompatible` without evidence turned into a clean pass.
       outcomes: result.verdicts.map((v): ClassificationOutcome => v.discarded
         ? { ok: false, reason: 'classifier_unparseable', discarded: true }
         : {

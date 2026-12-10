@@ -175,7 +175,7 @@ describe('--decisions-file: never opens the graph', () => {
   });
 });
 
-// ALI-2464 (Aleksei Khvostov's report against 0.96.0): an `incompatible` with no evidence failed the
+// Reported against 0.96.0: an `incompatible` with no evidence failed the
 // contract, was dropped, and the file check printed the same `aligned`, exit 0, as a judge that found nothing.
 describe('--decisions-file: a judge item the contract refuses is never a pass', () => {
   const noEvidence = (ref: number) => ({ decision_ref: ref, type: 'incompatible', confidence: 0.95, replaced: null, reasons: ['The diff moves data to MongoDB.'] });
