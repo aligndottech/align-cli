@@ -33,6 +33,8 @@ export class DecisionsFileError extends Error {
 const RULES_HEADING = /^##\s+Rules written in this repo\s*$/i;
 // An agent's unratified claim is not something a human decided, and the file itself says not to treat it as governing.
 const UNRATIFIED_HEADING = /^##\s+Agent-decided, not yet ratified/i;
+// A draft or a proposal is not a decision, and the file says so (decisions-context.ts DRAFTS_HEADING).
+const DRAFTS_HEADING = /^##\s+Drafts and proposals, not accepted\s*$/i;
 const LABEL = /\s\[(agent-decided[^\]]*)\]$/;
 const URL_TAIL = /\s-\s(https?:\/\/\S+)$/;
 const CITE_TAIL = /\s\(((?:[\w.-]+\/)?[\w.-]+#\d+|[\w.-]+@[0-9a-f]{7,40})\)$/;
@@ -55,7 +57,7 @@ export function parseDecisionsFile(text: string, label = 'the decisions file'): 
   let why = false;
   for (const raw of text.split(/\r?\n/)) {
     if (/^#{1,6}\s/.test(raw)) {
-      skipping = UNRATIFIED_HEADING.test(raw);
+      skipping = UNRATIFIED_HEADING.test(raw) || DRAFTS_HEADING.test(raw);
       kind = RULES_HEADING.test(raw) ? 'rule' : 'decision';
       current = null;
       why = false;

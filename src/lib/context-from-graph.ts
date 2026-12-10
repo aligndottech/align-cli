@@ -22,6 +22,8 @@ import { isDependencyBumpSubject, isRenovateBump, TITLE_CUT_AT } from './commit-
 import { decidedTime, tidyDecisions } from './decisions-tidy.js';
 import { DECISION_SHAPED, MECHANICAL_PREFIX, statedBodyReason, subjectReason, withoutIssuePrefix } from './decision-body.js';
 import { extractReason } from './reason-extract.js';
+import { docStatus, standingOf } from './doc-status.js';
+import { hiddenMarkdownLines } from './markdown-hidden.js';
 import { resolveEnv } from './resolve-env.js';
 
 /** The fields `align context sync` and this fallback both read off a listed decision. */
@@ -248,25 +250,7 @@ const META_LINE = /^(?:status|date|updated|deciders?|decided|authors?|owners?|re
 function adrRuleText(summary: string): string | null {
   const lines = stripLeadingHtmlComments(summary).replace(/\r\n?/g, '\n').split('\n');
   // A heading inside a fenced example or an HTML comment is not a section boundary, for the start or the end.
-  const hidden: boolean[] = [];
-  let open: { ch: string; len: number } | null = null;
-  let inComment = false;
-  for (const l of lines) {
-    const f = /^\s*(`{3,}|~{3,})(.*)$/.exec(l);
-    if (open) {
-      hidden.push(true);
-      if (f && f[1]![0] === open.ch && f[1]!.length >= open.len && f[2]!.trim() === '') open = null;
-    } else if (f) {
-      hidden.push(true);
-      open = { ch: f[1]![0]!, len: f[1]!.length };
-    } else if (inComment) {
-      hidden.push(true);
-      if (l.includes('-->')) inComment = false;
-    } else {
-      hidden.push(/^\s*<!--/.test(l));
-      if (/^\s*<!--/.test(l) && !l.includes('-->')) inComment = true;
-    }
-  }
+  const hidden = hiddenMarkdownLines(lines);
   const decision = lines.findIndex((l, i) => !hidden[i] && DECISION_SECTION.test(l.trim()));
   const start = decision + 1;
   const nextHeading = lines.findIndex((l, i) => i >= start && i > 0 && !hidden[i] && (decision >= 0 ? /^(?:#{1,6}|={1,6})\s/ : /^(?:#{2,6}|={2,6})\s/).test(l.trim()));
@@ -332,7 +316,12 @@ export function selectForFile(rows: ListedDecision[], limit: number): { decision
     const text = adrRuleText(r.summary ?? '');
     if (text) headingTitle.set(r, { title: `${displayDocTitle(r)}: ${text}`, proof: text });
   }
-  const listed = docs.filter((r) => !stale.includes(r) && headingTitle.get(r) !== null);
+  // A doc's declared status (doc-status.ts): a rejected, deprecated or superseded one governs nothing and is left out (it
+  // stays in the graph); a draft or a proposal is listed apart with its status, never as a rule.
+  const statusOf = new Map(docs.map((r) => [r, docStatus(r.summary ?? '')] as const));
+  const retired = new Set(docs.filter((r) => ['retired', 'rejected'].includes(standingOf(statusOf.get(r)!))));
+  const pendingStatus = (r: ListedDecision): string | undefined => (standingOf(statusOf.get(r)!) === 'pending' ? statusOf.get(r)! : undefined);
+  const listed = docs.filter((r) => !stale.includes(r) && !retired.has(r) && headingTitle.get(r) !== null);
   // The cap keeps the lowest-numbered ADRs: graph order is the order the importer stored them, which put ADR 0003 past the
   // cut on agenda-intelligence-md. Numbered ADRs are sorted among the places ADR rows already hold, so they gain no place
   // from a rule list or a section and lose none to it.
@@ -366,7 +355,10 @@ export function selectForFile(rows: ListedDecision[], limit: number): { decision
   const keptChoices = tidied.slice(0, Math.max(0, limit - keptRules.length));
   const decisions = [
     // `selected` keeps the stored rows: the committed-file check reads their titles as the importer wrote them.
-    ...keptRules.map((r) => ({ ...contextDecisionOf({ ...r, title: headingTitle.get(r)?.title ?? displayRuleTitle(r) }), kind: 'rule' as const })),
+    ...keptRules.map((r) => {
+      const status = pendingStatus(r);
+      return { ...contextDecisionOf({ ...r, title: headingTitle.get(r)?.title ?? displayRuleTitle(r) }), kind: 'rule' as const, ...(status ? { status } : {}) };
+    }),
     ...keptChoices.map(({ orig: _orig, ...d }) => d),
   ];
   // What is not in the file because it is not an item at all (a dependency bump) or is folded into a listed one is not "left out".

@@ -135,3 +135,19 @@ describe('costEstimate with a model override', () => {
     expect(costEstimate(1000, 1000, 'anthropic', { ALIGN_ANTHROPIC_MODEL: '' })).toMatchObject({ usd: expect.any(Number) });
   });
 });
+
+describe('a draft supersedes held back by an additive run', () => {
+  it('says how many were not written and that --replace writes them', async () => {
+    deps.relink = vi.fn(async () => ({ ...report, heldForReplace: 2 }));
+    expect(await run({ apply: true })).toBe(0);
+    expect(text()).toContain('2 supersedes from a draft or rejected doc not written: add --replace to write them as conflicts.');
+  });
+  it('control: with --replace, or none held, the line is absent', async () => {
+    deps.relink = vi.fn(async () => ({ ...report, heldForReplace: 2 }));
+    await run({ apply: true, replace: true });
+    deps.relink = vi.fn(async () => report);
+    await run({ apply: true });
+    expect(text()).not.toContain('not written: add --replace');
+    expect(text()).toContain('link(s) written');
+  });
+});

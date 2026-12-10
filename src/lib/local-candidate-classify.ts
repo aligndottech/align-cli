@@ -21,6 +21,7 @@ import { defaultDetectorForLocalModel } from '../detector/local-model-default.js
 import { hasConfiguredProvider, probeOllama } from './local-llm.js';
 import { type ClassificationOutcome, classifyRelationship, type RelationshipType } from './local-relationship-classifier.js';
 import { classifyCandidateSet, type SetCandidate, type SetSubject } from './local-set-classifier.js';
+import { retiringRelationFor } from './doc-status.js';
 
 // One local probe per process: the model on disk does not change mid-run, and every classification calls this.
 let localModelProbe: Promise<string | null> | undefined;
@@ -48,11 +49,30 @@ export interface CandidateClassification {
   unattributed?: number;
 }
 
+/**
+ * The verdicts, with a draft's (or any doc not standing's) supersedes written as conflicts_with: a person's work in
+ * progress never retires a decision (doc-status.ts). Every caller passes the new side as `subject`.
+ */
 export async function classifyCandidates(
   subject: SetSubject,
   candidates: readonly SetCandidate[],
   order: 'subject-first' | 'candidate-first',
   deps: { pair?: typeof classifyRelationship; set?: typeof classifyCandidateSet } = {},
+): Promise<CandidateClassification> {
+  const out = await classifyUnchecked(subject, candidates, order, deps);
+  return {
+    ...out,
+    outcomes: out.outcomes.map((o) => (o.ok
+      ? { ...o, relationship: { ...o.relationship, type: retiringRelationFor(subject, o.relationship.type) as RelationshipType } }
+      : o)),
+  };
+}
+
+async function classifyUnchecked(
+  subject: SetSubject,
+  candidates: readonly SetCandidate[],
+  order: 'subject-first' | 'candidate-first',
+  deps: { pair?: typeof classifyRelationship; set?: typeof classifyCandidateSet },
 ): Promise<CandidateClassification> {
   const version = await chooseDetectorVersion();
   if (version === 'v1') {
