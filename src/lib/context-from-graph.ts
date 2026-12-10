@@ -22,6 +22,7 @@ import { isDependencyBumpSubject, isRenovateBump, TITLE_CUT_AT } from './commit-
 import { decidedTime, tidyDecisions } from './decisions-tidy.js';
 import { DECISION_SHAPED, MECHANICAL_PREFIX, statedBodyReason, subjectReason, withoutIssuePrefix } from './decision-body.js';
 import { extractReason } from './reason-extract.js';
+import { docStatus, standingOf } from './doc-status.js';
 import { resolveEnv } from './resolve-env.js';
 
 /** The fields `align context sync` and this fallback both read off a listed decision. */
@@ -332,7 +333,12 @@ export function selectForFile(rows: ListedDecision[], limit: number): { decision
     const text = adrRuleText(r.summary ?? '');
     if (text) headingTitle.set(r, { title: `${displayDocTitle(r)}: ${text}`, proof: text });
   }
-  const listed = docs.filter((r) => !stale.includes(r) && headingTitle.get(r) !== null);
+  // A doc's declared status (doc-status.ts): a rejected, deprecated or superseded one governs nothing and is left out (it
+  // stays in the graph); a draft or a proposal is listed apart with its status, never as a rule.
+  const statusOf = new Map(docs.map((r) => [r, docStatus(r.summary ?? '')] as const));
+  const retired = new Set(docs.filter((r) => ['retired', 'rejected'].includes(standingOf(statusOf.get(r)!))));
+  const pendingStatus = (r: ListedDecision): string | undefined => (standingOf(statusOf.get(r)!) === 'pending' ? statusOf.get(r)! : undefined);
+  const listed = docs.filter((r) => !stale.includes(r) && !retired.has(r) && headingTitle.get(r) !== null);
   // The cap keeps the lowest-numbered ADRs: graph order is the order the importer stored them, which put ADR 0003 past the
   // cut on agenda-intelligence-md. Numbered ADRs are sorted among the places ADR rows already hold, so they gain no place
   // from a rule list or a section and lose none to it.
@@ -366,7 +372,10 @@ export function selectForFile(rows: ListedDecision[], limit: number): { decision
   const keptChoices = tidied.slice(0, Math.max(0, limit - keptRules.length));
   const decisions = [
     // `selected` keeps the stored rows: the committed-file check reads their titles as the importer wrote them.
-    ...keptRules.map((r) => ({ ...contextDecisionOf({ ...r, title: headingTitle.get(r)?.title ?? displayRuleTitle(r) }), kind: 'rule' as const })),
+    ...keptRules.map((r) => {
+      const status = pendingStatus(r);
+      return { ...contextDecisionOf({ ...r, title: headingTitle.get(r)?.title ?? displayRuleTitle(r) }), kind: 'rule' as const, ...(status ? { status } : {}) };
+    }),
     ...keptChoices.map(({ orig: _orig, ...d }) => d),
   ];
   // What is not in the file because it is not an item at all (a dependency bump) or is folded into a listed one is not "left out".

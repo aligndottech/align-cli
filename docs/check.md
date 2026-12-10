@@ -185,8 +185,14 @@ reverses.
 | `2` | The check could not run: no provider key, a rejected key, a provider answer it could not read, a file that is missing, and a file with no decisions in it. |
 
 Exit `2` is never a pass. That includes a non-empty file that holds no decisions: a check against
-nothing would pass every change, so it fails instead. The `Agent-decided, not yet ratified` section
-of the file is not checked against, because the file itself says not to treat those as governing.
+nothing would pass every change, so it fails instead. The `Agent-decided, not yet ratified` and
+`Drafts and proposals, not accepted` sections of the file are not checked against, because the file
+itself says not to treat those as governing.
+
+An ADR or other repo document whose status is draft or proposed is listed in that drafts section,
+with its status, never as a rule. A rejected, deprecated or superseded one is left out of the file.
+A draft, proposed or rejected document also never marks another decision as replaced, even when
+it says "Supersedes ...". A file that holds only drafts holds no decisions, so the check exits `2`.
 
 Put this in `.github/workflows/align.yml`:
 

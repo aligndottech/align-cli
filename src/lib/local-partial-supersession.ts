@@ -16,6 +16,7 @@
  */
 import type { DatabaseSync } from 'node:sqlite';
 import { ADR_DIR_NAMES } from './fetchers/adr-dir-discovery.js';
+import { docStanding, mayReplace } from './doc-status.js';
 
 export function hasPartialSupersessionTable(db: DatabaseSync): boolean {
   return db.prepare(`SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'decision_partial_supersessions'`).get() !== undefined;
@@ -147,6 +148,8 @@ function targetsOf(note: SupersedeNote, docs: DocRow[], source: DocRow): string[
 
 function relink(db: DatabaseSync, source: DocRow, docs: DocRow[]): void {
   db.prepare('DELETE FROM decision_partial_supersessions WHERE source_id = ?').run(source.id);
+  // A draft, proposed or rejected doc replaces nothing: only one that is, or was, accepted may (doc-status.ts).
+  if (!mayReplace(docStanding('docs', source.text))) return;
   const add = db.prepare('INSERT OR IGNORE INTO decision_partial_supersessions (source_id, target_id) VALUES (?, ?)');
   for (const note of supersedeNotes(source.text)) for (const t of targetsOf(note, docs, source)) add.run(source.id, t);
 }

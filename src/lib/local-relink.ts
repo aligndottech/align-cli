@@ -26,6 +26,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { buildV1SystemPrompt, buildV1UserPrompt, v1MaxTokens } from '../detector/relationship-prompt.js';
 import { createLocalDb } from './local-db.js';
+import { retiringRelationFor } from './doc-status.js';
 import { classifyCandidateSet, type SetCandidate } from './local-set-classifier.js';
 import { estimateTokens } from './token-estimate.js';
 
@@ -167,8 +168,11 @@ export async function relinkWithV1(dbPath: string, opts: RelinkOptions, classify
         }
         continue;
       }
+      const subject = subjectOf(plan.decision(g.sourceId)!);
       g.pairs.forEach((p, i) => {
-        const verdict = result.verdicts[i]!;
+        const raw = result.verdicts[i]!;
+        // A draft (or any doc not standing) never retires a decision (doc-status.ts): its supersedes is written as a conflict.
+        const verdict = raw.relation === null ? raw : { ...raw, relation: retiringRelationFor(subject, raw.relation) };
         if (verdict.relation === null) { report.omitted += 1; return; }
         // R2: a supersedes is only overturned by a conflict-family answer; anything else leaves it.
         if (p.relations.includes('supersedes') && !['supersedes', 'conflicts_with', 'contradicts'].includes(verdict.relation)) {
