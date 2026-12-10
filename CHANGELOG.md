@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.96.1](https://github.com/aligndottech/align-cli/compare/cli-v0.96.0...cli-v0.96.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **check:** a judge item the contract refuses is never a pass (ALI-2464) ([#788](https://github.com/aligndottech/align-cli/issues/788)) ([58c7214](https://github.com/aligndottech/align-cli/commit/58c72144b8629c76f5981425c216b4d4610401d4))
+* **docs:** a draft ADR never retires a rule or reads as one (ALI-2465) ([#787](https://github.com/aligndottech/align-cli/issues/787)) ([60d2f7b](https://github.com/aligndottech/align-cli/commit/60d2f7b1bc28058303d3e6054da7ba73d07d4e47))
+
 ## [0.96.0](https://github.com/aligndottech/align-cli/compare/cli-v0.95.4...cli-v0.96.0) (2026-12-08)
 
 
