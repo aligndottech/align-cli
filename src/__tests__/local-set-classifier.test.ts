@@ -115,6 +115,55 @@ describe('classifyCandidateSet: verdicts', () => {
     expect(r.ok && r.verdicts[0]!.relation).toBeNull();
   });
 
+  // The dropped entry is marked, so a check can tell "judged, nothing related" from "the judge
+  // said something the contract refused". Unmarked, both read as no relationship and the check passed.
+  it('an entry the contract refuses marks its candidate discarded; an omitted or readable one does not', async () => {
+    const r = await classifyCandidateSet(subject, cands(3), fake({ similar: [
+      { decision_ref: 1, type: 'incompatible', confidence: 0.9 },
+      { decision_ref: 2, type: 'relates', confidence: 0.6 },
+    ] }));
+    expect(r.ok && r.verdicts.map((v) => v.discarded === true)).toEqual([true, false, false]);
+    expect(r.ok && r.unattributed).toBe(0);
+  });
+
+  it('a type outside the v1 offer (a model answering conflicts_with directly) is discarded, not read as unrelated', async () => {
+    const r = await classifyCandidateSet(subject, cands(1), fake({ similar: [{ decision_ref: 1, type: 'conflicts_with', confidence: 0.9 }] }));
+    expect(r.ok && r.verdicts[0]).toMatchObject({ relation: null, discarded: true });
+  });
+
+  it('a retired candidate the resolver refuses is a reasoned no-edge, not a discarded entry', async () => {
+    const list = cands(1).map((c) => ({ ...c, status: 'superseded' }));
+    const r = await classifyCandidateSet(subject, list, fake({ similar: [{ decision_ref: 1, type: 'incompatible', confidence: 0.9, evidence: ev }] }));
+    expect(r.ok && r.verdicts[0]!.discarded).toBeUndefined();
+  });
+
+  it('entries naming no candidate are counted as unattributed', async () => {
+    const r = await classifyCandidateSet(subject, cands(2), fake({ similar: [
+      { decision_ref: 7, type: 'incompatible', confidence: 0.9, evidence: ev },
+      null,
+      { decision_ref: 1, type: 'relates' },
+    ] }));
+    expect(r.ok && r.unattributed).toBe(2);
+    expect(r.ok && r.verdicts.map((v) => v.relation)).toEqual(['relates', null]);
+  });
+
+  // The first entry for a ref still wins; a later one that says something ELSE is an answer we did not use.
+  it('a repeated ref that disagrees with the first (here an unreadable incompatible) is counted; one that agrees is not', async () => {
+    const r = await classifyCandidateSet(subject, cands(2), fake({ similar: [
+      { decision_ref: 1, type: 'relates' },
+      { decision_ref: 1, type: 'incompatible', confidence: 0.9 },
+      { decision_ref: 2, type: 'relates' },
+      { decision_ref: 2, type: 'relates' },
+    ] }));
+    expect(r.ok && r.unattributed).toBe(1);
+    expect(r.ok && r.verdicts.map((v) => v.relation)).toEqual(['relates', 'relates']);
+  });
+
+  it('a valid empty answer has nothing discarded and nothing unattributed (control)', async () => {
+    const r = await classifyCandidateSet(subject, cands(2), fake({ similar: [] }));
+    expect(r).toEqual({ ok: true, verdicts: [{ relation: null, confidence: 0.8 }, { relation: null, confidence: 0.8 }], unattributed: 0 });
+  });
+
   it('a decision_ref outside the list is ignored; a repeated ref keeps the first entry', async () => {
     const r = await classifyCandidateSet(subject, cands(2), fake({ similar: [
       { decision_ref: 7, type: 'relates' },

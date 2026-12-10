@@ -67,7 +67,11 @@ export type ClassificationOutcome =
    * candidate it actually asked about - the reason `align check` could previously
    * report classifier_error with no remedy attached.
    */
-  | { ok: false; reason: ClassifierFailureReason; failure?: LlmFailure };
+  | {
+    ok: false; reason: ClassifierFailureReason; failure?: LlmFailure;
+    /** The judge DID answer for this candidate, and the contract refused its entry: set aside, not unrun. */
+    discarded?: true;
+  };
 
 interface DecisionLite {
   title: string;

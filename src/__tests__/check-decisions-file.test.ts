@@ -175,6 +175,41 @@ describe('--decisions-file: never opens the graph', () => {
   });
 });
 
+// Reported against 0.96.0: an `incompatible` with no evidence failed the
+// contract, was dropped, and the file check printed the same `aligned`, exit 0, as a judge that found nothing.
+describe('--decisions-file: a judge item the contract refuses is never a pass', () => {
+  const noEvidence = (ref: number) => ({ decision_ref: ref, type: 'incompatible', confidence: 0.95, replaced: null, reasons: ['The diff moves data to MongoDB.'] });
+  it('incompatible with no evidence -> exit 2, unknown, and the message counts the unverified item', async () => {
+    answer({ relationships: { similar: [noEvidence(1)] } });
+    const r = await runCheck(ciArgs());
+    expect(r.exitCode).toBe(2);
+    expect(json(r)).toMatchObject({ status: 'unknown', reason: 'classifier_unparseable' });
+    expect(String(json(r)['message'])).toContain('Could not verify 1 of the judge');
+  });
+
+  it('a valid empty answer is aligned, exit 0, with no unverified count (control)', async () => {
+    answer(clean);
+    const r = await runCheck(ciArgs());
+    expect(r.exitCode).toBe(0);
+    expect(json(r)['status']).toBe('aligned');
+    expect(String(json(r)['message'])).not.toContain('Could not verify');
+  });
+
+  it('a readable verdict on decision 1 does not hide an unreadable one on decision 2 (exit 2)', async () => {
+    answer({ relationships: { similar: [verdict(1).relationships.similar[0], noEvidence(2)] } });
+    const r = await runCheck(ciArgs());
+    expect(r.exitCode).toBe(2);
+    expect(String(json(r)['message'])).toContain('Could not verify 1 of the judge');
+  });
+
+  it('an entry naming a decision outside the file, beside a clean one, is exit 2 and counted', async () => {
+    answer({ relationships: { similar: [{ decision_ref: 1, type: 'relates', confidence: 0.6 }, verdict(9).relationships.similar[0]] } });
+    const r = await runCheck(ciArgs());
+    expect(r.exitCode).toBe(2);
+    expect(String(json(r)['message'])).toContain('Could not verify 1 of the judge');
+  });
+});
+
 describe('--decisions-file: fails closed (exit 2, never 0)', () => {
   it('no provider key: unknown / no_llm_key, naming the fix', async () => {
     mockHasProvider.mockReturnValue(false);
