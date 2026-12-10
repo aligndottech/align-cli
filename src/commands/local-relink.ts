@@ -83,6 +83,7 @@ export async function runRelinkCommand(opts: RelinkCommandOptions, d: RelinkComm
   d.out(`${r.calls} call(s): ${apply ? `${r.written.length} link(s) written` : `${r.proposed.length} link(s) would change type`}, ${r.unchanged} unchanged, ${r.omitted} given no relationship (left as they are), ${r.keptSupersedes} supersedes kept (only a conflict answer changes one), ${r.failed} failed.`);
   if (!apply) d.out('Dry run: nothing was written.');
   else if (!opts.replace && r.written.length > 0) d.out('The v0 links stay beside the new v1 ones; add --replace to swap them.');
+  if (apply && !opts.replace && (r.heldForReplace ?? 0) > 0) d.out(`${r.heldForReplace} supersedes from a draft or rejected doc not written: add --replace to write them as conflicts.`);
   if (r.remainingCalls > 0) d.out(`${r.remainingCalls} more call(s) not made (--max-calls).`);
   if (r.stopped) { d.err(`align local relink: stopped early: ${r.stopped}`); return 1; }
   return 0;

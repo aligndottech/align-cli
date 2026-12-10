@@ -88,6 +88,18 @@ describe('1. only a standing ADR records a partial supersession', () => {
     expect(storedLinks()).toBe(0);
   });
 
+  it('front matter is read from the summary: a "Status: Draft" inside an accepted ADR\'s description does not block it', async () => {
+    const text = '---\ndescription: |\n  Status: Draft of this note was reviewed.\nstatus: accepted\n---\n# ADR 0002: GraphQL for new endpoints\n\nNew endpoints are GraphQL. Supersedes the REST-only rule in CLAUDE.md.\n';
+    await ingest(client(), adr(text), claude());
+    expect(storedLinks()).toBe(1);
+  });
+
+  it('front matter is read from the summary: a "## Background" line in the description does not hide status: proposed', async () => {
+    const text = '---\ndescription: |\n  ## Background\n  Why we looked.\nstatus: proposed\n---\n# ADR 0002: GraphQL for new endpoints\n\nNew endpoints are GraphQL. Supersedes the REST-only rule in CLAUDE.md.\n';
+    await ingest(client(), adr(text), claude());
+    expect(storedLinks()).toBe(0);
+  });
+
   it('a Deprecated ADR records one: it replaced the rule while it was accepted', async () => {
     await ingest(client(), adr(adrText('Deprecated')), claude());
     expect(storedLinks()).toBe(1);

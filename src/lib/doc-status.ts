@@ -18,6 +18,8 @@
  * read here (`docStanding` checks the platform).
  */
 
+import { hiddenMarkdownLines } from './markdown-hidden.js';
+
 export type DocStanding = 'standing' | 'pending' | 'rejected' | 'retired';
 
 const PENDING = /^(?:draft(?:ed|ing)?|proposed?|proposal|wip|work\s+in\s+progress|in\s+progress|in\s+review|under\s+(?:review|discussion|consideration)|in\s+discussion|discussing|open|pending|rfc|request\s+for\s+comments?|on\s+hold|postponed|deferred|tbd|to\s+be\s+decided|undecided|exploring|idea|planned)\b/i;
@@ -42,16 +44,18 @@ function statusWords(raw: string): string | null {
 /**
  * The status a document declares, as written ("Draft", "Proposed"), or null when it declares none.
  * Read from front matter, a `## Status` section (Nygard), or a status line or table row before the first other `##`
- * section, so a "Status:" line in the body of a later section is the decision's prose. Fenced code is never read.
+ * section, so a "Status:" line in the body of a later section is the decision's prose. Fenced code and HTML comments
+ * are never read (markdown-hidden.ts).
  * Pass the document text alone: front matter is only front matter on the first line.
  */
 export function docStatus(text: string): string | null {
   const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
-  let fence = false;
   let frontMatter = lines[0]?.trim() === '---';
   let inStatusSection = false;
   let pastHeader = false;
   let valueNext = false;
+  // Front matter is read on its own terms above; fences and comments are found once, by the same rule the ADR reader uses.
+  const hidden = hiddenMarkdownLines(lines);
   for (let i = frontMatter ? 1 : 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (frontMatter) {
@@ -60,8 +64,7 @@ export function docStatus(text: string): string | null {
       if (m) return statusWords(m[1]!);
       continue;
     }
-    if (/^\s*(?:```|~~~)/.test(line)) { fence = !fence; continue; }
-    if (fence || /^\s*<!--.*-->\s*$/.test(line)) continue;
+    if (hidden[i]) continue;
     if (STATUS_HEADING.test(line)) { inStatusSection = true; continue; }
     if (ANY_SECTION.test(line) && !STATUS_LINE.test(line)) {
       if (inStatusSection || valueNext) return null;

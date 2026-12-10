@@ -23,6 +23,7 @@ import { decidedTime, tidyDecisions } from './decisions-tidy.js';
 import { DECISION_SHAPED, MECHANICAL_PREFIX, statedBodyReason, subjectReason, withoutIssuePrefix } from './decision-body.js';
 import { extractReason } from './reason-extract.js';
 import { docStatus, standingOf } from './doc-status.js';
+import { hiddenMarkdownLines } from './markdown-hidden.js';
 import { resolveEnv } from './resolve-env.js';
 
 /** The fields `align context sync` and this fallback both read off a listed decision. */
@@ -249,25 +250,7 @@ const META_LINE = /^(?:status|date|updated|deciders?|decided|authors?|owners?|re
 function adrRuleText(summary: string): string | null {
   const lines = stripLeadingHtmlComments(summary).replace(/\r\n?/g, '\n').split('\n');
   // A heading inside a fenced example or an HTML comment is not a section boundary, for the start or the end.
-  const hidden: boolean[] = [];
-  let open: { ch: string; len: number } | null = null;
-  let inComment = false;
-  for (const l of lines) {
-    const f = /^\s*(`{3,}|~{3,})(.*)$/.exec(l);
-    if (open) {
-      hidden.push(true);
-      if (f && f[1]![0] === open.ch && f[1]!.length >= open.len && f[2]!.trim() === '') open = null;
-    } else if (f) {
-      hidden.push(true);
-      open = { ch: f[1]![0]!, len: f[1]!.length };
-    } else if (inComment) {
-      hidden.push(true);
-      if (l.includes('-->')) inComment = false;
-    } else {
-      hidden.push(/^\s*<!--/.test(l));
-      if (/^\s*<!--/.test(l) && !l.includes('-->')) inComment = true;
-    }
-  }
+  const hidden = hiddenMarkdownLines(lines);
   const decision = lines.findIndex((l, i) => !hidden[i] && DECISION_SECTION.test(l.trim()));
   const start = decision + 1;
   const nextHeading = lines.findIndex((l, i) => i >= start && i > 0 && !hidden[i] && (decision >= 0 ? /^(?:#{1,6}|={1,6})\s/ : /^(?:#{2,6}|={2,6})\s/).test(l.trim()));

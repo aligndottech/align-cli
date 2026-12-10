@@ -44,6 +44,8 @@ export interface RelinkReport {
   skippedJudged: number;
   /** Pairs carrying a classifier supersedes that v1 answered with a non-conflict type: left as they are (R2). */
   keptSupersedes: number;
+  /** Verdicts converted because their source is a draft (doc-status.ts), proposed but written only with --replace. */
+  heldForReplace?: number;
   failed: number;
   stopped?: string;
 }
@@ -183,7 +185,11 @@ export async function relinkWithV1(dbPath: string, opts: RelinkOptions, classify
         const isNew = !p.relations.includes(verdict.relation);
         if (isNew) report.proposed.push(change);
         else report.unchanged += 1;
-        if (!db || (!opts.replace && !isNew)) return;
+        // A converted verdict is only written by --replace: written beside the old v0 supersedes it would leave the
+        // target retired and give the pair a v1 row, which keeps every later relink, --replace included, away from it.
+        const converted = verdict.relation !== raw.relation;
+        if (db && !opts.replace && isNew && converted) report.heldForReplace = (report.heldForReplace ?? 0) + 1;
+        if (!db || (!opts.replace && (!isNew || converted))) return;
         const link = { sourceId: g.sourceId, targetId: p.targetId, relation: verdict.relation, confidence: verdict.confidence, detectorVersion: 'v1' as const };
         if (opts.replace) db.replaceLink(link);
         else db.insertLink(link);

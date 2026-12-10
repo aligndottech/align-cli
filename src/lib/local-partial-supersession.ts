@@ -120,9 +120,10 @@ export function supersedeNotes(text: string): SupersedeNote[] {
   return out;
 }
 
-interface DocRow { id: string; sourceUrl: string; repo: string | null; text: string }
+/** `text` is title + summary, what the supersession sentence is matched in; `summary` alone is the document, where its status is read. */
+interface DocRow { id: string; sourceUrl: string; repo: string | null; text: string; summary: string }
 
-const DOCS = `SELECT id, source_url AS sourceUrl, repo, title || char(10) || summary AS text FROM decisions WHERE platform = 'docs' AND source_url IS NOT NULL`;
+const DOCS = `SELECT id, source_url AS sourceUrl, repo, title || char(10) || summary AS text, summary FROM decisions WHERE platform = 'docs' AND source_url IS NOT NULL`;
 
 /** A whole path segment, any case ("claude.md" names CLAUDE.md): "docs/OLD-CLAUDE.md" is not "CLAUDE.md". */
 const inFile = (r: DocRow, file: string): boolean => r.sourceUrl.split(/[#?]/)[0]!.toLowerCase().endsWith(`/${file.toLowerCase()}`);
@@ -149,7 +150,7 @@ function targetsOf(note: SupersedeNote, docs: DocRow[], source: DocRow): string[
 function relink(db: DatabaseSync, source: DocRow, docs: DocRow[]): void {
   db.prepare('DELETE FROM decision_partial_supersessions WHERE source_id = ?').run(source.id);
   // A draft, proposed or rejected doc replaces nothing: only one that is, or was, accepted may (doc-status.ts).
-  if (!mayReplace(docStanding('docs', source.text))) return;
+  if (!mayReplace(docStanding('docs', source.summary))) return;
   const add = db.prepare('INSERT OR IGNORE INTO decision_partial_supersessions (source_id, target_id) VALUES (?, ?)');
   for (const note of supersedeNotes(source.text)) for (const t of targetsOf(note, docs, source)) add.run(source.id, t);
 }
@@ -163,10 +164,10 @@ function relink(db: DatabaseSync, source: DocRow, docs: DocRow[]): void {
  */
 export function linkPartialSupersessions(db: DatabaseSync, id: string): void {
   db.prepare('DELETE FROM decision_partial_supersessions WHERE source_id = ? OR target_id = ?').run(id, id);
-  const self = db.prepare(`SELECT id, source_url AS sourceUrl, repo, title || char(10) || summary AS text, platform FROM decisions WHERE id = ?`).get(id) as (DocRow & { platform: string }) | undefined;
+  const self = db.prepare(`SELECT id, source_url AS sourceUrl, repo, title || char(10) || summary AS text, summary, platform FROM decisions WHERE id = ?`).get(id) as (DocRow & { platform: string }) | undefined;
   if (!self || self.platform !== 'docs' || self.sourceUrl === null) return;
   // LIKE is case-insensitive for ASCII, which is the prefilter the check below repeats exactly.
-  const namers = (db.prepare(`SELECT id, source_url AS sourceUrl, repo, title || char(10) || summary AS text FROM decisions WHERE platform = 'docs' AND id != ? AND (title LIKE '%supersede%' OR summary LIKE '%supersede%')`).all(id) as unknown as DocRow[])
+  const namers = (db.prepare(`SELECT id, source_url AS sourceUrl, repo, title || char(10) || summary AS text, summary FROM decisions WHERE platform = 'docs' AND id != ? AND (title LIKE '%supersede%' OR summary LIKE '%supersede%')`).all(id) as unknown as DocRow[])
     .filter((o) => supersedeNotes(o.text).some((n) => names(self, n)));
   const selfNames = /supersede/i.test(self.text) && supersedeNotes(self.text).length > 0;
   if (!selfNames && namers.length === 0) return;
@@ -189,7 +190,7 @@ export function partialSupersessorsOf(db: DatabaseSync, targetId: string): strin
  */
 export function relinkNamersOfFile(db: DatabaseSync, url: string | null): void {
   if (url === null || !hasPartialSupersessionTable(db)) return;
-  const namers = (db.prepare(`SELECT id, source_url AS sourceUrl, repo, title || char(10) || summary AS text FROM decisions WHERE platform = 'docs' AND (title LIKE '%supersede%' OR summary LIKE '%supersede%')`).all() as unknown as DocRow[])
+  const namers = (db.prepare(`SELECT id, source_url AS sourceUrl, repo, title || char(10) || summary AS text, summary FROM decisions WHERE platform = 'docs' AND (title LIKE '%supersede%' OR summary LIKE '%supersede%')`).all() as unknown as DocRow[])
     .filter((o) => supersedeNotes(o.text).some((n) => names({ sourceUrl: url }, n)));
   if (namers.length === 0) return;
   const docs = db.prepare(DOCS).all() as unknown as DocRow[];

@@ -83,6 +83,24 @@ describe('2. relink writes the same rule', () => {
     expect(relationAndRetired()).toEqual({ relations: ['conflicts_with'], retired: false });
   });
 
+  it('a Draft source with an old v0 supersedes: additive --apply writes nothing, so a later --replace can repair the pair', async () => {
+    seed('Draft');
+    const db = createLocalDb(dbPath);
+    try { db.replaceLink({ sourceId: 'new', targetId: 'old', relation: 'supersedes', confidence: 0.9 }); } finally { db.close(); }
+    expect(relationAndRetired()).toEqual({ relations: ['supersedes'], retired: true });
+    const additive = await relinkWithV1(dbPath, { apply: true, replace: false, maxCalls: 5 }, setSays('supersedes'));
+    expect([additive.proposed.length, additive.written.length, additive.heldForReplace]).toEqual([1, 0, 1]);
+    expect(relationAndRetired()).toEqual({ relations: ['supersedes'], retired: true });
+    await relinkWithV1(dbPath, { apply: true, replace: true, maxCalls: 5 }, setSays('supersedes'));
+    expect(relationAndRetired()).toEqual({ relations: ['conflicts_with'], retired: false });
+  });
+
+  it('control: additive --apply still writes a verdict the model gave as is', async () => {
+    seed('Draft');
+    await relinkWithV1(dbPath, { apply: true, replace: false, maxCalls: 5 }, setSays('conflicts_with'));
+    expect(relationAndRetired().relations.sort()).toEqual(['conflicts_with', 'relates']);
+  });
+
   it('control: an Accepted source is written as supersedes, and retires the old one', async () => {
     seed('Accepted');
     await relinkWithV1(dbPath, { apply: true, replace: true, maxCalls: 5 }, setSays('supersedes'));

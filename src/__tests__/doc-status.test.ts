@@ -123,3 +123,18 @@ describe('6. review gaps: forms the first parser read as no status', () => {
   });
 });
 
+describe('7. review gaps: fenced and commented examples never override the real status', () => {
+  it('a four-backtick fence holding a three-backtick example: the Draft inside is not the status', () => {
+    expect(docStatus('# T\n\n````md\n```\nStatus: Draft\n```\n````\n\nStatus: Accepted\n')).toBe('Accepted');
+  });
+  it('control: a plain fence still hides its Draft, and the status below is read', () => {
+    expect(docStatus('# T\n\n```\nStatus: Draft\n```\n\nStatus: Accepted\n')).toBe('Accepted');
+  });
+  it('a multiline HTML comment holding a Draft line is skipped', () => {
+    expect(docStatus('# T\n\n<!--\nStatus: Draft\n-->\n\nStatus: Accepted\n')).toBe('Accepted');
+  });
+  it('control: a single-line comment is skipped, and a status after any comment is read', () => {
+    expect(docStatus('# T\n\n<!-- Status: Draft -->\n\nStatus: Proposed\n')).toBe('Proposed');
+  });
+});
+
