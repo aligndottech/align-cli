@@ -1,5 +1,10 @@
 import { GitFetcher } from '@aligndottech/connector-core';
-import { getCommitHistoryDetailed, getRemoteUrl } from '../git.js';
+import type { EnvironmentConfig } from '../config.js';
+import { dropCommitsOfStoredPrs } from '../first-run-pr-import.js';
+import { buildCommitUrl, formatCommitAsText, getCommitHistoryDetailed, getRemoteUrl, type GitCommit } from '../git.js';
+import { createLocalDb } from '../local-db.js';
+import type { PersonalImportItem } from '../personal-import.js';
+import { repoFromRemoteUrl } from '../repo-identity.js';
 import { MECHANICAL_SUBJECT_PREFIXES } from '../commit-shape.js';
 import type { CaptureFetchReport, CaptureFetchResult, CaptureSkip } from './capture.js';
 
@@ -68,4 +73,36 @@ export async function fetchGitItems(opts: { limit: number; since?: string; keep?
     items,
     report: gitCaptureReport({ scanned, kept: commits.length, rejectedByRationale, limit: opts.limit, droppedByCap, mergeDuplicates }),
   };
+}
+
+/**
+ * The items a git import stores, one per commit. On a local graph a commit that is the squash of a PR already stored is
+ * left out, so a refresh does not bring back a commit the first run replaced with its PR. One writer for
+ * `align connect git` and the background refresh, so the two cannot store the same commit differently.
+ */
+export function gitImportItems(commits: GitCommit[], remoteUrl: string | null, env: EnvironmentConfig): { items: PersonalImportItem[]; coveredByPr: number } {
+  let commitsToImport = commits;
+  let coveredByPr = 0;
+  if (env.mode === 'local-embedded' && env.localDbPath && (remoteUrl ?? '').includes('github.com')) {
+    const repo = repoFromRemoteUrl(remoteUrl)?.replace(/^github\.com\//, '');
+    if (repo) {
+      const db = createLocalDb(env.localDbPath);
+      try {
+        ({ items: commitsToImport, covered: coveredByPr } = dropCommitsOfStoredPrs(commits, db.listDecisions().filter((d) => d.platform === 'github').map((d) => d.sourceUrl ?? ''), repo));
+      } finally { db.close(); }
+    }
+  }
+  const items = commitsToImport.map((c) => {
+    const url = buildCommitUrl(remoteUrl, c.sha);
+    return {
+      source_url: url,
+      platform: 'git',
+      raw_text: formatCommitAsText(c, url),
+      title: c.subject,
+      // The commit's own date (`%aI`, strict ISO-8601) becomes decided_at at
+      // ingest. Absent rather than a fabricated now when git gave none.
+      ...(c.date ? { created_at: c.date } : {}),
+    };
+  });
+  return { items, coveredByPr };
 }

@@ -25,6 +25,13 @@ export interface LogEntry {
   text: string;
 }
 
+export function isDecisionLogPath(relPath: string): boolean {
+  const posix = relPath.split('\\').join('/');
+  const dir = path.posix.dirname(posix);
+  const name = path.posix.basename(posix);
+  return LOG_DIRS.includes(dir === '.' ? '' : dir) && LOG_FILE.test(name);
+}
+
 export async function findDecisionLogFiles(repoRoot: string): Promise<string[]> {
   const out: string[] = [];
   for (const dir of LOG_DIRS) {

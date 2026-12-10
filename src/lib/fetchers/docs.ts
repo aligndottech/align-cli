@@ -1,6 +1,7 @@
 import { stripLeadingHtmlComments } from './strip-leading-comments.js';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { execa } from 'execa';
 import { buildBlobUrl, getCurrentBranch, getRemoteUrl, getRepoRoot } from '../git.js';
 import { repoWebBase } from '../remote-url.js';
 import { localBlobScope } from '../repo-identity.js';
@@ -13,10 +14,12 @@ import type { CoChangeRule } from '../co-change-rule.js';
 import {
   CHANGELOG_FILES, CONTRIBUTING_FILES, type DocKind, inferCoChangeRule, isRuleSection, isVersionedReleaseHeading, README_FILES, sectionBody,
 } from './docs-conventions.js';
-import { discoverAdrDirs, loadRootIgnore, reusedAdrNumbers } from './adr-dir-discovery.js';
+import {
+  ADR_MIN_RECORDS, discoverAdrDirs, gitignoreMatcherFromContent, hasRecordContent, isDiscoverableAdrDir, isRecordName, loadRootIgnore, reusedAdrNumbers,
+} from './adr-dir-discovery.js';
 import { createHash } from 'node:crypto';
 import { splitRuleList } from './docs-rule-list.js';
-import { entryDate, findDecisionLogFiles, readLogFile, splitDecisionLog } from './docs-decision-log.js';
+import { entryDate, findDecisionLogFiles, isDecisionLogPath, readLogFile, splitDecisionLog } from './docs-decision-log.js';
 
 /**
  * Read what the repo already wrote down, credential-free. Four sources:
@@ -307,6 +310,90 @@ function splitIntoSections(content: string): Array<{ heading: string | null; bod
   return sections.map((s) => ({ heading: s.heading, body: s.lines.join('\n').trim() }));
 }
 
+function agentRulesItemsForFile(
+  file: string,
+  candidate: string,
+  raw: string,
+  remoteUrl: string | null,
+  branch: string,
+  localScope: string | null,
+): { items: PersonalImportItem[]; droppedShort: number; droppedRelease: number; droppedRules: Array<{ section: string; count: number }> } {
+  const items: PersonalImportItem[] = [];
+  let droppedShort = 0;
+  let droppedRelease = 0;
+  const droppedRules: Array<{ section: string; count: number }> = [];
+  const stripped = stripAlignOwnedContent(raw.replace(/\r\n?/g, '\n'));
+  // Two `## Section` with the same text (a Database section under both a gateway and a
+  // brain heading, say) would otherwise slugify to the same anchor and collide on
+  // source_url, which is the dedup/identity key downstream - one of the two would be
+  // silently dropped rather than imported.
+  const seenSlugs = new Map<string, number>();
+  for (const section of splitIntoSections(stripped)) {
+    if (!section.heading && NO_PREAMBLE.has(candidate)) continue;
+    if (section.heading && NO_PREAMBLE.has(candidate) && isVersionedReleaseHeading(section.heading)) {
+      droppedRelease++;
+      continue;
+    }
+    if (withoutComments(section.body).length < MIN_CHUNK_CHARS) {
+      if (section.heading) droppedShort++;
+      continue;
+    }
+    const title = section.heading ?? firstHeading(section.body) ?? humanizeFilename(file);
+    let anchor = '';
+    if (section.heading) {
+      const slug = slugify(section.heading);
+      const seen = seenSlugs.get(slug) ?? 0;
+      seenSlugs.set(slug, seen + 1);
+      anchor = `#${slug}${seen > 0 ? `-${seen + 1}` : ''}`;
+    }
+    const list = section.heading ? splitRuleList(withoutComments(section.body), section.heading) : null;
+    if (list) {
+      // One decision per rule. The title is the rule as written (the privacy check for --out needs it verbatim in
+      // the committed file); the section travels in the text as context.
+      // The url is `<section anchor>~<rule key>`: slugify cannot emit `~`, so the parent anchor is recoverable exactly.
+      // The key is the rule's slug plus a hash of its text. Stable: inserting, removing or reordering OTHER rules, and
+      // adding a sibling that shares a prefix. Not stable: REWORDING the rule, which is a new rule (new row, the old
+      // wording stays in the graph; the importer cannot tell a reword from a new rule).
+      if (list.overflow.length > 0) droppedRules.push({ section: section.heading!, count: list.overflow.length });
+      const seenKeys = new Map<string, number>();
+      const base = `${buildBlobUrl(remoteUrl, branch, file, localScope)}${anchor}`;
+      for (const rule of list.rules) {
+        const slug = slugify(rule.text).slice(0, 60).replace(/-+$/, '');
+        const hash = createHash('sha1').update(rule.text).digest('hex').slice(0, 8);
+        const key = slug ? `${slug}-${hash}` : hash;
+        const n = seenKeys.get(key) ?? 0;
+        seenKeys.set(key, n + 1); // only an exact repeat of the same rule text needs a counter
+        const prefix = rule.group ? `${section.heading}, ${rule.group}` : section.heading!;
+        items.push({
+          source_url: `${base}~${key}${n > 0 ? `-${n + 1}` : ''}`,
+          platform: 'docs',
+          raw_text: `${rule.full}\n\nFrom the "${prefix}" section.`,
+          title: rule.text,
+        });
+      }
+      if (list.overflow.length > 0) {
+        // Rules past the cap stay in the graph, and so checkable, as one row rather than vanishing. The trailing marker
+        // makes it graph-only: its title is not in the committed file, so listing it in DECISIONS.md would make --out refuse.
+        const title = `Further rules from the ${section.heading} section`;
+        items.push({
+          source_url: `${base}~further-rules`,
+          platform: 'docs',
+          raw_text: `${title}\n\n${list.overflow.map((t) => `- ${t}`).join('\n')}\n\nFrom the "${section.heading}" section. (further rules, graph only)`,
+          title,
+        });
+      }
+      continue;
+    }
+    items.push({
+      source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}${anchor}`,
+      platform: 'docs',
+      raw_text: section.body,
+      title,
+    });
+  }
+  return { items, droppedShort, droppedRelease, droppedRules };
+}
+
 async function readAgentRulesItems(
   repoRoot: string,
   remoteUrl: string | null,
@@ -341,75 +428,11 @@ async function readAgentRulesItems(
     } catch {
       continue; // file not present in this repo - not an error
     }
-    const stripped = stripAlignOwnedContent(raw.replace(/\r\n?/g, '\n'));
-    // Two `## Section` with the same text (a Database section under both a gateway and a
-    // brain heading, say) would otherwise slugify to the same anchor and collide on
-    // source_url, which is the dedup/identity key downstream - one of the two would be
-    // silently dropped rather than imported.
-    const seenSlugs = new Map<string, number>();
-    for (const section of splitIntoSections(stripped)) {
-      if (!section.heading && NO_PREAMBLE.has(candidate)) continue;
-      if (section.heading && NO_PREAMBLE.has(candidate) && isVersionedReleaseHeading(section.heading)) {
-        droppedRelease++;
-        continue;
-      }
-      if (withoutComments(section.body).length < MIN_CHUNK_CHARS) {
-        if (section.heading) droppedShort++;
-        continue;
-      }
-      const title = section.heading ?? firstHeading(section.body) ?? humanizeFilename(file);
-      let anchor = '';
-      if (section.heading) {
-        const slug = slugify(section.heading);
-        const seen = seenSlugs.get(slug) ?? 0;
-        seenSlugs.set(slug, seen + 1);
-        anchor = `#${slug}${seen > 0 ? `-${seen + 1}` : ''}`;
-      }
-      const list = section.heading ? splitRuleList(withoutComments(section.body), section.heading) : null;
-      if (list) {
-        // One decision per rule. The title is the rule as written (the privacy check for --out needs it verbatim in
-        // the committed file); the section travels in the text as context.
-        // The url is `<section anchor>~<rule key>`: slugify cannot emit `~`, so the parent anchor is recoverable exactly.
-        // The key is the rule's slug plus a hash of its text. Stable: inserting, removing or reordering OTHER rules, and
-        // adding a sibling that shares a prefix. Not stable: REWORDING the rule, which is a new rule (new row, the old
-        // wording stays in the graph; the importer cannot tell a reword from a new rule).
-        if (list.overflow.length > 0) droppedRules.push({ section: section.heading!, count: list.overflow.length });
-        const seenKeys = new Map<string, number>();
-        const base = `${buildBlobUrl(remoteUrl, branch, file, localScope)}${anchor}`;
-        for (const rule of list.rules) {
-          const slug = slugify(rule.text).slice(0, 60).replace(/-+$/, '');
-          const hash = createHash('sha1').update(rule.text).digest('hex').slice(0, 8);
-          const key = slug ? `${slug}-${hash}` : hash;
-          const n = seenKeys.get(key) ?? 0;
-          seenKeys.set(key, n + 1); // only an exact repeat of the same rule text needs a counter
-          const prefix = rule.group ? `${section.heading}, ${rule.group}` : section.heading!;
-          items.push({
-            source_url: `${base}~${key}${n > 0 ? `-${n + 1}` : ''}`,
-            platform: 'docs',
-            raw_text: `${rule.full}\n\nFrom the "${prefix}" section.`,
-            title: rule.text,
-          });
-        }
-        if (list.overflow.length > 0) {
-          // Rules past the cap stay in the graph, and so checkable, as one row rather than vanishing. The trailing marker
-          // makes it graph-only: its title is not in the committed file, so listing it in DECISIONS.md would make --out refuse.
-          const title = `Further rules from the ${section.heading} section`;
-          items.push({
-            source_url: `${base}~further-rules`,
-            platform: 'docs',
-            raw_text: `${title}\n\n${list.overflow.map((t) => `- ${t}`).join('\n')}\n\nFrom the "${section.heading}" section. (further rules, graph only)`,
-            title,
-          });
-        }
-        continue;
-      }
-      items.push({
-        source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}${anchor}`,
-        platform: 'docs',
-        raw_text: section.body,
-        title,
-      });
-    }
+    const parsed = agentRulesItemsForFile(file, candidate, raw, remoteUrl, branch, localScope);
+    items.push(...parsed.items);
+    droppedShort += parsed.droppedShort;
+    droppedRelease += parsed.droppedRelease;
+    droppedRules.push(...parsed.droppedRules);
   }
   return { items, droppedShort, droppedRelease, droppedRules };
 }
@@ -423,6 +446,39 @@ const CONVENTION_SOURCES: Array<{ kind: DocKind; files: string[] }> = [
 
 /** An imported doc item, plus the structured co-change rule when its text states one. */
 export type DocsItem = PersonalImportItem & { co_change_rule?: CoChangeRule };
+
+async function conventionItemsForFile(
+  repoRoot: string,
+  kind: DocKind,
+  file: string,
+  raw: string,
+  remoteUrl: string | null,
+  branch: string,
+  localScope: string | null,
+): Promise<{ items: DocsItem[]; droppedNonRule: number; droppedShort: number }> {
+  const items: DocsItem[] = [];
+  let droppedNonRule = 0;
+  let droppedShort = 0;
+  const seenSlugs = new Map<string, number>();
+  for (const section of splitIntoSections(stripAlignOwnedContent(raw))) {
+    if (!section.heading) continue;
+    const body = sectionBody(kind, section.body).replace(/\n+---+\s*$/, '').trim();
+    if (!isRuleSection(kind, section.heading, body)) { droppedNonRule++; continue; }
+    if (body.length < MIN_CHUNK_CHARS) { droppedShort++; continue; }
+    const slug = slugify(section.heading);
+    const seen = seenSlugs.get(slug) ?? 0;
+    seenSlugs.set(slug, seen + 1);
+    const rule = await inferCoChangeRule(body, repoRoot);
+    items.push({
+      source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}#${slug}${seen > 0 ? `-${seen + 1}` : ''}`,
+      platform: 'docs',
+      raw_text: body,
+      title: section.heading,
+      ...(rule ? { co_change_rule: rule } : {}),
+    });
+  }
+  return { items, droppedNonRule, droppedShort };
+}
 
 /**
  * README / CONTRIBUTING / changelog: only the sections that state a rule (see
@@ -451,27 +507,40 @@ async function readConventionItems(
         continue;
       }
       seenFiles.add(key);
-      const seenSlugs = new Map<string, number>();
-      for (const section of splitIntoSections(stripAlignOwnedContent(raw))) {
-        if (!section.heading) continue;
-        const body = sectionBody(kind, section.body).replace(/\n+---+\s*$/, '').trim();
-        if (!isRuleSection(kind, section.heading, body)) { droppedNonRule++; continue; }
-        if (body.length < MIN_CHUNK_CHARS) { droppedShort++; continue; }
-        const slug = slugify(section.heading);
-        const seen = seenSlugs.get(slug) ?? 0;
-        seenSlugs.set(slug, seen + 1);
-        const rule = await inferCoChangeRule(body, repoRoot);
-        items.push({
-          source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}#${slug}${seen > 0 ? `-${seen + 1}` : ''}`,
-          platform: 'docs',
-          raw_text: body,
-          title: section.heading,
-          ...(rule ? { co_change_rule: rule } : {}),
-        });
-      }
+      const parsed = await conventionItemsForFile(repoRoot, kind, file, raw, remoteUrl, branch, localScope);
+      items.push(...parsed.items);
+      droppedNonRule += parsed.droppedNonRule;
+      droppedShort += parsed.droppedShort;
     }
   }
   return { items, droppedNonRule, droppedShort };
+}
+
+function decisionLogItemsForFile(
+  file: string,
+  content: string,
+  remoteUrl: string | null,
+  branch: string,
+  localScope: string | null,
+): DocsItem[] {
+  // `align up --out DECISIONS.md` writes here; reading it back would import Align's own output.
+  if (isGeneratedDecisionsFile(content)) return [];
+  const items: DocsItem[] = [];
+  const seen = new Map<string, number>();
+  for (const entry of splitDecisionLog(content)) {
+    const slug = slugify(entry.id ?? entry.heading ?? entry.title);
+    const n = seen.get(slug) ?? 0;
+    seen.set(slug, n + 1);
+    const created = entryDate(entry.text);
+    items.push({
+      source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}#${slug}${n > 0 ? `-${n + 1}` : ''}`,
+      platform: 'docs',
+      raw_text: entry.text,
+      title: entry.title,
+      ...(created ? { created_at: created } : {}),
+    });
+  }
+  return items;
 }
 
 /** Decision log files (docs-decision-log.ts): one item per entry, anchored on the entry's id so a
@@ -480,23 +549,8 @@ async function readConventionItems(
 async function readDecisionLogItems(repoRoot: string, remoteUrl: string | null, branch: string, localScope: string | null): Promise<DocsItem[]> {
   const items: DocsItem[] = [];
   for (const file of await findDecisionLogFiles(repoRoot)) {
-    const seen = new Map<string, number>();
     const content = await readLogFile(repoRoot, file);
-    // `align up --out DECISIONS.md` writes here; reading it back would import Align's own output.
-    if (isGeneratedDecisionsFile(content)) continue;
-    for (const entry of splitDecisionLog(content)) {
-      const slug = slugify(entry.id ?? entry.heading ?? entry.title);
-      const n = seen.get(slug) ?? 0;
-      seen.set(slug, n + 1);
-      const created = entryDate(entry.text);
-      items.push({
-        source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}#${slug}${n > 0 ? `-${n + 1}` : ''}`,
-        platform: 'docs',
-        raw_text: entry.text,
-        title: entry.title,
-        ...(created ? { created_at: created } : {}),
-      });
-    }
+    items.push(...decisionLogItemsForFile(file, content, remoteUrl, branch, localScope));
   }
   return items;
 }
@@ -591,4 +645,165 @@ export async function fetchDocsItems(opts: { limit: number; cwd?: string; extraD
       ],
     },
   };
+}
+
+const COMMIT_DOC_EXT = /\.(mdx?|markdown|adoc|asciidoc)$/i;
+const COMMIT_GIT_PINNING_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX'];
+
+function cleanGitEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const k of COMMIT_GIT_PINNING_ENV) delete env[k];
+  return env;
+}
+
+async function gitAtCommit(cwd: string, args: string[], stripFinalNewline = true): Promise<string | null> {
+  try {
+    const { stdout } = await execa('git', args, {
+      cwd,
+      timeout: 15_000,
+      reject: true,
+      stdin: 'ignore',
+      env: cleanGitEnv(),
+      extendEnv: false,
+      stripFinalNewline,
+    });
+    return stdout;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a repo-relative path is one of the fixed single-file doc sources (not a directory of ADRs or --docs-path). */
+export function isKnownSingleDocPath(relPath: string): boolean {
+  const posix = relPath.split('\\').join('/');
+  const lower = posix.toLowerCase();
+  if (AGENT_RULES_FILES.some((f) => f.toLowerCase() === lower)) return true;
+  if (CONVENTION_SOURCES.some((s) => s.files.some((f) => f.toLowerCase() === lower))) return true;
+  return isDecisionLogPath(posix);
+}
+
+export interface CommitDocsOpts {
+  cwd: string;
+  ref: string;
+  /** Repo-relative paths changed in the refresh range. */
+  paths: readonly string[];
+  /** Custom or previously imported ADR/docs directories (POSIX relative paths). */
+  extraDocsDirs?: ReadonlySet<string>;
+  /** Exact repo-relative doc paths already present in the graph for this repository. */
+  storedPaths?: ReadonlySet<string>;
+  limit: number;
+}
+
+/**
+ * Read only the changed doc files directly from a pinned commit (`ref`), never the working tree.
+ * Avoids indexing uncommitted edits, avoids dropping changed docs past the 500-file working-tree cap,
+ * preserves previously imported custom `--docs-path` files/folders, and reports `incomplete: true` on
+ * any git read failure or cap overflow so the caller does not advance its checkpoint past missed docs.
+ */
+export async function fetchDocsItemsAtCommit(opts: CommitDocsOpts): Promise<{ items: DocsItem[]; incomplete: boolean }> {
+  const candidates = [...new Set(opts.paths.map((p) => p.split('\\').join('/')).filter((p) => COMMIT_DOC_EXT.test(p)))].sort();
+  if (!candidates.length) return { items: [], incomplete: false };
+
+  // Confirm which changed paths actually exist as blobs at `ref` (deleted files are omitted cleanly).
+  const listed = await gitAtCommit(opts.cwd, ['ls-tree', '-r', '-z', '--name-only', opts.ref, '--', ...candidates], false);
+  if (listed === null) return { items: [], incomplete: true };
+  const present = listed.split('\0').filter(Boolean).sort();
+  if (!present.length) return { items: [], incomplete: false };
+
+  const gitOpts = { cwd: opts.cwd };
+  const [remoteUrl, branch, shallow, gitignoreRaw] = await Promise.all([
+    getRemoteUrl(gitOpts),
+    getCurrentBranch(gitOpts).catch(() => 'main'),
+    isShallowRepo(opts.cwd),
+    gitAtCommit(opts.cwd, ['show', `${opts.ref}:.gitignore`], false),
+  ]);
+  const localScope = repoWebBase(remoteUrl) ? null : await localBlobScope(gitOpts);
+  const useGit = !shallow;
+  const isIgnored = gitignoreMatcherFromContent(gitignoreRaw ?? '');
+
+  const blobCache = new Map<string, string>();
+  const readBlob = async (relPath: string): Promise<string | null> => {
+    if (blobCache.has(relPath)) return blobCache.get(relPath)!;
+    const raw = await gitAtCommit(opts.cwd, ['show', `${opts.ref}:${relPath}`], false);
+    if (raw === null) return null;
+    blobCache.set(relPath, raw);
+    return raw;
+  };
+
+  // Cache whether a newly seen discoverable ADR directory qualifies at `ref` (>= ADR_MIN_RECORDS record files).
+  const discoveredDirOk = new Map<string, boolean | 'error'>();
+  const qualifiesDiscoveredDir = async (dir: string): Promise<boolean | 'error'> => {
+    if (discoveredDirOk.has(dir)) return discoveredDirOk.get(dir)!;
+    if (!isDiscoverableAdrDir(dir, isIgnored)) {
+      discoveredDirOk.set(dir, false);
+      return false;
+    }
+    const dirList = await gitAtCommit(opts.cwd, ['ls-tree', '-z', '--name-only', opts.ref, '--', `${dir}/`], false);
+    if (dirList === null) {
+      discoveredDirOk.set(dir, 'error');
+      return 'error';
+    }
+    const entries = dirList.split('\0').filter(Boolean).sort();
+    let records = 0;
+    for (const child of entries) {
+      if (records >= ADR_MIN_RECORDS) break;
+      const base = path.posix.basename(child);
+      if (!isRecordName(base) || isIgnored(child, base)) continue;
+      const content = await readBlob(child);
+      if (content === null) {
+        discoveredDirOk.set(dir, 'error');
+        return 'error';
+      }
+      if (hasRecordContent(content)) records++;
+    }
+    const ok = records >= ADR_MIN_RECORDS;
+    discoveredDirOk.set(dir, ok);
+    return ok;
+  };
+
+  const candidateDirSet = new Set(ADR_DIR_CANDIDATES);
+  const items: DocsItem[] = [];
+  for (const relPath of present) {
+    const lower = relPath.toLowerCase();
+    const agentCandidate = AGENT_RULES_FILES.find((f) => f.toLowerCase() === lower);
+    if (agentCandidate) {
+      const raw = await readBlob(relPath);
+      if (raw === null) return { items: [], incomplete: true };
+      items.push(...agentRulesItemsForFile(relPath, agentCandidate, raw, remoteUrl, branch, localScope).items);
+      continue;
+    }
+    const convSource = CONVENTION_SOURCES.find((s) => s.files.some((f) => f.toLowerCase() === lower));
+    if (convSource) {
+      const raw = await readBlob(relPath);
+      if (raw === null) return { items: [], incomplete: true };
+      items.push(...(await conventionItemsForFile(opts.cwd, convSource.kind, relPath, raw, remoteUrl, branch, localScope)).items);
+      continue;
+    }
+    if (isDecisionLogPath(relPath)) {
+      const raw = await readBlob(relPath);
+      if (raw === null) return { items: [], incomplete: true };
+      items.push(...decisionLogItemsForFile(relPath, raw, remoteUrl, branch, localScope));
+      continue;
+    }
+
+    const dir = path.posix.dirname(relPath);
+    const base = path.posix.basename(relPath);
+    let asAdr = Boolean(opts.storedPaths?.has(relPath)) || (dir !== '.' && (Boolean(opts.extraDocsDirs?.has(dir)) || candidateDirSet.has(dir)));
+    if (!asAdr && dir !== '.' && !isIgnored(relPath, base)) {
+      const disc = await qualifiesDiscoveredDir(dir);
+      if (disc === 'error') return { items: [], incomplete: true };
+      asAdr = disc;
+    }
+    if (!asAdr) continue;
+
+    const raw = await readBlob(relPath);
+    if (raw === null) return { items: [], incomplete: true };
+    if (isGeneratedDecisionsFile(raw)) continue;
+    items.push(await adrItem(opts.cwd, useGit, relPath, raw, remoteUrl, branch, localScope));
+  }
+
+  if (items.length > opts.limit) {
+    return { items: items.slice(0, opts.limit), incomplete: true };
+  }
+  return { items, incomplete: false };
 }

@@ -286,6 +286,18 @@ anything with no import identity. Deleted items are copied into the graph file f
 (`decisions_purged_backup`), and the whole forget is one transaction, so a failure leaves the token
 and every item as they were.
 
+### Commits after an import, in a local graph
+
+In a repo whose commits you already imported (`align up` or `align connect git`), the edit hook notices
+when HEAD has moved past that import and reads the new commits in the background, plus the docs they
+changed. Blame can then name the commit that wrote a line, and the hook never waits for it.
+
+- One read per repo at most every 15 minutes, shared by every worktree of the repo, on any branch.
+- Only up to 50 new commits. Further behind, the hook keeps saying how far behind the graph is and
+  `align up` catches it up. `align up` is also the way back when git no longer has the commit last read.
+- Your own git and the local model only: no network and no AI calls.
+- A repo you never imported is never read. `ALIGN_AUTO_REFRESH=0` turns it off.
+
 ## Git
 
 No auth needed. This is what `align` seeds from.

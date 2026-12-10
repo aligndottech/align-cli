@@ -100,6 +100,8 @@ export async function getCommitHistoryDetailed(opts: {
   from?: string;
   to?: string;
   branch?: string;
+  /** A revision range such as `<sha>..<sha>`, read instead of a branch: an incremental read of the commits after a known one. */
+  range?: string;
   /** Return at most this many qualifying commits, newest first. `limit` bounds what git SCANS;
    *  this bounds what is KEPT, so a long history is read to its start while the import (which
    *  embeds every kept commit) stays inside its time budget. Absent: no cap. */
@@ -134,7 +136,8 @@ export async function getCommitHistoryDetailed(opts: {
     '--name-only',
     '-n', String(opts.limit ?? 500),
   ];
-  if (opts.branch) args.push(opts.branch);
+  if (opts.range) args.push(opts.range);
+  else if (opts.branch) args.push(opts.branch);
   if (opts.from) args.push(`--after=${opts.from}`);
   if (opts.to) args.push(`--before=${opts.to}`);
 

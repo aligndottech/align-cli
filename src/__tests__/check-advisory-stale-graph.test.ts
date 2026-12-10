@@ -15,6 +15,7 @@ import { registerCheckCommand } from '../commands/check.js';
  * 2. behind by less: no line
  * 3. unknown (no record): no line
  * 4. behind, but nothing related to show: still silent (the note rides on an answer, it is not one)
+ * 5. behind with nothing related to show: the background refresh is still asked for, with the head it read
  */
 const mockCheckAlignment = vi.fn();
 const mockPayload = vi.fn();
@@ -28,7 +29,10 @@ vi.mock('../lib/resolve-env.js', () => ({ resolveEnv: vi.fn(() => 'local') }));
 vi.mock('../lib/gateway-client.js', () => ({ createGatewayClient: vi.fn(() => ({ checkAlignment: mockCheckAlignment })) }));
 vi.mock('../lib/agent-use-telemetry.js', () => ({ recordAgentUse: vi.fn(() => Promise.resolve()) }));
 vi.mock('../lib/advisory-dedup.js', () => ({ dedupScope: (cwd: string) => cwd, recentlySurfaced: () => new Set<string>(), markSurfaced: vi.fn() }));
-vi.mock('../lib/import-head.js', async (orig) => ({ ...((await orig()) as Record<string, unknown>), commitsBehind: () => Promise.resolve(mockBehind()) }));
+vi.mock('../lib/import-head.js', async (orig) => ({ ...((await orig()) as Record<string, unknown>), importedHead: () => Promise.resolve(mockBehind() === null ? null : { key: '/repo/.git', sha: 'a'.repeat(40), behind: mockBehind() }) }));
+
+const mockStartRefresh = vi.hoisted(() => vi.fn((_head: unknown, _cwd: string) => true));
+vi.mock('../lib/local-refresh.js', () => ({ startLocalRefresh: mockStartRefresh, runLocalRefresh: vi.fn() }));
 
 let repo: string;
 const startCwd = process.cwd();
@@ -94,5 +98,13 @@ describe('the pre-edit hook names a stale graph', () => {
     mockBehind.mockReturnValue(42);
     mockCheckAlignment.mockResolvedValue({ status: 'retrieved', relevant_decisions: [] });
     expect(await preEdit()).toBe('');
+  });
+
+  it('asks for the background refresh even when nothing related was found', async () => {
+    mockBehind.mockReturnValue(3);
+    mockStartRefresh.mockClear();
+    mockCheckAlignment.mockResolvedValue({ status: 'retrieved', relevant_decisions: [] });
+    expect(await preEdit()).toBe('');
+    expect(mockStartRefresh).toHaveBeenCalledWith(expect.objectContaining({ behind: 3 }), repo);
   });
 });

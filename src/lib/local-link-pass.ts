@@ -39,7 +39,10 @@ export async function linkPass(
   const rows = toClassify.map(c => ({ c, row: db.getDecisionById(c.decisionId) }));
   const known = rows.filter((r): r is { c: typeof r.c; row: NonNullable<typeof r.row> } => r.row !== null);
   const self = db.getDecisionById(id);
-  const { version, outcomes } = await classifyCandidates(
+  // Nothing to type means no detector to choose: choosing one probes the local model server (OLLAMA_HOST) when no key is
+  // set, which every import and background refresh would otherwise pay once per process for no edge. The version stamps
+  // typed edges only, and with nothing to classify there are none.
+  const { version, outcomes } = known.length === 0 ? { version: 'v0' as const, outcomes: [] } : await classifyCandidates(
     { title, summary, decidedAt: self?.decidedAt ?? null, platform: self?.platform ?? null },
     known.map(({ c, row }) => ({ id: c.decisionId, title: row.title, summary: row.summary, similarity: c.score, platform: row.platform, decidedAt: row.decidedAt, status: db.isSuperseded(c.decisionId) ? 'superseded' : null })),
     'candidate-first',

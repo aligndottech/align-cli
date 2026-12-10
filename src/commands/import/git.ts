@@ -5,15 +5,12 @@ import { createConfigStore, type EnvName } from '../../lib/config.js';
 import { createGatewayClient } from '../../lib/gateway-client.js';
 import { resolveImportEnv } from '../../lib/resolve-env.js';
 import { resolveAppUrl } from '../../lib/env-resolver.js';
-import { buildCommitUrl, formatCommitAsText, getCommitHistoryDetailed, getRemoteUrl, isGitRepo } from '../../lib/git.js';
+import { getCommitHistoryDetailed, getRemoteUrl, isGitRepo } from '../../lib/git.js';
 import { runPersonalImport } from '../../lib/personal-import.js';
 import { renderCaptureReport, toCaptureSource } from '../../lib/capture-report.js';
 import { CAPTURE_SOURCES } from '../../lib/capture-sources.js';
-import { gitCaptureReport } from '../../lib/fetchers/git.js';
-import { dropCommitsOfStoredPrs } from '../../lib/first-run-pr-import.js';
-import { createLocalDb } from '../../lib/local-db.js';
+import { gitCaptureReport, gitImportItems } from '../../lib/fetchers/git.js';
 import { afterGitImport } from '../../lib/import-head.js';
-import { repoFromRemoteUrl } from '../../lib/repo-identity.js';
 import { commandIntro } from '../../lib/brand.js';
 import { GIT_DEFAULT_LIMIT, GIT_KEEP_CAP, SYNC_CEILINGS } from '../../lib/import-defaults.js';
 import { windowLabel } from '../../lib/since.js';
@@ -90,30 +87,7 @@ export function registerImportGitCommand(importCmd: Command): void {
         p.log.info(`Detected ${remote} remote - commits will have clickable links`);
       }
 
-      // First run stored a PR instead of its squash commit; a refresh must not bring the commit back.
-      let commitsToImport = commits;
-      let coveredByPr = 0;
-      if (env.mode === 'local-embedded' && env.localDbPath && (remoteUrl ?? '').includes('github.com')) {
-        const repo = repoFromRemoteUrl(remoteUrl)?.replace(/^github\.com\//, '');
-        if (repo) {
-          const db = createLocalDb(env.localDbPath);
-          try {
-            ({ items: commitsToImport, covered: coveredByPr } = dropCommitsOfStoredPrs(commits, db.listDecisions().filter((d) => d.platform === 'github').map((d) => d.sourceUrl ?? ''), repo));
-          } finally { db.close(); }
-        }
-      }
-      const items = commitsToImport.map(c => {
-        const url = buildCommitUrl(remoteUrl, c.sha);
-        return {
-          source_url: url,
-          platform: 'git',
-          raw_text: formatCommitAsText(c, url),
-          title: c.subject,
-          // The commit's own date (`%aI`, strict ISO-8601) becomes decided_at at
-          // ingest. Absent rather than a fabricated now when git gave none.
-          ...(c.date ? { created_at: c.date } : {}),
-        };
-      });
+      const { items, coveredByPr } = gitImportItems(commits, remoteUrl, env);
 
       const importResult: { stored?: number; failedBatches?: number } = {};
       await runPersonalImport(items, client, {
