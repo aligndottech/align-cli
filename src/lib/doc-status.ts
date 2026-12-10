@@ -26,12 +26,14 @@ const PENDING = /^(?:draft(?:ed|ing)?|proposed?|proposal|wip|work\s+in\s+progres
 const REJECTED = /^(?:rejected|declined|withdrawn|abandoned|discarded|dropped|cancell?ed|not\s+accepted|reverted)\b/i;
 const RETIRED = /^(?:deprecated|superseded|obsolete|retired|replaced|archived|sunset)\b/i;
 
-/** "Status: X", "**Status:** X", "- Status: X" (MADR), "Status - X", and "## Status: X". The value may be empty. */
-const STATUS_LINE = /^\s*(?:#{1,6}\s+|[-*+]\s+)?[*_]{0,2}status[*_]{0,2}\s*(?:[:–—]|\s-)\s*[*_]{0,2}\s*(.*)$/i;
+/** "Status: X", "**Status:** X", "- Status: X" (MADR), "Status - X", "## Status: X", "== Status: X" and the AsciiDoc
+ *  attribute ":status: X". The value may be empty. */
+const STATUS_LINE = /^\s*(?:#{1,6}\s+|={1,6}\s+|[-*+]\s+)?[*_]{0,2}:?status[*_]{0,2}\s*(?:[:–—]|\s-)\s*[*_]{0,2}\s*(.*)$/i;
 /** "| Status | X |", a metadata table's row. */
 const STATUS_ROW = /^\s*\|\s*[*_]{0,2}status[*_]{0,2}\s*\|\s*([^|]*)\|/i;
-const STATUS_HEADING = /^\s*#{1,6}\s+status\s*:?\s*$/i;
-const ANY_SECTION = /^\s*#{2,6}\s+\S/;
+// Markdown `##` and AsciiDoc `==` sections alike.
+const STATUS_HEADING = /^\s*(?:#{1,6}|={1,6})\s+status\s*:?\s*$/i;
+const ANY_SECTION = /^\s*(?:#{2,6}|={2,6})\s+\S/;
 
 /** The status text, cut to its words: quotes, brackets, emphasis, an emoji, a trailing date, link or note dropped. */
 function statusWords(raw: string): string | null {
@@ -54,8 +56,11 @@ export function docStatus(text: string): string | null {
   let inStatusSection = false;
   let pastHeader = false;
   let valueNext = false;
-  // Front matter is read on its own terms above; fences and comments are found once, by the same rule the ADR reader uses.
-  const hidden = hiddenMarkdownLines(lines);
+  // Fences and comments are found in the BODY only, by the same rule the ADR reader uses: a YAML value holding "<!--"
+  // or "```" is not markdown. Front matter is read on its own terms below.
+  const fmEnd = frontMatter ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') : -1;
+  const bodyStart = fmEnd + 1;
+  const hidden = hiddenMarkdownLines(lines.slice(bodyStart));
   for (let i = frontMatter ? 1 : 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (frontMatter) {
@@ -64,7 +69,7 @@ export function docStatus(text: string): string | null {
       if (m) return statusWords(m[1]!);
       continue;
     }
-    if (hidden[i]) continue;
+    if (hidden[i - bodyStart]) continue;
     if (STATUS_HEADING.test(line)) { inStatusSection = true; continue; }
     if (ANY_SECTION.test(line) && !STATUS_LINE.test(line)) {
       if (inStatusSection || valueNext) return null;
@@ -77,7 +82,7 @@ export function docStatus(text: string): string | null {
     }
     const m = STATUS_LINE.exec(line) ?? STATUS_ROW.exec(line);
     // Past the header only a "## Status: X" heading still names the doc's status; a body line is its prose.
-    if (!m || (pastHeader && !/^\s*#/.test(line))) continue;
+    if (!m || (pastHeader && !/^\s*[#=]/.test(line))) continue;
     if (m[1]!.trim() === '') { valueNext = true; continue; }
     return statusWords(m[1]!);
   }

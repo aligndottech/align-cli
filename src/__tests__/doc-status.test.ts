@@ -138,3 +138,28 @@ describe('7. review gaps: fenced and commented examples never override the real 
   });
 });
 
+
+describe('8. review gaps, second round', () => {
+  it('an AsciiDoc "== Status" section is read', () => {
+    expect(docStatus('= GraphQL\n\n== Status\n\nDraft\n\n== Decision\n\nUse GraphQL only.\n')).toBe('Draft');
+  });
+  it('an AsciiDoc ":status:" document attribute is read', () => {
+    expect(docStatus('= GraphQL\n:status: proposed\n\n== Decision\n\nUse GraphQL only.\n')).toBe('proposed');
+  });
+  it('control: an AsciiDoc "== Context" section ends the header, so a Status line in its body is prose', () => {
+    expect(docStatus('= GraphQL\n\n== Context\n\nStatus: Draft of the old flow was slow.\n')).toBeNull();
+  });
+  it('front matter is not scanned for fences or comments: an open "<!--" in a YAML value does not hide the body', () => {
+    expect(docStatus('---\ndescription: |\n  <!-- example delimiter\n---\n# T\n\nStatus: Draft\n')).toBe('Draft');
+  });
+  it('control: a front-matter status is still read first', () => {
+    expect(docStatus('---\ndescription: |\n  <!-- example delimiter\nstatus: accepted\n---\n# T\n\nStatus: Draft\n')).toBe('accepted');
+  });
+  it('a fence opener inside an HTML comment does not open a fence', () => {
+    expect(docStatus('# T\n\n<!--\n```md\n-->\nStatus: Draft\n')).toBe('Draft');
+    expect(docStatus('# T\n<!--\n```\nStatus: Draft\n-->\nStatus: Accepted\n')).toBe('Accepted');
+  });
+  it('control: a comment opener inside a fence stays inert', () => {
+    expect(docStatus('# T\n\n```\n<!--\n```\n\nStatus: Draft\n')).toBe('Draft');
+  });
+});
