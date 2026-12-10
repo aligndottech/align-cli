@@ -10,8 +10,12 @@
  * that agrees with the clock can earn `supersedes`. Standing is also null on both sides, which
  * the resolver treats as equal.
  *
- * A candidate the model omits, or whose entry fails the contract, gets `relation: null`: it was
- * judged and has no typed relationship. A whole-call failure is reported once, for the set.
+ * A candidate the model omits gets `relation: null`: it was judged and has no typed relationship.
+ * An entry that names a candidate but fails the contract (an `incompatible` without its evidence
+ * quotes, a type outside the offer) also gets `relation: null`, marked `discarded`. An entry that
+ * names no candidate, or a repeat that disagrees with the first entry for its candidate, is counted
+ * in `unattributed`. Both are the judge saying something we did not use, which a check must not
+ * report as "nothing related" (ALI-2464). A whole-call failure is reported once, for the set.
  */
 import { DETERMINISTIC_TEMPERATURE } from '@aligndottech/connector-core';
 import { parseRelationshipItem } from '../detector/relationship-contract.js';
@@ -44,11 +48,14 @@ export interface SetVerdict {
   confidence: number;
   reason?: string;
   evidence?: { new_quote: string; existing_quote: string };
+  /** The model answered for this candidate and the contract refused the entry, so `relation` is null for want of a readable verdict. */
+  discarded?: true;
 }
 
 export type SetOutcome =
   /** `cuts`: what the prompt left out of the change and of each candidate at the window the call was built for. */
-  | { ok: true; verdicts: SetVerdict[]; cuts?: PromptCuts }
+  /** `unattributed`: entries in the answer that name no candidate, so no verdict could hold them. */
+  | { ok: true; verdicts: SetVerdict[]; cuts?: PromptCuts; unattributed?: number }
   | { ok: false; reason: ClassifierFailureReason; failure?: LlmFailure };
 
 type Call = typeof callChatDetailed;
@@ -95,22 +102,34 @@ export async function classifyCandidateSet(subject: SetSubject, candidates: read
   if (entries === null) return { ok: false, reason: 'classifier_unparseable' };
 
   const verdicts: SetVerdict[] = candidates.map((c) => ({ relation: null, confidence: c.similarity }));
-  const seen = new Set<number>();
+  // The first entry for a ref wins. What it said, as a key, so a later entry for the same ref can be compared to it.
+  const firstSaid = new Map<number, string>();
+  let unattributed = 0;
   const newSide = { id: NEW_DECISION_REF, decidedAt: subject.decidedAt, author: null };
   for (const entry of entries) {
-    if (typeof entry !== 'object' || entry === null) continue;
+    if (typeof entry !== 'object' || entry === null) { unattributed++; continue; }
     const ref = ordinal((entry as Record<string, unknown>)['decision_ref'], candidates.length);
-    if (ref === null || seen.has(ref)) continue;
-    seen.add(ref);
+    if (ref === null) { unattributed++; continue; }
     // The shared schema asks for "reasons": [...]; the contract parser reads one "reason" string.
     const raw = entry as Record<string, unknown>;
     const reasons = Array.isArray(raw['reasons']) ? raw['reasons'].filter((r): r is string => typeof r === 'string') : [];
     const item = parseRelationshipItem(JSON.stringify(raw['reason'] === undefined && reasons.length ? { ...raw, reason: reasons.join('; ') } : raw), 'v1Candidate');
-    if (item === null) continue;
     const c = candidates[ref - 1]!;
-    const resolved = resolveSimilarItem(item, newSide, { id: c.id, decidedAt: c.decidedAt, author: null, status: c.status ?? null });
+    const resolved = item === null ? null : resolveSimilarItem(item, newSide, { id: c.id, decidedAt: c.decidedAt, author: null, status: c.status ?? null });
+    const said = item === null ? 'discarded' : resolved?.type ?? 'none';
+    // A later entry that says the same thing loses nothing. One that says something else (an
+    // incompatible after a relates) is an answer the check did not use, so it is counted, not dropped.
+    if (firstSaid.has(ref)) {
+      if (firstSaid.get(ref) !== said) unattributed++;
+      continue;
+    }
+    firstSaid.set(ref, said);
+    if (item === null) {
+      verdicts[ref - 1] = { ...verdicts[ref - 1]!, discarded: true };
+      continue;
+    }
     if (resolved === null) continue;
     verdicts[ref - 1] = { relation: resolved.type, confidence: resolved.confidence, ...(resolved.reason ? { reason: resolved.reason } : {}), ...(item.evidence ? { evidence: item.evidence } : {}) };
   }
-  return { ok: true, verdicts, ...(cuts ? { cuts } : {}) };
+  return { ok: true, verdicts, unattributed, ...(cuts ? { cuts } : {}) };
 }

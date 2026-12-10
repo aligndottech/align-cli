@@ -1121,7 +1121,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // same fact, at a number unrelated to any window. Send the diff uncut.
       const subject = { title: opts.title ?? 'Proposed change', summary: diff, decidedAt: null, platform: 'cli' };
       // ALIGN_DETECTOR (local-candidate-classify.ts): v0 types each candidate in turn, v1 types the set in one call.
-      const { outcomes, cuts } = await classifyCandidates(subject, candidates.map(c => ({
+      const { outcomes, cuts, unattributed = 0 } = await classifyCandidates(subject, candidates.map(c => ({
         id: c.id, title: c.title, summary: c.summary, similarity: c.score, platform: c.platform, decidedAt: c.decidedAt,
         status: db.isSuperseded(c.id) ? 'superseded' : null,
       })), 'candidate-first'); // the classifier asks how B relates to A: recorded decision A, proposed change B
@@ -1141,6 +1141,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
           typed: rel !== null,
           found_by: c.via,
           failureReason: outcome.ok ? undefined : outcome.reason,
+          discarded: !outcome.ok && outcome.discarded === true,
           // The diagnosis travels WITH the candidate it describes, so the hint below
           // names the model that failed on this one rather than whatever a module
           // getter happened to hold by the time the loop finished.
@@ -1193,13 +1194,17 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // that may REFUSE still wins: it is strictly more actionable than "unknown". A model's
       // `question` does not refuse, so it must not hide an unchecked candidate (CI would exit 0
       // over a decision nobody checked): that check is incomplete, and falls through to `unknown`.
-      const unclassified = typed.find(t => !t.typed);
+      const unclassified = typed.find(t => !t.typed && !t.discarded);
+      // ALI-2464: the judge DID answer for these, and the contract refused the entry (an `incompatible`
+      // without its evidence quotes) or it named no candidate. Dropped silently, that answer read
+      // exactly like "nothing conflicts", so it is counted and kept out of `aligned` like an unchecked one.
+      const unverified = typed.filter(t => t.discarded).length + unattributed;
       const confidence = Math.max(...typed.map(t => t.confidence));
       const status = conflicts.length ? statusForConflicts(conflicts) : undefined;
       // A prompt the judge read only part of is incomplete too: a rule stated late may not have been seen.
       const truncated = cutNote !== null;
 
-      if (status && !(status === 'question' && (unclassified || truncated))) {
+      if (status && !(status === 'question' && (unclassified || truncated || unverified))) {
         return {
           status,
           confidence,
@@ -1237,6 +1242,21 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
           message:
             `Could not check ${relevant_decisions.length} related decision(s) - the relationship classifier did not run. ` +
             `This is NOT a pass: treat it as unchecked and review these decisions before proceeding.${hint}`,
+        };
+      }
+
+      if (unverified) {
+        return {
+          status: 'unknown',
+          reason: 'classifier_unparseable',
+          confidence: 0,
+          relevant_decisions,
+          conflicts: [],
+          ...notes,
+          message: `Could not verify ${unverified} of the judge's answer item(s) about ${relevant_decisions.length} related decision(s): ` +
+            `it gave a verdict Align could not read (such as a conflict without its evidence quotes), so the item was set aside, not counted as "no conflict".${
+              conflicts.length ? ` It also flagged ${conflicts.length} decision(s).` : ''} ` +
+            'This is NOT a pass: treat it as unchecked and review these decisions before proceeding.',
         };
       }
 
