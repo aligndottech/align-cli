@@ -56,6 +56,7 @@ export function docStatus(text: string): string | null {
   let inStatusSection = false;
   let pastHeader = false;
   let valueNext = false;
+  let asciiComment = false;
   // Fences and comments are found in the BODY only, by the same rule the ADR reader uses: a YAML value holding "<!--"
   // or "```" is not markdown. Front matter is read on its own terms below.
   const fmEnd = frontMatter ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') : -1;
@@ -70,6 +71,9 @@ export function docStatus(text: string): string | null {
       continue;
     }
     if (hidden[i - bodyStart]) continue;
+    // AsciiDoc comments: a "////" block, and a "//" line. Neither is the doc's status.
+    if (/^\/{4,}\s*$/.test(line)) { asciiComment = !asciiComment; continue; }
+    if (asciiComment || /^\/\/(?!\/)/.test(line)) continue;
     if (STATUS_HEADING.test(line)) { inStatusSection = true; continue; }
     if (ANY_SECTION.test(line) && !STATUS_LINE.test(line)) {
       if (inStatusSection || valueNext) return null;

@@ -163,3 +163,15 @@ describe('8. review gaps, second round', () => {
     expect(docStatus('# T\n\n```\n<!--\n```\n\nStatus: Draft\n')).toBe('Draft');
   });
 });
+
+describe('9. review gaps, third round: AsciiDoc comments are not the status', () => {
+  it('a "//" line comment in an AsciiDoc Status section is skipped', () => {
+    expect(docStatus('= GraphQL\n\n== Status\n\n// Draft\nAccepted\n\n== Decision\n\nUse GraphQL only.\n')).toBe('Accepted');
+  });
+  it('a "////" block comment is skipped', () => {
+    expect(docStatus('= GraphQL\n\n////\nStatus: Draft\n////\n\nStatus: Accepted\n')).toBe('Accepted');
+  });
+  it('control: an uncommented AsciiDoc status is still read', () => {
+    expect(docStatus('= GraphQL\n\n== Status\n\nDraft\n\n== Decision\n')).toBe('Draft');
+  });
+});
