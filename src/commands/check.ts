@@ -46,7 +46,8 @@ import type { FileDecision } from '../lib/decisions-file.js';
 import { intentLine } from '../lib/edit-intent-line.js';
 import { isWeak } from '../lib/ask-listing.js';
 import { mayRefuse } from '../lib/conflict-severity.js';
-import { commitsBehind, staleGraphLine } from '../lib/import-head.js';
+import { importedHead, staleGraphLine } from '../lib/import-head.js';
+import { runLocalRefresh, startLocalRefresh } from '../lib/local-refresh.js';
 
 // The hook budget on EVERY host is <=10s (Claude Code HOOK_TIMEOUT_SECONDS, and the 10s
 // execFile timeout in the pi and OpenCode shims). Adjudication measured ~11s whenever
@@ -143,6 +144,10 @@ export function registerCheckCommand(program: Command): void {
       // with a payload file, never typed by a person.
       new Option('--adjudicate-deferred <file>', 'internal: run a deferred adjudication from a payload file').hideHelp(),
     )
+    .addOption(
+      // The background refresh the advisory hook starts in a local graph (local-refresh.ts). Hidden for the same reason.
+      new Option('--refresh-local', 'internal: bring the local graph up to date with the commits since its last import').hideHelp(),
+    )
     .option('--ci', 'CI mode: JSON output to stdout for GitHub Actions')
     .option('--json', 'Same output and exit codes as --ci: one JSON document on stdout')
     .option('--title <text>', 'The decision being proposed, in words (e.g. the PR title). Without it the gateway adjudicates on the first 200 characters of the diff, which is a file header and a few + lines')
@@ -150,7 +155,7 @@ export function registerCheckCommand(program: Command): void {
     .option('--decisions-file <file>', 'Judge the change against the decisions in this file (e.g. DECISIONS.md, written by `align up --out`) instead of a graph, with your own provider key (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...). No account, no graph. A file that is unreadable or holds no decisions is exit 2, never a pass')
     .option('--depth <depth>', `How deep an answer to request: ${CHECK_DEPTHS.join(', ')} - related is retrieval only, full (the gateway default) adjudicates behind its similarity cost gate, exhaustive adjudicates whatever was retrieved (for strict CI gates whose fail-on treats unknown as failure). Ignored in --advisory mode, which sets its own: retrieval, then one full check inside the hook's time budget`)
     .option('--resolve <resolution>', 'Record resolution for a conflict: <decision_id>:<type> where type is honored|overridden|context_changed')
-    .action(async (opts: { env: EnvName; all: boolean; hook: boolean; advisory: boolean; blockOnCritical: boolean; adjudicateDeferred?: string; format?: AdvisoryFormat; ci: boolean; json?: boolean; base?: string; title?: string; depth?: string; resolve?: string; decisionsFile?: string }) => {
+    .action(async (opts: { env: EnvName; all: boolean; hook: boolean; advisory: boolean; blockOnCritical: boolean; adjudicateDeferred?: string; refreshLocal?: boolean; format?: AdvisoryFormat; ci: boolean; json?: boolean; base?: string; title?: string; depth?: string; resolve?: string; decisionsFile?: string }) => {
       // `--json` is the machine contract `--ci` already is - same document, same exit
       // codes (1 conflict, 2 unknown). One flag in the rest of this function, not two.
       if (opts.json) opts.ci = true;
@@ -207,6 +212,12 @@ export function registerCheckCommand(program: Command): void {
       if (opts.adjudicateDeferred) {
         await runDeferredAdjudication(String(opts.adjudicateDeferred), opts.env);
         return;
+      }
+
+      // The spawned refresh. Exits 0 whatever happens: nothing reads its code, and its stdio goes nowhere.
+      if (opts.refreshLocal) {
+        try { await runLocalRefresh(); } catch { /* the record stays where it was, so the graph is still reported behind */ }
+        process.exit(0);
       }
 
       // Advisory mode is the deterministic auto-alignment path:
@@ -674,7 +685,7 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // hook's wall clock. PRE only - a landed edit has no "lines about to change".
     const writtenBy = pre ? lineWriterCheck(client, payload?.tool_input, cwd) : Promise.resolve({ wrote: [] as RelatedDecision[], couldNotLook: null });
     // How far the graph is behind this repo: one git call, beside retrieval, and never more than a note.
-    const behind = commitsBehind(cwd).catch(() => null);
+    const head = importedHead(cwd).catch(() => null);
     let found: RelatedDecision[] | null = null;
     let markNotes: string[] = [];
     // A dependency the edit adds is a sentence retrieval can match; raw JSON or an import line is not
@@ -705,8 +716,11 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     const lineWriters = await writtenBy;
     const wrote = lineWriters.wrote.filter((d) => !seen.has(d.id));
     if (lineWriters.couldNotLook) renderOpts.couldNotAttribute = lineWriters.couldNotLook;
-    const staleGraph = staleGraphLine(await Promise.race([behind, new Promise<null>((resolve) => setTimeout(() => resolve(null), STALE_CHECK_GRACE_MS))]));
+    const graphHead = await Promise.race([head, new Promise<null>((resolve) => setTimeout(() => resolve(null), STALE_CHECK_GRACE_MS))]);
+    const staleGraph = staleGraphLine(graphHead?.behind ?? null);
     if (staleGraph) renderOpts.staleGraph = staleGraph;
+    // Before any exit below, so an edit that found nothing (the case a stale graph causes) still starts it. Not awaited.
+    if (envName === 'local') startLocalRefresh(graphHead, cwd);
 
     if (found === null) {
       // Never silent on a non-answer. The writers are a deterministic answer in their own right.

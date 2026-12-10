@@ -260,6 +260,18 @@ config.
   If Align cannot record that it already started a refresh (something in the way in its state folder),
   it skips that source, and `align sync --status` says why.
 - A source whose saved login stopped working is named in one line at most once a day.
+
+### Commits after an import, in a local graph
+
+In a repo whose commits you already imported (`align up` or `align connect git`), the edit hook notices
+when HEAD has moved past that import and reads the new commits in the background, plus the docs they
+changed. Blame can then name the commit that wrote a line, and the hook never waits for it.
+
+- One read per repo at most every 15 minutes, shared by every worktree of the repo.
+- Only up to 50 new commits. Further behind, or after a rewritten or force-pushed history, the hook keeps
+  saying how far behind the graph is and `align up` catches it up.
+- Your own git and the local model only: no network and no AI calls.
+- A repo you never imported is never read. `ALIGN_AUTO_REFRESH=0` turns it off.
 - Your own `DO_NOT_TRACK`, `CI` and `ALIGN_TELEMETRY` settings reach the refresh, and a stored opt-out
   (`align telemetry off`, or a `DO_NOT_TRACK` any earlier run saw) holds for it too. When telemetry is on,
   the refresh sends one `source_synced` ping per source with trigger `background` and no `cli.command`

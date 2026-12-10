@@ -219,6 +219,7 @@ align search "auth" --env local   # one-off override on any command
 | `ALIGN_OLLAMA_MODEL` | Use this Ollama model, whatever family it's from |
 | `ALIGN_AGENT_MODEL` | The model Align's own agent uses, as `provider/model-id` (for example `anthropic/claude-sonnet-5-5`). The provider needs an API key; subscription sign-ins are refused |
 | `ALIGN_NO_SYNC` | Set to any value to stop the background refresh for one shell. It never starts in CI or with no terminal either |
+| `ALIGN_AUTO_REFRESH` | Set to `0` so the edit hook does not read a local graph's new commits in the background |
 | `ALIGN_NO_LAUNCH` | Set to any value so bare `align` does not open an agent |
 | `ALIGN_INGEST_CONCURRENCY` | Concurrent ingest batch requests during imports (default `6`) |
 | `PI_CODING_AGENT_DIR` | Where `align mcp --setup` writes pi's `mcp.json`, if pi keeps its config somewhere non-standard |

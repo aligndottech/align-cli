@@ -61,7 +61,7 @@ align connect adr-guard       Record which ADRs replaced which, from an ADR Guar
                               flags: --file --limit --env
 
 align check                   Check current changes against the decision graph (exit 1 = a conflict that refuses; a model-only verdict is a question and exits 0)
-                              flags: --env --all --hook --advisory --format --block-on-critical --adjudicate-deferred --ci --json --title --base --decisions-file --depth --resolve
+                              flags: --env --all --hook --advisory --format --block-on-critical --adjudicate-deferred --refresh-local --ci --json --title --base --decisions-file --depth --resolve
 align review                  same as align check
 
 align backlog <decision>      Turn a decision into one issue per task, created straight away in Linear, GitHub Issues or Jira (the first run asks where; later runs reuse it)
