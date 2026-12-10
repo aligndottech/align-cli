@@ -91,13 +91,15 @@ async function docsImported(dbPath: string, cwd: string): Promise<boolean> {
 }
 
 /** The background child. Reads only this machine's git and files and writes only the local graph and the record. */
-export async function runLocalRefresh(cwd: string = process.cwd()): Promise<RefreshOutcome> {
-  const [{ createConfigStore }, { createGatewayClient }, { getCommitHistoryDetailed, getRemoteUrl }, { gitImportItems }, { fetchDocsItems }, { runPersonalImport }, { resolveAppUrl }, { SYNC_CEILINGS }] = await Promise.all([
+export async function runLocalRefresh(start: string = process.cwd()): Promise<RefreshOutcome> {
+  const [{ createConfigStore }, { createGatewayClient }, { getCommitHistoryDetailed, getRemoteUrl, getRepoRoot }, { gitImportItems }, { fetchDocsItems }, { runPersonalImport }, { resolveAppUrl }, { SYNC_CEILINGS }] = await Promise.all([
     import('./config.js'), import('./gateway-client.js'), import('./git.js'), import('./fetchers/git.js'), import('./fetchers/docs.js'),
     import('./personal-import.js'), import('./env-resolver.js'), import('./import-defaults.js'),
   ]);
   const env = createConfigStore().getEnvironment('local');
   if (env.mode !== 'local-embedded' || !env.localDbPath) return 'not-local';
+  // The hook starts this wherever the agent's session sits; the docs reader names files from the folder it is given.
+  const cwd = (await getRepoRoot({ cwd: start })) ?? start;
   const head = await importedHead(cwd);
   if (head === null) return 'no-record';
   const lock = acquireLock(refreshName(head.key));

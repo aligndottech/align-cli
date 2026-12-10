@@ -14,7 +14,9 @@
  *      the local model probe), and moves the record to HEAD. With a provider key exported it still calls nothing.
  *      A repo whose docs were never imported gets its commits only.
  *   8. A batch that fails leaves the record where it was.
- *   9. A recorded commit that is not an ancestor of HEAD (force-push, rewrite): nothing read, record kept.
+ *   9. A recorded commit on another branch (a worktree that refreshed there): only the commits HEAD has and it lacks are
+ *      read. A commit git does not know (gc after a force-push, a shallow clone): nothing read, record kept.
+ *  9b. Started from a subfolder of the repo, the docs are read from the repo's root, under the same names.
  *  10. Further behind than the cap: nothing read, record kept.
  *  11. Never imported: nothing read, nothing recorded.
  *  12. A live holder of the repository's lock: nothing read. A dead holder's lock is taken over.
@@ -42,7 +44,7 @@ vi.mock('../lib/config.js', async (orig) => ({
 }));
 
 import { alignStateDir } from '../lib/backfill-state.js';
-import { importedHead, recordImportedHead } from '../lib/import-head.js';
+import { importedHead, recordImportedHead, unreadRange } from '../lib/import-head.js';
 import { createLocalDb } from '../lib/local-db.js';
 import { PROVIDER_ENV_VARS } from '../lib/llm-providers.js';
 import { MAX_REFRESH_COMMITS, REFRESH_COOLDOWN_MS, refreshName, runLocalRefresh, startLocalRefresh } from '../lib/local-refresh.js';
@@ -205,16 +207,47 @@ describe('the refresh child', () => {
     expect(await importedHead(repo)).toMatchObject({ sha: before, behind: 1 });
   });
 
-  it('reads nothing when the recorded commit is not an ancestor of HEAD', async () => {
-    git(repo, 'checkout', '-q', '-b', 'old');
-    decide(repo);
+  it('reads only what HEAD lacks when the record is on another branch', async () => {
+    git(repo, 'checkout', '-q', '-b', 'side');
+    adr('0001-side-only', 'A side branch decision');
     await recordImportedHead(repo);
-    const recorded = (await importedHead(repo))!.sha;
     git(repo, 'checkout', '-q', 'main');
     decide(repo);
-    expect(await runLocalRefresh(repo)).toBe('rewritten');
+    const tip = git(repo, 'rev-parse', 'HEAD');
+    expect(await unreadRange(repo, (await importedHead(repo))!.sha)).toMatchObject({ tip, behind: 1, changed: [expect.stringMatching(/^src\//)] });
+    expect(await runLocalRefresh(repo)).toBe('refreshed');
+    expect(gitRows()).toHaveLength(1);
+    expect(await importedHead(repo)).toMatchObject({ sha: tip, behind: 0 });
+  });
+
+  it('reads nothing when git does not know the recorded commit', async () => {
+    await recordImportedHead(repo, { sha: 'f'.repeat(40) });
+    decide(repo);
+    expect(await unreadRange(repo, 'f'.repeat(40))).toBeNull();
+    expect(await runLocalRefresh(repo)).not.toBe('refreshed');
     expect(gitRows()).toHaveLength(0);
-    expect((await importedHead(repo))!.sha).toBe(recorded);
+  });
+
+  it('reads the docs from the repo root when started in a subfolder', async () => {
+    adr('0001-sessions-in-postgres', 'Sessions live in Postgres');
+    const { fetchDocsItems } = await import('../lib/fetchers/docs.js');
+    const { createGatewayClient } = await import('../lib/gateway-client.js');
+    const startCwd = process.cwd();
+    process.chdir(repo);
+    try {
+      const client = createGatewayClient({ mode: 'local-embedded', localDbPath: graph.dbPath } as never);
+      await client.ingestBatch((await fetchDocsItems({ limit: 50, cwd: repo })).items, { classify: false, keyed: true });
+      (client as unknown as { close(): void }).close();
+      await recordImportedHead(repo);
+      adr('0002-queue-in-redis', 'The job queue lives in Redis');
+      // The hook runs wherever the agent's session sits, and a subfolder has no docs/adr of its own.
+      const sub = path.join(repo, 'src');
+      process.chdir(sub);
+      expect(await runLocalRefresh(sub)).toBe('refreshed');
+      expect(gitRows().some((r) => r.platform === 'docs' && /Redis/.test(r.title))).toBe(true);
+    } finally {
+      process.chdir(startCwd);
+    }
   });
 
   it('reads nothing past the cap', async () => {

@@ -45,6 +45,9 @@ async function git(cwd: string, args: string[], timeout = 1500): Promise<string 
 
 const storeOf = (o: Opts): string => o.store ?? path.join(alignConfigDir(), 'import-heads.json');
 
+/** A `rev-list --count` answer, or null: `Number('')` and `Number(null)` are both 0, which would read as up to date. */
+const count = (out: string | null): number | null => (out !== null && /^\d+$/.test(out) ? Number(out) : null);
+
 function readRecords(file: string): Records {
   try {
     const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
@@ -115,10 +118,8 @@ export async function importedHead(cwd: string, o: Opts = {}): Promise<ImportedH
   if (!key) return null;
   const rec = readRecords(storeOf(o))[key];
   if (!rec || !/^[0-9a-f]{40,64}$/.test(rec.sha)) return null;
-  const out = await git(cwd, ['rev-list', '--count', `${rec.sha}..HEAD`]);
-  if (out === null) return null;
-  const n = Number(out);
-  return Number.isInteger(n) && n >= 0 ? { key, sha: rec.sha, behind: n } : null;
+  const behind = count(await git(cwd, ['rev-list', '--count', `${rec.sha}..HEAD`]));
+  return behind === null ? null : { key, sha: rec.sha, behind };
 }
 
 /** Commits on HEAD that the last recorded import did not read; null when that cannot be known. */
@@ -127,19 +128,18 @@ export async function commitsBehind(cwd: string, o: Opts = {}): Promise<number |
 }
 
 /**
- * What a read from `sha` to the current HEAD covers: HEAD's own sha, the commits between, and the paths they changed. Null
- * when `sha` is not an ancestor of HEAD (a rewritten or force-pushed history, another branch, a shallow clone that lost it):
- * the commits after it are then not the commits the graph lacks, and only a full `align up` knows what is.
+ * What a read from `sha` to the current HEAD covers: HEAD's own sha, the commits HEAD has and `sha` lacks, and the paths
+ * they changed. `sha` need not be an ancestor: worktrees on different branches share one record, and everything `sha`
+ * reaches was read already. Null when git does not know `sha` (gc after a force-push, a shallow clone that lost it).
  */
 export async function unreadRange(cwd: string, sha: string): Promise<{ tip: string; behind: number; changed: string[] } | null> {
   const tip = await git(cwd, ['rev-parse', '--verify', 'HEAD^{commit}'], RANGE_GIT_TIMEOUT_MS);
   if (!tip || !/^[0-9a-f]{40,64}$/.test(sha)) return null;
-  // Nothing on `sha` that HEAD lacks is the ancestor test, and a sha git does not know fails it too.
-  if (await git(cwd, ['rev-list', '--count', `${tip}..${sha}`], RANGE_GIT_TIMEOUT_MS) !== '0') return null;
-  const behind = Number(await git(cwd, ['rev-list', '--count', `${sha}..${tip}`], RANGE_GIT_TIMEOUT_MS));
-  if (!Number.isInteger(behind)) return null;
+  const behind = count(await git(cwd, ['rev-list', '--count', `${sha}..${tip}`], RANGE_GIT_TIMEOUT_MS));
+  if (behind === null) return null;
   if (behind === 0) return { tip, behind, changed: [] };
-  const names = await git(cwd, ['diff', '--name-only', '-z', '--no-renames', ...PLAIN_DIFF_ARGS, sha, tip], RANGE_GIT_TIMEOUT_MS);
+  // Three dots: from the merge base, so a file changed only on `sha`'s side is not counted as changed here.
+  const names = await git(cwd, ['diff', '--name-only', '-z', '--no-renames', ...PLAIN_DIFF_ARGS, `${sha}...${tip}`], RANGE_GIT_TIMEOUT_MS);
   if (names === null) return null;
   return { tip, behind, changed: names.split('\0').filter(Boolean) };
 }
