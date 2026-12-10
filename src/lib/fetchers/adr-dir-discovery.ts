@@ -24,7 +24,8 @@ export const ADR_DIR_NAMES = new Set([
   'adr', 'adrs', 'decisions', 'decision', 'decision-records', 'decision-log', 'architecture-decisions',
 ]);
 export const MAX_DISCOVERED_DIRS = 5;
-const MIN_RECORDS = 2;
+export const ADR_MIN_RECORDS = 2;
+const MIN_RECORDS = ADR_MIN_RECORDS;
 const MAX_DEPTH = 6;
 const MAX_VISITED = 4000;
 /** Compared lower-cased. Any dot-directory is also skipped unless listed in DOT_DIRS_ALLOWED. */
@@ -47,10 +48,31 @@ const DOC_FILE = /\.(mdx?|adoc|asciidoc)$/i;
 const RECORD_NAME = /^(?:adr[-_ ]?)?\d{1,5}[-_.]|^\d{4}-\d{2}-\d{2}/i;
 const NOT_RECORD = /^(?:readme|template|index)\b|[-_]template\b/i;
 
+/** The simple patterns of a `.gitignore` file as one predicate over (repo-relative path, base name). */
+export function gitignoreMatcherFromContent(content: string): (rel: string, name: string) => boolean {
+  const ms = gitignoreMatchers(content);
+  return (rel, name) => ms.some((m) => m(rel, name));
+}
+
 /** The simple patterns of the ROOT .gitignore as one predicate over (repo-relative path, base name). */
 export async function loadRootIgnore(repoRoot: string): Promise<(rel: string, name: string) => boolean> {
-  const ms = gitignoreMatchers(await readFile(path.join(repoRoot, '.gitignore'), 'utf8').catch(() => ''));
-  return (rel, name) => ms.some((m) => m(rel, name));
+  return gitignoreMatcherFromContent(await readFile(path.join(repoRoot, '.gitignore'), 'utf8').catch(() => ''));
+}
+
+/** Whether a repo-relative directory path is eligible for ADR directory discovery. */
+export function isDiscoverableAdrDir(relDir: string, isIgnored: (rel: string, name: string) => boolean): boolean {
+  if (!relDir || relDir === '.') return false;
+  const segments = relDir.split('/');
+  if (segments.length > MAX_DEPTH) return false;
+  if (!ADR_DIR_NAMES.has(segments[segments.length - 1]!.toLowerCase())) return false;
+  let cur = '';
+  for (const seg of segments) {
+    const lower = seg.toLowerCase();
+    if (SKIP_DIRS.has(lower) || (lower.startsWith('.') && !DOT_DIRS_ALLOWED.has(lower))) return false;
+    cur = cur ? `${cur}/${seg}` : seg;
+    if (isIgnored(cur, seg)) return false;
+  }
+  return true;
 }
 
 /** `x/y` is anchored to the root, `x` matches a directory of that name anywhere; `*` matches within one segment. */

@@ -16,6 +16,7 @@
  * environment is the sync child's allow-list, which carries no provider key.
  */
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import { alignStateDir, type ChildCaller, startBackfillChild } from './backfill-state.js';
 import { type ImportedHead, importedHead, recordImportedHead, unreadRange } from './import-head.js';
 import { releaseClaim, takeClaim } from './sync/bg-claim.js';
@@ -80,19 +81,85 @@ export function startLocalRefresh(head: ImportedHead | null, cwd: string, d: Par
 
 export type RefreshOutcome = 'not-local' | 'no-record' | 'busy' | 'rewritten' | 'current' | 'too-far' | 'failed' | 'refreshed';
 
-const isMarkdown = (file: string): boolean => /\.(md|mdx|markdown)$/i.test(file);
+const isDocFile = (file: string): boolean => /\.(mdx?|markdown|adoc|asciidoc)$/i.test(file);
 
-async function docsImported(dbPath: string, cwd: string): Promise<boolean> {
-  const [{ currentRepoIdentity }, { createLocalDb }] = await Promise.all([import('./repo-identity.js'), import('./local-db.js')]);
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Derive already-imported doc paths and custom `--docs-path` directories for `changedDocs` from the repo's
+ * stored `platform: 'docs'` URLs. Returns null when this repo has no imported docs in the local graph.
+ */
+async function storedDocsScope(
+  dbPath: string,
+  cwd: string,
+  changedDocs: readonly string[],
+): Promise<{ storedPaths: Set<string>; extraDocsDirs: Set<string> } | null> {
+  const [{ currentRepoIdentity, localBlobScope }, { createLocalDb }, { getCurrentBranch, getRemoteUrl }, { repoWebBase }, { isKnownSingleDocPath }] = await Promise.all([
+    import('./repo-identity.js'), import('./local-db.js'), import('./git.js'), import('./remote-url.js'), import('./fetchers/docs.js'),
+  ]);
   const repo = await currentRepoIdentity({ cwd });
-  if (repo === null) return false;
+  if (repo === null) return null;
   const db = createLocalDb(dbPath);
-  try { return db.listDecisions({ platform: 'docs', repo }).length > 0; } finally { db.close(); }
+  let baseUrls: string[];
+  try {
+    const rows = db.listDecisions({ platform: 'docs', repo });
+    if (rows.length === 0) return null;
+    baseUrls = [...new Set(rows.map((r) => (r.sourceUrl ?? '').split('#')[0]).filter(Boolean))];
+  } finally {
+    db.close();
+  }
+
+  const [remoteUrl, branch] = await Promise.all([getRemoteUrl({ cwd }), getCurrentBranch({ cwd }).catch(() => 'main')]);
+  const localScope = repoWebBase(remoteUrl) ? null : await localBlobScope({ cwd });
+  const storedPaths = new Set<string>();
+  const extraDocsDirs = new Set<string>();
+
+  // Extract exact relative paths when the URL matches the current branch (including slash branches like feat/x).
+  const knownRelPaths: string[] = [];
+  const otherBranchUrls: string[] = [];
+  for (const url of baseUrls) {
+    const idx = url.indexOf('/blob/');
+    if (idx === -1) continue;
+    let rest = url.slice(idx + 6);
+    if (url.startsWith('git://blob/') && localScope && rest.startsWith(`${localScope}/`)) {
+      rest = rest.slice(localScope.length + 1);
+    }
+    if (rest.startsWith(`${branch}/`)) {
+      knownRelPaths.push(rest.slice(branch.length + 1));
+    } else {
+      otherBranchUrls.push(rest);
+    }
+  }
+
+  const knownRelSet = new Set(knownRelPaths);
+  for (const rel of knownRelPaths) {
+    const dir = path.posix.dirname(rel);
+    if (dir !== '.' && !isKnownSingleDocPath(rel)) extraDocsDirs.add(dir);
+  }
+
+  for (const rawPath of changedDocs) {
+    const p = rawPath.split('\\').join('/');
+    if (knownRelSet.has(p) || otherBranchUrls.some((rest) => rest.endsWith(`/${p}`))) {
+      storedPaths.add(p);
+    }
+    const dir = path.posix.dirname(p);
+    if (dir === '.' || extraDocsDirs.has(dir)) continue;
+    const dirPattern = new RegExp(`/${escapeRegExp(dir)}/([^/]+)$`);
+    for (const rest of otherBranchUrls) {
+      const m = dirPattern.exec(rest);
+      if (m && !isKnownSingleDocPath(`${dir}/${m[1]}`)) {
+        extraDocsDirs.add(dir);
+        break;
+      }
+    }
+  }
+
+  return { storedPaths, extraDocsDirs };
 }
 
 /** The background child. Reads only this machine's git and files and writes only the local graph and the record. */
 export async function runLocalRefresh(start: string = process.cwd()): Promise<RefreshOutcome> {
-  const [{ createConfigStore }, { createGatewayClient }, { getCommitHistoryDetailed, getRemoteUrl, getRepoRoot }, { gitImportItems }, { fetchDocsItems }, { runPersonalImport }, { resolveAppUrl }, { SYNC_CEILINGS }] = await Promise.all([
+  const [{ createConfigStore }, { createGatewayClient }, { getCommitHistoryDetailed, getRemoteUrl, getRepoRoot }, { gitImportItems }, { fetchDocsItemsAtCommit }, { runPersonalImport }, { resolveAppUrl }, { SYNC_CEILINGS }] = await Promise.all([
     import('./config.js'), import('./gateway-client.js'), import('./git.js'), import('./fetchers/git.js'), import('./fetchers/docs.js'),
     import('./personal-import.js'), import('./env-resolver.js'), import('./import-defaults.js'),
   ]);
@@ -115,9 +182,26 @@ export async function runLocalRefresh(start: string = process.cwd()): Promise<Re
     // The tip is pinned: commits that land while this runs are the next refresh's, not recorded as read by this one.
     const { commits } = await getCommitHistoryDetailed({ range: `${fresh.sha}..${range.tip}`, limit: range.behind, cwd });
     const { items } = gitImportItems(commits, await getRemoteUrl({ cwd }), env);
-    // A changed doc is re-read with all the others: an unchanged section is a lookup, not an embedding (ingestOne). Only in a
-    // repo whose docs are already in the graph: a person who imported only its commits did not ask for its docs.
-    const docs = range.changed.some(isMarkdown) && (await docsImported(env.localDbPath, cwd)) ? (await fetchDocsItems({ limit: SYNC_CEILINGS.docs, cwd })).items : [];
+    // Only changed docs, read from the pinned commit `range.tip` (never the working tree), and only in a repo whose
+    // docs are already in the graph: a person who imported only its commits did not ask for its docs.
+    const changedDocs = range.changed.filter(isDocFile);
+    let docs: Awaited<ReturnType<typeof fetchDocsItemsAtCommit>>['items'] = [];
+    let docsIncomplete = false;
+    if (changedDocs.length) {
+      const scope = await storedDocsScope(env.localDbPath, cwd, changedDocs);
+      if (scope) {
+        const fetched = await fetchDocsItemsAtCommit({
+          cwd,
+          ref: range.tip,
+          paths: changedDocs,
+          extraDocsDirs: scope.extraDocsDirs,
+          storedPaths: scope.storedPaths,
+          limit: SYNC_CEILINGS.docs,
+        });
+        docs = fetched.items;
+        docsIncomplete = fetched.incomplete;
+      }
+    }
 
     const client = createGatewayClient(env);
     try {
@@ -126,10 +210,12 @@ export async function runLocalRefresh(start: string = process.cwd()): Promise<Re
       const docsRun: { failedBatches?: number } = {};
       await runPersonalImport(items, client, { ...quiet, label: 'git history', result: gitRun });
       if (docs.length) await runPersonalImport(docs, client, { ...quiet, label: 'repo docs', result: docsRun });
-      // A lock taken over while this ran (a laptop asleep past its age) means the record is another run's to write.
-      if (gitRun.failedBatches !== 0 || (docsRun.failedBatches ?? 0) !== 0 || !lock.owned()) return 'failed';
-      await recordImportedHead(cwd, { sha: range.tip });
-      return 'refreshed';
+      if (docsIncomplete || gitRun.failedBatches !== 0 || (docsRun.failedBatches ?? 0) !== 0) return 'failed';
+      // Re-check lock ownership synchronously inside the import-heads store lock right before writing, so a
+      // refresh that paused past lock expiry cannot overwrite a successor's checkpoint.
+      const saved: { written?: boolean } = {};
+      await recordImportedHead(cwd, { sha: range.tip, shouldWrite: () => lock.owned(), result: saved });
+      return saved.written ? 'refreshed' : 'failed';
     } finally {
       (client as { close?: () => void }).close?.();
     }

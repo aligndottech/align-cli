@@ -157,6 +157,7 @@ describe('the one-time telemetry notice', () => {
     ['context inject', {}, true],
     ['check', { advisory: true }, true],
     ['check', { hook: true }, true],
+    ['check', { refreshLocal: true }, true],
     ['check', {}, false],
     ['context', {}, false],
     ['ask', { hook: true }, false],

@@ -28,6 +28,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 vi.mock('../lib/similarity/embedding-matrix.js', async () =>
   (await import('./helpers/mocked-cosine-matrix.js')).mockedCosineMatrixModule());
@@ -298,10 +299,112 @@ describe('the refresh child', () => {
     const repos = Array.from({ length: 8 }, (_, i) => newRepo(`many-${seq}-${i}`));
     const store = path.join(root, `heads-${seq}.json`);
     const barrier = Date.now() + 2500;
-    const script = path.join(path.dirname(new URL(import.meta.url).pathname), 'helpers', 'head-recorder.ts');
+    const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'helpers', 'head-recorder.ts');
     await Promise.all(repos.map((r) => new Promise<void>((resolve) => {
       spawn(process.execPath, ['--import', 'tsx', script, store, r, String(barrier)], { stdio: 'ignore' }).on('close', () => resolve());
     })));
     for (const r of repos) expect(await importedHead(r, { store })).toMatchObject({ behind: 0 });
   }, 20_000);
+
+  it('reads changed docs from the pinned commit rather than uncommitted working-tree edits', async () => {
+    adr('0001-sessions-in-postgres', 'Sessions live in Postgres');
+    const { fetchDocsItems } = await import('../lib/fetchers/docs.js');
+    const { createGatewayClient } = await import('../lib/gateway-client.js');
+    const startCwd = process.cwd();
+    process.chdir(repo);
+    try {
+      const client = createGatewayClient({ mode: 'local-embedded', localDbPath: graph.dbPath } as never);
+      await client.ingestBatch((await fetchDocsItems({ limit: 50, cwd: repo })).items, { classify: false, keyed: true });
+      (client as unknown as { close(): void }).close();
+      await recordImportedHead(repo);
+      adr('0002-queue-in-redis', 'Committed queue in Redis');
+      // Uncommitted edit in the working tree must not be stored as if it belonged to range.tip.
+      fs.writeFileSync(path.join(repo, 'docs', 'adr', '0002-queue-in-redis.md'), '# Uncommitted draft in Kafka\n\n## Decision\n\nUncommitted draft text.\n');
+      expect(await runLocalRefresh(repo)).toBe('refreshed');
+      const docs = gitRows().filter((r) => r.platform === 'docs');
+      expect(docs.some((r) => /Committed queue in Redis/.test(r.title))).toBe(true);
+      expect(docs.some((r) => /Uncommitted draft in Kafka/.test(r.title))).toBe(false);
+    } finally {
+      process.chdir(startCwd);
+    }
+  });
+
+  it('refreshes changed and newly added docs inside a previously imported --docs-path folder', async () => {
+    const policies = path.join(repo, 'policies');
+    fs.mkdirSync(policies, { recursive: true });
+    fs.writeFileSync(path.join(policies, 'storage.md'), '# Storage Policy v1\n\n## Decision\n\nStore files in S3.\n');
+    git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'add policies/storage.md');
+    const { fetchDocsItems } = await import('../lib/fetchers/docs.js');
+    const { createGatewayClient } = await import('../lib/gateway-client.js');
+    const startCwd = process.cwd();
+    process.chdir(repo);
+    try {
+      const client = createGatewayClient({ mode: 'local-embedded', localDbPath: graph.dbPath } as never);
+      await client.ingestBatch((await fetchDocsItems({ limit: 50, cwd: repo, extraDocsPaths: ['policies'] })).items, { classify: false, keyed: true });
+      (client as unknown as { close(): void }).close();
+      await recordImportedHead(repo);
+      fs.writeFileSync(path.join(policies, 'storage.md'), '# Storage Policy v2\n\n## Decision\n\nStore files in R2.\n');
+      fs.writeFileSync(path.join(policies, 'retention.md'), '# Retention Policy\n\n## Decision\n\nExpire logs after 30 days.\n');
+      git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'update policies docs');
+      expect(await runLocalRefresh(repo)).toBe('refreshed');
+      const docs = gitRows().filter((r) => r.platform === 'docs');
+      expect(docs.some((r) => /Storage Policy v2/.test(r.title))).toBe(true);
+      expect(docs.some((r) => /Retention Policy/.test(r.title))).toBe(true);
+    } finally {
+      process.chdir(startCwd);
+    }
+  });
+
+  it('refreshes a newly added ADR even past the 500-file working-tree cap, and reports incomplete on read failure or cap overflow', async () => {
+    const { fetchDocsItemsAtCommit } = await import('../lib/fetchers/docs.js');
+    // Seed 501 ADRs in a single commit, then add 0502 in a second commit; commit-scoped fetch reads only the changed file.
+    const dir = path.join(repo, 'docs', 'adr');
+    fs.mkdirSync(dir, { recursive: true });
+    for (let i = 1; i <= 501; i++) {
+      const id = String(i).padStart(4, '0');
+      fs.writeFileSync(path.join(dir, `${id}-rule.md`), `# ADR ${id}\n\n## Decision\n\nRule number ${id} stays active.\n`);
+    }
+    git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'seed 501 adrs');
+    const seededTip = git(repo, 'rev-parse', 'HEAD');
+    // Insert one stored docs row so the repo is treated as having imported docs.
+    const db = createLocalDb(graph.dbPath);
+    try {
+      const { currentRepoIdentity } = await import('../lib/repo-identity.js');
+      const repoId = (await currentRepoIdentity({ cwd: repo }))!;
+      db.insertDecision({ id: 'seed-doc', title: 'ADR 0001', summary: 'Rule 1', platform: 'docs', sourceUrl: 'git://blob/main/docs/adr/0001-rule.md', repo: repoId });
+    } finally { db.close(); }
+    await recordImportedHead(repo, { sha: seededTip });
+
+    adr('0502-beyond-cap', 'Decision 0502 beyond 500 cap');
+    const tip = git(repo, 'rev-parse', 'HEAD');
+    expect(await runLocalRefresh(repo)).toBe('refreshed');
+    expect(gitRows().some((r) => r.platform === 'docs' && /Decision 0502 beyond 500 cap/.test(r.title))).toBe(true);
+    expect(await importedHead(repo)).toMatchObject({ sha: tip, behind: 0 });
+
+    // An unreadable commit ref or cap overflow marks the fetch incomplete so callers never advance past omitted docs.
+    expect(await fetchDocsItemsAtCommit({ cwd: repo, ref: 'f'.repeat(40), paths: ['docs/adr/0502-beyond-cap.md'], limit: 10 })).toEqual({ items: [], incomplete: true });
+    const capped = await fetchDocsItemsAtCommit({ cwd: repo, ref: tip, paths: ['docs/adr/0001-rule.md', 'docs/adr/0502-beyond-cap.md'], limit: 1 });
+    expect(capped.incomplete).toBe(true);
+    expect(capped.items).toHaveLength(1);
+  });
+
+  it('re-checks ownership inside the import-heads store lock before writing', async () => {
+    const store = path.join(root, `guarded-heads-${seq}.json`);
+    const first = git(repo, 'rev-parse', 'HEAD');
+    decide(repo);
+    const second = git(repo, 'rev-parse', 'HEAD');
+    await recordImportedHead(repo, { store, sha: second });
+    let owned = true;
+    const lock = acquireLock('import-heads', { dir: path.dirname(store) });
+    expect(lock.ok).toBe(true);
+    const saved: { written?: boolean } = {};
+    const writePromise = recordImportedHead(repo, { store, sha: first, shouldWrite: () => owned, result: saved });
+    // Lose ownership while waiting on the store lock, then release it.
+    await new Promise((r) => setTimeout(r, 40));
+    owned = false;
+    if (lock.ok) lock.release();
+    await writePromise;
+    expect(saved.written).toBeUndefined();
+    expect(await importedHead(repo, { store })).toMatchObject({ sha: second, behind: 0 });
+  });
 });

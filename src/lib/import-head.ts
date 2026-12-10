@@ -65,7 +65,7 @@ async function repoKey(cwd: string): Promise<string | null> {
 }
 
 /** Record the HEAD an import just read, or `sha` when the import read up to a commit it named. Outside a repository, or on any failure, it does nothing. */
-export async function recordImportedHead(cwd: string, o: Opts & { sha?: string } = {}): Promise<void> {
+export async function recordImportedHead(cwd: string, o: Opts & { sha?: string; shouldWrite?: () => boolean; result?: { written?: boolean } } = {}): Promise<void> {
   try {
     const key = await repoKey(cwd);
     const sha = key ? (o.sha ?? await git(cwd, ['rev-parse', 'HEAD'])) : null;
@@ -78,11 +78,13 @@ export async function recordImportedHead(cwd: string, o: Opts & { sha?: string }
       const lock = acquireLock('import-heads', { dir: path.dirname(file) });
       if (!lock.ok) { await sleep(STORE_LOCK_WAIT_MS); continue; }
       try {
+        if (o.shouldWrite && !o.shouldWrite()) return;
         const records = readRecords(file);
         records[key] = { sha, at: new Date().toISOString() };
         const tmp = `${file}.${process.pid}.tmp`;
         writeFileSync(tmp, `${JSON.stringify(records, null, 2)}\n`);
         renameSync(tmp, file);
+        if (o.result) o.result.written = true;
       } finally {
         lock.release();
       }

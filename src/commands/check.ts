@@ -159,11 +159,10 @@ export function registerCheckCommand(program: Command): void {
       // `--json` is the machine contract `--ci` already is - same document, same exit
       // codes (1 conflict, 2 unknown). One flag in the rest of this function, not two.
       if (opts.json) opts.ci = true;
-      // `--hook` and `--advisory` are the two ways this command runs as an agent hook.
-      // Marked once, here, before any work: the funnel emitter reads it and refuses to send,
-      // because a hook firing on every edit is not a person reaching a milestone. Marked for
-      // both flags rather than only --advisory, since --hook is the pre-commit hook path.
-      if (opts.hook || opts.advisory) markHookContext();
+      // `--hook`, `--advisory` and `--refresh-local` are the ways this command runs as a hook
+      // (or a hook's detached child). Marked once, here, before any work: the funnel emitter
+      // refuses to send and the native embedding pipeline stays offline if its cache is absent.
+      if (opts.hook || opts.advisory || opts.refreshLocal) markHookContext();
       // A typo'd depth must not silently become the gateway default: for a strict CI
       // caller that quiet fall-through would reintroduce the exact unadjudicated skip
       // --depth exhaustive exists to remove. Above the advisory early-return, so
@@ -196,7 +195,7 @@ export function registerCheckCommand(program: Command): void {
           }
           return process.exit(EXIT_UNKNOWN);
         };
-        const clash = opts.hook ? '--hook' : opts.advisory ? '--advisory' : opts.resolve ? '--resolve' : opts.adjudicateDeferred ? '--adjudicate-deferred' : null;
+        const clash = opts.hook ? '--hook' : opts.advisory ? '--advisory' : opts.resolve ? '--resolve' : opts.adjudicateDeferred ? '--adjudicate-deferred' : opts.refreshLocal ? '--refresh-local' : null;
         if (clash) couldNotRun('invalid_combination', `${clash} cannot be combined with --decisions-file: a decisions file has no hook, advisory or resolution path.`);
         const { readDecisionsFile, DecisionsFileError } = await import('../lib/decisions-file.js');
         try {
