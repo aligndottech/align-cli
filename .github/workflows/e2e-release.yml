@@ -3,7 +3,8 @@
 # and drives the ADVERTISED install path end to end: install.sh resolving the release's
 # own binaries, then the zero-credential golden path, asserting CONTENT (the answer, the
 # funnel stages) rather than exit codes (a step can exit 0 having done nothing - the
-# align-cli#154 lesson). Green here is what promote-release.yml requires.
+# align-cli#154 lesson). It also runs ci.yml's macOS and Windows legs on the release commit
+# (the `platforms` job). Green here is what promote-release.yml requires.
 #
 # The golden run this automates was first performed by hand against preview on
 # 2026-09-01 (the ticket carries the row-level evidence); this workflow replays it
@@ -32,6 +33,24 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
 
 jobs:
+  # macOS and Windows on THIS release commit. Pushes to main no longer run macOS (it runs
+  # nightly), and the release commit itself is a version-only bot commit that skips macOS and
+  # Windows on its push, so without this job a release could ship on a stale or missing
+  # platform run. It calls ci.yml's cross-platform and install-smoke jobs on the tag, and
+  # promote-release.yml requires every one of those legs to be green in this run
+  # (scripts/check-release-platforms.sh) - a skipped leg leaves the run green, so the run's
+  # conclusion alone is not the gate.
+  platforms:
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'cli-v')
+    # A called workflow gets no more than this. ci.yml's plan job declares pull-requests: read.
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_gate: true
+      ref: ${{ github.event.release.tag_name || inputs.tag }}
+
   binary-e2e:
     # Only the cli-v* releases release-please cuts. ort-runtime.yml publishes the embedding runtime
     # bundles as a release of their own (ort-runtime-v<ORT>), and that `published` event must not
