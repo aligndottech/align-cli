@@ -236,7 +236,7 @@ align up                      Bring this repo's decisions up to date and write .
 # Draft ADRs in the repo for decisions that have none
 
 align adr [action]            List decisions in this repo's graph that have no ADR yet; `adr write` drafts one for each you accept
-                              flags: --env
+                              flags: --env --all
 
 # Answer a check the judge declined to rule on
 

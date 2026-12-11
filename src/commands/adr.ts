@@ -6,12 +6,14 @@
  */
 import type { Command } from 'commander';
 import readline from 'node:readline/promises';
+import { execa } from 'execa';
 import { createConfigStore } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import { getRepoRoot } from '../lib/git.js';
-import { decisionShapedRows, LOCAL_SCAN } from '../lib/context-from-graph.js';
-import { adrCandidates, adrDirFor, type AdrRow, rowsOfThisRepo, writeAdr } from '../lib/adr-writer.js';
+import { LOCAL_SCAN } from '../lib/context-from-graph.js';
+import { adrDirFor, type AdrRow, rowsOfThisRepo, writeAdr } from '../lib/adr-writer.js';
+import { type AdrRanking, rankAdrCandidates, revertedSubjects } from '../lib/adr-rank.js';
 import type { EnvName } from '../lib/config.js';
 
 export interface AdrDeps {
@@ -20,19 +22,57 @@ export interface AdrDeps {
   today: string;
   ask(question: string): Promise<string>;
   out(line: string): void;
+  /** List every candidate, routine changes included, with no cap. */
+  all?: boolean;
+  /** Subjects that a `Revert "..."` commit in this repo names: those decisions are not standing. */
+  reverted?: ReadonlySet<string>;
+}
+
+/** What was left out of the list, as one line, or null when nothing was. */
+function leftOutLine(r: AdrRanking): string | null {
+  const parts = [
+    r.more ? `${r.more} more` : '',
+    r.routineLeftOut ? `${r.routineLeftOut} routine change${r.routineLeftOut === 1 ? '' : 's'} left out` : '',
+  ].filter(Boolean);
+  return parts.length ? `${parts.join(', ')}. Run \`align adr --all\` to list every one.` : null;
 }
 
 export async function runAdr(rows: AdrRow[], repoRoot: string, d: AdrDeps): Promise<string[]> {
-  const candidates = adrCandidates(decisionShapedRows(rows as never) as AdrRow[], repoRoot);
+  const ranking = rankAdrCandidates(rows, repoRoot, { all: d.all, reverted: d.reverted });
+  const candidates = ranking.listed;
   const dir = adrDirFor(repoRoot);
-  if (candidates.length === 0) { d.out(`Every decision in this repo's graph already has an ADR in ${dir}.`); return []; }
+  if (candidates.length === 0) {
+    d.out(ranking.routineLeftOut ? `No architectural decision without an ADR in ${dir}.` : `Every decision in this repo's graph already has an ADR in ${dir}.`);
+    const more = leftOutLine(ranking);
+    if (more) d.out(more);
+    return [];
+  }
   if (!d.write || !d.interactive) {
-    d.out(`${candidates.length} decision(s) with no ADR in ${dir}:`);
-    for (const c of candidates) d.out(`  - ${c.title}${c.sourceUrl ? `  (${c.sourceUrl})` : ''}`);
+    const merged = [
+      ranking.repeatsMerged ? `${ranking.repeatsMerged} repeat${ranking.repeatsMerged === 1 ? '' : 's'} merged` : '',
+      ranking.reverted ? `${ranking.reverted} reverted commit${ranking.reverted === 1 ? '' : 's'} left out` : '',
+    ].filter(Boolean);
+    d.out(`${candidates.length} decision(s) with no ADR in ${dir}, most architectural first${merged.length ? ` (${merged.join(', ')})` : ''}:`);
+    // Grouped by area, areas in the order of their best candidate, candidates in rank order within each.
+    const areas = [...new Set(candidates.map((c) => c.area))];
+    for (const area of areas) {
+      d.out('');
+      d.out(area);
+      for (const c of candidates.filter((x) => x.area === area)) {
+        d.out(`  - ${c.title}${c.sourceUrl ? `  (${c.sourceUrl})` : ''}`);
+        const why = [...(c.routine ? [`routine: ${c.routine}`] : []), ...c.why, ...(c.repeats ? [`${c.repeats + 1} commits`] : [])];
+        d.out(`      why: ${why.length ? why.join('; ') : 'reads as a decision'}`);
+      }
+    }
+    d.out('');
+    const more = leftOutLine(ranking);
+    if (more) d.out(more);
     d.out(d.write ? 'Not at a terminal, so nothing was written. Run `align adr write` yourself to accept them one by one.'
       : 'Run `align adr write` to go through them and write an ADR for each one you accept.');
     return [];
   }
+  const more = leftOutLine(ranking);
+  if (more) d.out(more);
   const written: string[] = [];
   for (const [i, c] of candidates.entries()) {
     d.out(`\n[${i + 1}/${candidates.length}] ${c.title}${c.sourceUrl ? `\n  ${c.sourceUrl}` : ''}${c.reason ? `\n  Why: ${c.reason}` : ''}`);
@@ -45,6 +85,19 @@ export async function runAdr(rows: AdrRow[], repoRoot: string, d: AdrDeps): Prom
   }
   d.out(`\n${written.length} ADR(s) written. Review and commit them like any other change.`);
   return written;
+}
+
+/**
+ * The subjects this repo's revert commits name. The importer never stores a revert, so the graph cannot say a decision
+ * was undone; git can. Fails open to none: a repo git cannot read lists the reverted commits rather than nothing.
+ */
+export async function revertsIn(root: string): Promise<Set<string>> {
+  try {
+    const { stdout } = await execa('git', ['log', '--format=%s', '--grep=^Revert "'], { cwd: root });
+    return revertedSubjects(stdout.split('\n'));
+  } catch {
+    return new Set();
+  }
 }
 
 const CLOUD_PAGE = 1000; // the gateway's own cap on one page of /snapshots
@@ -75,7 +128,8 @@ export function registerAdrCommand(program: Command): void {
     .description("List decisions in this repo's graph that have no ADR yet; `adr write` drafts one for each you accept")
     .argument('[action]', '"write" to go through them and write the ones you accept')
     .option('--env <env>', 'Environment')
-    .action(async (action: string | undefined, opts: { env?: EnvName }) => {
+    .option('--all', 'List every candidate, routine changes included, with no cap')
+    .action(async (action: string | undefined, opts: { env?: EnvName; all?: boolean }) => {
       if (action && action !== 'write') { console.error(`align adr: unknown action "${action}". Use \`align adr\` or \`align adr write\`.`); process.exitCode = 2; return; }
       const root = await getRepoRoot();
       if (!root) { console.error('align adr: run this inside a git repo.'); process.exitCode = 1; return; }
@@ -95,7 +149,7 @@ export function registerAdrCommand(program: Command): void {
       const rl = interactive ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
       try {
         await runAdr(rows, root, {
-          interactive, write: action === 'write', today: new Date().toISOString().slice(0, 10),
+          interactive, write: action === 'write', all: opts.all === true, reverted: await revertsIn(root), today: new Date().toISOString().slice(0, 10),
           ask: (q) => (rl ? rl.question(q) : Promise.resolve('n')), out: (l) => console.log(l),
         });
       } finally { rl?.close(); }
