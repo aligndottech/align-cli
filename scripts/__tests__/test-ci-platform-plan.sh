@@ -139,6 +139,11 @@ write_version 0.2.0 0.1.0; X="$(commit "$BOT_EMAIL" 'chore(main): release cli 0.
 expect_windows "a push carrying two commits (a code change under the release commit) runs the legs" "$(plan_push "$BASE" "$X" "$BOT_LOGIN")" 'more than one commit'
 expect_skip "control: the same release commit pushed on its own skips" "$(plan_push "$MID" "$X" "$BOT_LOGIN")"
 
+reset_to "$BASE"
+printf '## notes\n' >> "$R/CHANGELOG.md"
+X="$(commit "$BOT_EMAIL" 'chore(main): release cli 0.2.0')"
+expect_windows "a bot commit touching only CHANGELOG.md runs the legs" "$(plan_push "$BASE" "$X" "$BOT_LOGIN")" 'only CHANGELOG.md changed'
+
 expect_windows "a zero before-sha (a new branch push) runs the legs" "$(plan_push 0000000000000000000000000000000000000000 "$REL" "$BOT_LOGIN")" 'no before sha'
 expect_windows "a commit git cannot read runs the legs" "$(plan_push "$BASE" deadbeefdeadbeefdeadbeefdeadbeefdeadbeef "$BOT_LOGIN")" 'could not read the commit'
 

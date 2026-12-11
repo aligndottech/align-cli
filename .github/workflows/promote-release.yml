@@ -143,8 +143,10 @@ jobs:
             conclusion="$(gh run view "$E2E_RUN_ID" --json conclusion --jq '.conclusion // "absent"')"
             echo "e2e run $E2E_RUN_ID (exact, for $TAG): $conclusion"
           else
-            found="$(gh run list --workflow=e2e-release.yml --json conclusion,displayTitle,databaseId \
-              --jq "[.[] | select(.displayTitle | contains(\"$TAG\"))][0] | \"\\(.databaseId // \"\") \\(.conclusion // \"absent\")\"")"
+            # The exact title e2e-release.yml's run-name gives ("E2E <tag>"), not a substring: a
+            # newer cli-v0.96.10 run must not stand in for cli-v0.96.1.
+            found="$(gh run list --workflow=e2e-release.yml --limit 100 --json conclusion,displayTitle,databaseId \
+              --jq "[.[] | select(.displayTitle == \"E2E $TAG\")][0] | \"\\(.databaseId // \"\") \\(.conclusion // \"absent\")\"")"
             run_id="${found%% *}"
             conclusion="${found##* }"
             echo "e2e for $TAG (searched by tag, no exact run id available): run ${run_id:-none}, $conclusion"

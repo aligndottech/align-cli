@@ -23,6 +23,7 @@
 //   EVENT=push SHA=<sha> BEFORE=<sha> PR_AUTHOR=<login> node scripts/ci-platform-plan.mjs [repo]
 // Other inputs: INPUT_OS (JSON list), INPUT_FULL ('true'), RELEASE_GATE ('true').
 import { execFileSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 
 export const BOT_EMAIL = '290068963+align-release-bot[bot]@users.noreply.github.com'
 export const BOT_LOGIN = 'align-release-bot[bot]'
@@ -111,6 +112,7 @@ export function versionOnlyBotCommit({ git, sha, before, prAuthor }) {
     }
     if (changes.length === 0) return no(`${path} is in the diff but no value changed`)
   }
+  if (!files.some((f) => f !== 'CHANGELOG.md')) return no('only CHANGELOG.md changed, which is not a release or a pin')
   if (pairs.size > 1) return no(`version fields disagree: ${[...pairs].join(', ')}`)
   const [pair] = pairs
   if (pair && pair.split(' -> ')[0] === pair.split(' -> ')[1]) return no('version did not change')
@@ -177,11 +179,12 @@ export function format(p) {
     `xp_os=${JSON.stringify(p.xp_os)}`,
     `smoke=${p.smoke}`,
     `smoke_exclude=${JSON.stringify(p.smoke_exclude)}`,
-    `reason=${p.reason}`,
+    // One line, whatever a commit's author or file names carry: GITHUB_OUTPUT is line-oriented.
+    `reason=${p.reason.replace(/[\u0000-\u001f\u007f]/g, ' ')}`,
   ].join('\n')
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const repo = process.argv[2] || '.'
   process.stdout.write(format(plan(process.env, makeGit(repo))) + '\n')
 }
