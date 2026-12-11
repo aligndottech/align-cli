@@ -8,7 +8,7 @@
  * 4. a folder that does not exist, one outside the repo, and a path that is a file are refused loudly, not skipped
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execa } from 'execa';
@@ -72,6 +72,38 @@ describe('fetchDocsItems - user-named docs folders', () => {
   it('refuses a folder that does not exist, instead of skipping it', async () => {
     fresh();
     await expect(fetchDocsItems({ limit: 100, cwd: repo, extraDocsPaths: ['spec/gotchaz'] })).rejects.toThrow(/spec\/gotchaz.*not a folder/s);
+  });
+
+  it('reads a named folder when the command runs from another spelling of the repo path (Windows 8.3 short names, a symlinked checkout)', async () => {
+    fresh();
+    // git reports the repo's real, long path while the shell's working directory is an alias of it. On Windows the alias is the
+    // 8.3 short form (RUNNER~1) of a temp dir; on Linux a symlink makes the same mismatch. Both name the same folder.
+    topLevel = realpathSync(repo);
+    const alias = join(mkdtempSync(join(tmpdir(), 'align-extra-docs-alias-')), 'checkout');
+    symlinkSync(repo, alias, 'junction');
+    try {
+      const { items } = await fetchDocsItems({ limit: 100, cwd: alias, extraDocsPaths: ['spec/gotchas'] });
+      expect(items.map((i) => i.title)).toEqual(['Retries amplify an outage', 'Store UTC, convert at the edge']);
+      // The url names the file by its path inside the repo, not by the alias.
+      expect(items[0].source_url).toBe('https://github.com/acme/api/blob/main/spec/gotchas/retry-storms.md');
+    } finally {
+      rmSync(dirname(alias), { recursive: true, force: true });
+    }
+  });
+
+  it('still refuses a folder outside the repo when the working directory is an alias of the repo', async () => {
+    fresh();
+    topLevel = realpathSync(repo);
+    const alias = join(mkdtempSync(join(tmpdir(), 'align-extra-docs-alias-')), 'checkout');
+    symlinkSync(repo, alias, 'junction');
+    const outside = mkdtempSync(join(tmpdir(), 'align-extra-docs-outside-'));
+    try {
+      await expect(fetchDocsItems({ limit: 100, cwd: alias, extraDocsPaths: [outside] })).rejects.toThrow(/inside this repo/);
+      await expect(fetchDocsItems({ limit: 100, cwd: alias, extraDocsPaths: ['../..'] })).rejects.toThrow(/inside this repo/);
+    } finally {
+      rmSync(dirname(alias), { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it('refuses a path outside the repo, absolute or through .., or through a symlink', async () => {
