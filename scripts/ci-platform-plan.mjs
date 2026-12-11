@@ -180,7 +180,7 @@ export function format(p) {
     `smoke=${p.smoke}`,
     `smoke_exclude=${JSON.stringify(p.smoke_exclude)}`,
     // One line, whatever a commit's author or file names carry: GITHUB_OUTPUT is line-oriented.
-    `reason=${p.reason.replace(/[\u0000-\u001f\u007f]/g, ' ')}`,
+    `reason=${[...p.reason].map((c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? ' ' : c)).join('')}`,
   ].join('\n')
 }
 
