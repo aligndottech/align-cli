@@ -97,7 +97,9 @@ describe('fetchDocsItems - ADR discovery that never skips silently', () => {
     ]);
     expect(report.scopeNote ?? '').not.toMatch(/stopped|not visited/);
     expect(truncated).toEqual([]);
-  }, 60_000);
+    // Making 4,200 folders and committing them takes about 75s on a Windows runner (main failed this at 60s), so the allowance
+    // is per platform. The code under test is the same; only the setup is slow there.
+  }, process.platform === 'win32' ? 240_000 : 60_000);
 
   it('G2 a gitignored untracked ADR folder is not read, at the root and in a nested .gitignore', async () => {
     fresh();

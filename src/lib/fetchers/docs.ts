@@ -172,8 +172,18 @@ async function resolveExtraDocsDirs(cwd: string, repoRoot: string, names: readon
   const out: string[] = [];
   for (const name of names) {
     // A relative name is relative to where the command runs; the result is relative to the repo's top, which is what a blob url needs.
-    const rel = path.relative(repoRoot, path.resolve(cwd, name));
-    if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    const target = path.resolve(cwd, name);
+    const leaves = (r: string): boolean => r === '' || r === '..' || r.startsWith(`..${path.sep}`) || path.isAbsolute(r);
+    let rel = path.relative(repoRoot, target);
+    if (leaves(rel)) {
+      // The shell and git can spell one folder two ways: Windows' 8.3 short names (RUNNER~1 against runneradmin), or a symlinked
+      // checkout. Both made a folder inside the repo read as outside it, and the option refused it. Compare resolved paths
+      // before refusing; a folder that really is outside still resolves outside.
+      try {
+        rel = path.relative(realRoot, await realpath(target));
+      } catch { /* a path that does not resolve cannot be inside: refused just below */ }
+    }
+    if (leaves(rel)) {
       throw new Error(`--docs-path ${name}: it must be a folder inside this repo.`);
     }
     let real: string;
