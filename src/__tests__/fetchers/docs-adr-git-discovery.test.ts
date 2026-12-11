@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -74,19 +75,26 @@ describe('fetchDocsItems - ADR discovery that never skips silently', () => {
     git('add', '-A');
     git('commit', '-qm', 'init', '--no-verify');
   }
-  /** `n` package folders, each with a src/ folder: 2n + 2 directories counting the root and packages/. */
-  function packages(n: number): void {
-    for (let i = 1; i <= n; i++) {
-      const p = join(repo, 'packages', `pkg-${String(i).padStart(4, '0')}`, 'src');
-      mkdirSync(p, { recursive: true });
-      writeFileSync(join(p, 'index.ts'), `export const x = ${i};\n`);
+  /**
+   * `n` package folders, each with a src/ folder: 2n + 2 directories counting the root and packages/.
+   * Async and in batches on purpose: 4,200 folders made with sync calls hold the worker's event loop for over 60s on a Windows
+   * runner, and vitest's own heartbeat to its parent ("Timeout calling onTaskUpdate") then fails the run with every test green.
+   */
+  async function packages(n: number): Promise<void> {
+    for (let start = 1; start <= n; start += 100) {
+      const batch: Array<Promise<void>> = [];
+      for (let i = start; i < Math.min(start + 100, n + 1); i++) {
+        const p = join(repo, 'packages', `pkg-${String(i).padStart(4, '0')}`, 'src');
+        batch.push(mkdir(p, { recursive: true }).then(() => writeFile(join(p, 'index.ts'), `export const x = ${i};\n`)));
+      }
+      await Promise.all(batch);
     }
   }
   const urls = (items: Array<{ source_url: string }>) => items.map((i) => i.source_url.replace('https://github.com/org/repo/blob/main/', ''));
 
   it('G1 reads ADRs in a mid and the last package of a repo past 4000 directories', async () => {
     fresh();
-    packages(2100); // 4202 directories before the ADR folders: past the old budget
+    await packages(2100); // 4202 directories before the ADR folders: past the old budget
     pair('packages/pkg-1050/docs/adr');
     pair('packages/pkg-2100/architecture/decisions');
     commitAll();
@@ -184,7 +192,7 @@ describe('fetchDocsItems - ADR discovery that never skips silently', () => {
 
   it('G7 a repo with no ADRs says so plainly, in git mode and in the walk', async () => {
     fresh();
-    packages(3);
+    await packages(3);
     const walk = await fetchDocsItems({ limit: 100, cwd: repo });
     expect(walk.report.scopeNote).toMatch(/no ADRs found/);
     commitAll();
