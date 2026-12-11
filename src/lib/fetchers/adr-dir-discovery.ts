@@ -1,6 +1,6 @@
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { lsFiles, submodulePaths } from './adr-git-list.js';
+import { isIgnoredByGit, lsFiles, nestedRepoPaths, submodulePaths, workTreeOf } from './adr-git-list.js';
 
 /**
  * ADR directories found by NAME anywhere in the tree, for repos that keep them outside the
@@ -199,8 +199,12 @@ export interface DiscoveredAdrDirs {
   nonUtf8: string[];
   /** git only: submodules, which the file list does not enter. */
   submodules: string[];
+  /** git only: untracked folders that are git repos of their own, which the file list does not enter. */
+  nestedRepos: string[];
   /** git only: doc files matching the configured patterns, read as records. */
   configuredFiles: string[];
+  /** git only: configured patterns git refused, or that matched no doc file. */
+  configuredUnused: Array<{ pattern: string; why: 'refused' | 'no-match' }>;
   /** Set when patterns were configured but this folder is not a git repo, so they did not apply. */
   configuredNotApplied: boolean;
 }
@@ -222,8 +226,9 @@ async function qualifies(repoRoot: string, rel: string, names: readonly string[]
     if (!(byName ? isRecordName(name) : isAdrNumberedRecord(name)) || isIgnored(`${rel}/${name}`, name)) continue;
     try {
       if (hasRecordContent(await readFile(path.join(repoRoot, rel, name), 'utf8'))) records++;
-    } catch {
-      unreadable.add(`${rel}/${name}`);
+    } catch (err) {
+      // A tracked file deleted from the working tree (or left out by a sparse checkout) is not on disk to skip.
+      if ((err as { code?: string }).code !== 'ENOENT') unreadable.add(`${rel}/${name}`);
     }
   }
   return records >= MIN_RECORDS;
@@ -238,7 +243,7 @@ async function addFound(repoRoot: string, rel: string, seenReal: ReadonlySet<str
   return true;
 }
 
-const emptyExtras = { depthSkipped: [], nonUtf8: [], submodules: [], configuredFiles: [], configuredNotApplied: false };
+const emptyExtras = { depthSkipped: [], nonUtf8: [], submodules: [], nestedRepos: [], configuredFiles: [], configuredUnused: [], configuredNotApplied: false };
 
 function ranked(found: string[]): { dirs: string[]; omitted: string[] } {
   found.sort((a, b) => depthOf(a) - depthOf(b) || byPath(a, b));
@@ -307,8 +312,9 @@ const ADR_PATHSPECS = [
 ];
 
 /**
- * Discovery from `git ls-files`. Returns null when `repoRoot` is not in a git work tree (or git is missing), so the caller
- * falls back to the walk. The listing is streamed and only candidate folders are kept, never the whole file list.
+ * Discovery from `git ls-files`. Returns null when `repoRoot` is not in a git work tree, git is missing, or git ignores
+ * `repoRoot` itself (ls-files then lists no untracked file, so an empty answer would mean nothing): the caller falls back to
+ * the walk. The listing is streamed and only candidate folders are kept, never the whole file list.
  */
 async function discoverAdrDirsFromGit(
   repoRoot: string,
@@ -317,9 +323,13 @@ async function discoverAdrDirsFromGit(
   adrPatterns: readonly string[],
 ): Promise<DiscoveredAdrDirs | null> {
   /** folder -> its doc files, for folders that are ADR-named or hold an ADR-numbered file */
+  const tree = await workTreeOf(repoRoot);
+  if (!tree || (await isIgnoredByGit(repoRoot))) return null;
   const byDir = new Map<string, string[]>();
   const nonUtf8: string[] = [];
   const onBad = (shown: string): void => { nonUtf8.push(shown); };
+  // The submodule and nested-repo lists are independent of the main listing: run all three at once.
+  const sideLists = Promise.all([submodulePaths(tree), nestedRepoPaths(repoRoot)]);
   const ok = await lsFiles(repoRoot, ADR_PATHSPECS, (rel) => {
     const name = path.posix.basename(rel);
     const dir = path.posix.dirname(rel);
@@ -330,13 +340,21 @@ async function discoverAdrDirsFromGit(
     if (names) names.push(name);
     else byDir.set(dir, [name]);
   }, onBad);
+  const [submodules, nestedRepos] = await sideLists;
   if (!ok) return null;
 
+  // One call per pattern, so a pattern git refuses (or one that matches nothing) is named rather than taking the rest with it.
   const configuredFiles: string[] = [];
-  if (adrPatterns.length > 0) {
-    await lsFiles(repoRoot, adrPatterns.map((p) => `:(glob)${p}`), (rel) => {
-      if (DOC_FILE.test(path.posix.basename(rel))) configuredFiles.push(rel);
+  const configuredUnused: Array<{ pattern: string; why: 'refused' | 'no-match' }> = [];
+  for (const pattern of adrPatterns) {
+    let matched = 0;
+    const listed = await lsFiles(repoRoot, [`:(glob)${pattern}`], (rel) => {
+      if (!DOC_FILE.test(path.posix.basename(rel))) return;
+      configuredFiles.push(rel);
+      matched++;
     }, onBad);
+    if (!listed) configuredUnused.push({ pattern, why: 'refused' });
+    else if (matched === 0) configuredUnused.push({ pattern, why: 'no-match' });
   }
 
   const isIgnored = await loadRootIgnore(repoRoot);
@@ -361,8 +379,10 @@ async function discoverAdrDirsFromGit(
     depthSkipped,
     numberedOnly,
     nonUtf8: nonUtf8.sort(byPath),
-    submodules: await submodulePaths(repoRoot),
+    submodules,
+    nestedRepos,
     configuredFiles: [...new Set(configuredFiles)].sort(byPath),
+    configuredUnused,
     configuredNotApplied: false,
   };
 }

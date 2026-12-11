@@ -235,8 +235,9 @@ async function readAdrFiles(repoRoot: string, extraDocsPaths: readonly string[] 
     try {
       const content = await readFile(path.join(repoRoot, relPath), 'utf8');
       if (!isGeneratedDecisionsFile(content)) found.push({ relPath, content, configured: true });
-    } catch {
-      unreadable.add(relPath);
+    } catch (err) {
+      // Tracked but deleted from the working tree: nothing on disk was skipped.
+      if ((err as { code?: string }).code !== 'ENOENT') unreadable.add(relPath);
     }
   }
   // readdir order is not guaranteed sorted or stable across platforms, and it decides which

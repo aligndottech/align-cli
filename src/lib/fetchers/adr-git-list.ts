@@ -42,7 +42,8 @@ export function streamGitPaths(
       resolve(false);
       return;
     }
-    const decoder = new TextDecoder('utf-8', { fatal: true });
+    // ignoreBOM: a name that starts with U+FEFF must keep it, or the path no longer opens.
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     const emit = (bytes: Buffer): void => {
       if (bytes.length === 0) return;
       try {
@@ -79,13 +80,43 @@ export function lsFiles(
   return streamGitPaths(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...pathspecs], onPath, onBadName);
 }
 
-/** The submodule paths declared in `.gitmodules` at `cwd`, which ls-files lists as one entry and never enters. */
-export async function submodulePaths(cwd: string): Promise<string[]> {
+/** Where `cwd` sits in its work tree: the top folder and `cwd`'s prefix inside it (`''` at the top, else ending in `/`). Null outside git. */
+export async function workTreeOf(cwd: string): Promise<{ top: string; prefix: string } | null> {
+  const lines: string[] = [];
+  const ok = await streamGitPaths(cwd, ['rev-parse', '--show-toplevel', '--show-prefix'], (out) => { lines.push(...out.split('\n')); }, () => {});
+  if (!ok || !lines[0]) return null;
+  return { top: lines[0], prefix: lines[1] ?? '' };
+}
+
+/** Whether git ignores `cwd` itself. Inside an ignored folder ls-files lists no untracked file, so its empty answer means nothing. */
+export function isIgnoredByGit(cwd: string): Promise<boolean> {
+  return streamGitPaths(cwd, ['check-ignore', '-q', '.'], () => {}, () => {});
+}
+
+/**
+ * Untracked folders that are git repos of their own (not submodules). ls-files lists each as one `dir/` entry and never
+ * enters it, so the caller reports them rather than leaving their ADRs out in silence.
+ */
+export async function nestedRepoPaths(cwd: string): Promise<string[]> {
   const out: string[] = [];
-  await streamGitPaths(cwd, ['config', '-z', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'], (entry) => {
-    // `-z` gives "key\nvalue" per entry.
+  await lsUntracked(cwd, (rel) => { if (rel.endsWith('/')) out.push(rel.slice(0, -1)); });
+  return out.sort();
+}
+
+function lsUntracked(cwd: string, onPath: (rel: string) => void): Promise<boolean> {
+  return streamGitPaths(cwd, ['ls-files', '-z', '--others', '--exclude-standard'], onPath, () => {});
+}
+
+/**
+ * The submodules declared in the work tree's `.gitmodules` that sit under `cwd`, relative to `cwd`. ls-files lists a
+ * submodule as one entry and never enters it.
+ */
+export async function submodulePaths(tree: { top: string; prefix: string }): Promise<string[]> {
+  const out: string[] = [];
+  await streamGitPaths(tree.top, ['config', '-z', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'], (entry) => {
+    // `-z` gives "key\nvalue" per entry; the value is relative to the top of the work tree.
     const value = entry.slice(entry.indexOf('\n') + 1);
-    if (value) out.push(value);
+    if (value && value.startsWith(tree.prefix)) out.push(value.slice(tree.prefix.length));
   }, () => {});
   return out.sort();
 }

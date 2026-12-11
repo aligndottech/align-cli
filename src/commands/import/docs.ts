@@ -55,6 +55,11 @@ export function registerImportDocsCommand(importCmd: Command): void {
       }
       const { items } = fetched;
       spinner.stop(`Found ${items.length} item(s) worth importing`);
+      // Before the import, so a run that finds nothing (or is declined) still fails strict on a partial read.
+      if (docsStrictExitCode(fetched.truncated, opts.strict === true) !== 0) {
+        for (const line of fetched.truncated) p.log.error(`--strict: ${line}`);
+        process.exitCode = 1;
+      }
 
       await runPersonalImport(items, client, {
         label: 'repo docs',
@@ -63,10 +68,6 @@ export function registerImportDocsCommand(importCmd: Command): void {
         funnel: { env, source: 'docs' },
       });
       console.log(`${renderCaptureReport([toCaptureSource(CAPTURE_SOURCES.docs, fetched)])}\n`);
-      if (docsStrictExitCode(fetched.truncated, opts.strict === true) !== 0) {
-        for (const line of fetched.truncated) p.log.error(`--strict: ${line}`);
-        process.exitCode = 1;
-      }
     });
 }
 

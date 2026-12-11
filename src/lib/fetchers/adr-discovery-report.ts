@@ -11,7 +11,7 @@ export function discoveryCuts(d: DiscoveredAdrDirs): string[] {
     const where = nv
       ? `: at least ${nv.count} more director${nv.count === 1 ? 'y' : 'ies'} not visited (${nv.first.join(', ')}${nv.count > nv.first.length ? ` and ${nv.count - nv.first.length} more` : ''})`
       : '';
-    out.push(`scan stopped at ${d.stoppedAtVisited} dirs${where}; this folder is not a git repo, so the bounded walk was used`);
+    out.push(`scan stopped at ${d.stoppedAtVisited} dirs${where}; git could not list this folder (not a git repo, git missing, or the folder is gitignored), so the bounded walk was used`);
   }
   if (d.depthSkipped.length > 0) out.push(`ADR folders deeper than 6 levels not read: ${d.depthSkipped.join(', ')}`);
   else if (d.depthLimited) out.push('deeper than 6 levels not scanned');
@@ -22,6 +22,13 @@ export function discoveryCuts(d: DiscoveredAdrDirs): string[] {
     const n = d.submodules.length;
     out.push(`${n} git submodule${n === 1 ? '' : 's'} not scanned (run the import inside ${n === 1 ? 'it' : 'each'}): ${d.submodules.join(', ')}`);
   }
-  if (d.configuredNotApplied) out.push('configured ADR patterns not applied: this folder is not a git repo');
+  if (d.nestedRepos.length > 0) {
+    const n = d.nestedRepos.length;
+    out.push(`${n} nested git repo${n === 1 ? '' : 's'} not scanned (run the import inside ${n === 1 ? 'it' : 'each'}): ${d.nestedRepos.join(', ')}`);
+  }
+  for (const { pattern, why } of d.configuredUnused) {
+    out.push(why === 'refused' ? `configured ADR pattern git could not use: ${pattern}` : `configured ADR pattern matched no doc file: ${pattern}`);
+  }
+  if (d.configuredNotApplied) out.push('configured ADR patterns not applied: git could not list this folder');
   return out;
 }

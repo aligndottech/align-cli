@@ -24,6 +24,8 @@ import { createConfigStore } from '../../lib/config.js';
  *  G8 ADR-0001-x.md files outside an ADR-named folder import; plain numbered files there (migrations) do not
  *  G8b the non-git walk applies the same folder rule
  *  G9 configured extra patterns are read as records, numbered or not; in a non-git folder the note says they did not apply
+ *  G11 cwd inside a gitignored folder falls back to the walk; G12 a nested repo is named; G13 a refused or empty
+ *     configured pattern is named; G14 a deleted tracked ADR is not 'unreadable'; G15 submodules named from a subfolder
  *  G10 an ADR folder deeper than the depth limit is named, not silently dropped
  *  W1 non-git walk at 3999 and 4000 directories: everything visited, nothing reported cut
  *  W2 non-git walk at 4001 directories: the note says how many directories were not visited and names them
@@ -243,6 +245,69 @@ describe('fetchDocsItems - ADR discovery that never skips silently', () => {
     expect(urls(items)).toEqual(['ok/adr/0001-a.md', 'ok/adr/0002-b.md']);
     expect(report.scopeNote).toMatch(/deeper than 6 levels not read: a\/b\/c\/d\/e\/f\/adr/);
     expect(truncated.join('\n')).toMatch(/a\/b\/c\/d\/e\/f\/adr/);
+  });
+
+  it('G11 run from inside a gitignored folder, it falls back to the walk and still finds the ADRs', async () => {
+    fresh();
+    pair('kept/adr');
+    writeFileSync(join(repo, '.gitignore'), 'scratch/\n');
+    commitAll();
+    pair('scratch/deep/adr');
+    const { items } = await fetchDocsItems({ limit: 100, cwd: join(repo, 'scratch') });
+    expect(urls(items).map((u) => u.replace(/^.*?deep\//, 'deep/'))).toEqual(['deep/adr/0001-a.md', 'deep/adr/0002-b.md']);
+  });
+
+  it('G12 an untracked folder that is a git repo of its own is named, not silently left out', async () => {
+    fresh();
+    pair('own/adr');
+    commitAll();
+    pair('tools/inner/adr');
+    execFileSync('git', ['init', '-q'], { cwd: join(repo, 'tools', 'inner'), stdio: 'ignore' });
+    const { items, report, truncated } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(urls(items)).toEqual(['own/adr/0001-a.md', 'own/adr/0002-b.md']);
+    expect(report.scopeNote).toMatch(/1 nested git repo not scanned.*tools\/inner/);
+    expect(truncated.join('\n')).toMatch(/tools\/inner/);
+  });
+
+  it('G13 a configured pattern git refuses, or one that matches nothing, is named; the good one still imports', async () => {
+    fresh();
+    put('teams/a/design-records/pick-queue.md');
+    commitAll();
+    const { items, truncated } = await fetchDocsItems({ limit: 100, cwd: repo, adrPatterns: ['../outside/*', '**/nothing-here/*', '**/design-records/*'] });
+    expect(urls(items)).toEqual(['teams/a/design-records/pick-queue.md']);
+    expect(truncated).toEqual([
+      'configured ADR pattern git could not use: ../outside/*',
+      'configured ADR pattern matched no doc file: **/nothing-here/*',
+    ]);
+  });
+
+  it('G14 a tracked ADR deleted from the working tree is not counted as unreadable', async () => {
+    fresh();
+    pair('svc/adr');
+    put('svc/adr/0003-c.md');
+    commitAll();
+    rmSync(join(repo, 'svc', 'adr', '0001-a.md'));
+    const { items, truncated } = await fetchDocsItems({ limit: 100, cwd: repo });
+    expect(urls(items)).toEqual(['svc/adr/0002-b.md', 'svc/adr/0003-c.md']);
+    expect(truncated).toEqual([]);
+  });
+
+  it('G15 run from a subfolder, a submodule under it is named relative to that subfolder', async () => {
+    fresh();
+    const parent = repo;
+    repo = join(parent, 'lib-src');
+    mkdirSync(repo);
+    pair('adr');
+    commitAll();
+    repo = join(parent, 'main');
+    mkdirSync(repo);
+    pair('apps/web/own/adr');
+    commitAll();
+    git('submodule', 'add', '-q', join(parent, 'lib-src'), 'apps/web/vendor-lib');
+    git('commit', '-qm', 'sub', '--no-verify');
+    const { truncated } = await fetchDocsItems({ limit: 100, cwd: join(repo, 'apps', 'web') });
+    repo = parent;
+    expect(truncated).toEqual(['1 git submodule not scanned (run the import inside it): vendor-lib']);
   });
 
   describe('the bounded walk for a folder that is not a git repo', () => {
