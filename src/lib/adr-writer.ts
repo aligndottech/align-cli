@@ -84,7 +84,7 @@ export function renderAdr(a: AdrInput): string {
 }
 
 export interface AdrRow { title: string; platform?: string; summary?: string | null; source_url?: string | null; body?: string | null; created_at?: string | null }
-export interface AdrCandidate { title: string; sourceUrl?: string | null; reason?: string | null; excerpt?: string | null; date?: string | null }
+export interface AdrCandidate { title: string; sourceUrl?: string | null; reason?: string | null; excerpt?: string | null; date?: string | null; row?: AdrRow }
 
 /** Every complete URL that any ADR in any convention folder mentions (trailing sentence punctuation dropped). */
 function linkedFromAdrs(repoRoot: string): Set<string> {
@@ -114,7 +114,7 @@ export function adrCandidates(rows: AdrRow[], repoRoot: string): AdrCandidate[] 
     const body = stripImporterMetadata(stored);
     // The reason is read from the stored text: extractReason drops a commit's trailers, and it knows a
     // commit by the importer block that `body` no longer has.
-    out.push({ title: r.title, sourceUrl: r.source_url, reason: extractReason(r.title, stored), excerpt: body.slice(0, 1200), date: r.created_at?.slice(0, 10) ?? null });
+    out.push({ title: r.title, sourceUrl: r.source_url, reason: extractReason(r.title, stored), excerpt: body.slice(0, 1200), date: r.created_at?.slice(0, 10) ?? null, row: r });
   }
   return out;
 }

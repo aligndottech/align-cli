@@ -34,8 +34,9 @@ describe('runAdr', () => {
   });
 
   it('writes only what the person accepts', async () => {
-    const answers = ['y', 'n'];
-    const written = await runAdr(rows, repo, { interactive: true, write: true, today: '2026-11-18', ask: async () => answers.shift() ?? 'q', out: () => {} });
+    // Yes only to the prompt that names the encoding decision, whichever position the ranking gives it.
+    let last = '';
+    const written = await runAdr(rows, repo, { interactive: true, write: true, today: '2026-11-18', ask: async () => (last.includes('Encode TRUE') ? 'y' : 'n'), out: (l) => { last = l; } });
     expect(written).toEqual(['docs/adr/0001-encode-true-as-ff-instead-of-01.md']);
     expect(adrFiles()).toEqual(['0001-encode-true-as-ff-instead-of-01.md']);
     expect(fs.readFileSync(path.join(repo, written[0]), 'utf8')).toContain('Because FF- is what the runtime already emits.');

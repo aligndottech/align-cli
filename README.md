@@ -124,7 +124,11 @@ well. The workflow file is in [Alignment check](docs/check.md#in-ci-with-a-decis
 
 ### ADRs in your repo
 
-`align adr` lists the decisions that never got an ADR. `align adr write` goes through them and
+`align adr` lists the decisions that never got an ADR, most architectural first: the top 20,
+grouped by the area they touch, each with the reason it is listed. Repeats (cherry-picks, a
+squash next to its original) count once, reverted commits are left out, and routine changes (an
+enum migration, a route removal, a dependency upgrade, a rename) are left out unless they weigh an
+alternative. `align adr --all` lists every one. `align adr write` goes through them and
 drafts one for each you accept, in your existing ADR folder, numbered after the last one. The
 text comes from the commit or pull request itself, with a link back to it. No model writes it,
 and no file is ever replaced.
