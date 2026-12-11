@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.97.0](https://github.com/aligndottech/align-cli/compare/cli-v0.96.1...cli-v0.97.0) (2026-12-11)
+
+
+### Features
+
+* **local:** keep an imported local graph's commits current in the background ([#786](https://github.com/aligndottech/align-cli/issues/786)) ([72015db](https://github.com/aligndottech/align-cli/commit/72015dbc79af12dc140778b7f0ecd5b62bc00d21))
+
+
+### Bug Fixes
+
+* **adr:** list a short ranked set of architectural decisions, not every commit with a body ([#794](https://github.com/aligndottech/align-cli/issues/794)) ([116d8ea](https://github.com/aligndottech/align-cli/commit/116d8ea96c24730a35ae8da926b6ebd891d9dbb0))
+* **check:** judge the written rules a change could break, found by the names they share ([#796](https://github.com/aligndottech/align-cli/issues/796)) ([6d435bc](https://github.com/aligndottech/align-cli/commit/6d435bcaa6b18329ac51a1a2f8925c8ee8cbcdd5))
+* **docs:** --docs-path accepts a folder when the shell and git spell the repo path differently ([#798](https://github.com/aligndottech/align-cli/issues/798)) ([3b0c552](https://github.com/aligndottech/align-cli/commit/3b0c5525be2f10579251c49e9cae8c2c142304df))
+* **docs:** find ADRs with git ls-files so a large monorepo is read whole ([#795](https://github.com/aligndottech/align-cli/issues/795)) ([752aea9](https://github.com/aligndottech/align-cli/commit/752aea99b5e9810dcd29dce2ccc727418b5f9d73))
+
 ## [0.96.1](https://github.com/aligndottech/align-cli/compare/cli-v0.96.0...cli-v0.96.1) (2026-12-10)
 
 
