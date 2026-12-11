@@ -35,6 +35,7 @@ vi.mock('../lib/local-llm.js', async (importOriginal) => ({
 import { createLocalDb } from '../lib/local-db.js';
 import { createLocalGatewayClient } from '../lib/local-gateway-client.js';
 import { MAX_RULES_JUDGED } from '../lib/check-rules.js';
+import { RULES_PER_CALL } from '../lib/rule-judge.js';
 import { cosineSimilarity } from '../lib/local-embeddings.js';
 
 const DIFF = [
@@ -85,11 +86,11 @@ describe('local check: the cap on written rules', () => {
   });
 
   it('the caller is told after each judge call how many rules have been judged', async () => {
-    graphWith(7);
+    graphWith(RULES_PER_CALL + 2);
     judgeAll();
     const progress: Array<[number, number]> = [];
     await client.checkAlignment(DIFF, 'main', { onProgress: (d, t) => progress.push([d, t]) });
-    expect(progress).toEqual([[5, 7], [7, 7]]);
+    expect(progress).toEqual([[RULES_PER_CALL, RULES_PER_CALL + 2], [RULES_PER_CALL + 2, RULES_PER_CALL + 2]]);
   });
 
   it('exactly the cap -> every rule judged, aligned (control)', async () => {
@@ -97,7 +98,7 @@ describe('local check: the cap on written rules', () => {
     judgeAll();
     const r = await client.checkAlignment(DIFF, 'main');
     expect(r.status).toBe('aligned');
-    expect(rulePrompts()).toBe(Math.ceil(MAX_RULES_JUDGED / 5));
+    expect(rulePrompts()).toBe(Math.ceil(MAX_RULES_JUDGED / RULES_PER_CALL));
   });
 
   it('a conflict found under the cap is still not reported as a settled question while rules went unjudged', async () => {

@@ -51,8 +51,8 @@ export interface RuleJudgement {
   promptChars: number;
 }
 
-/** Rules per model call: enough for a typical ADR set in one call, short enough to answer item by item. Not measured on a model yet. */
-export const RULES_PER_CALL = 5;
+/** Rules per model call: the whole change is resent with every call, so fewer, longer lists. Not measured on a model yet. */
+export const RULES_PER_CALL = 8;
 
 const SYSTEM = [
   "You check a code change against a team's written rules.",
@@ -60,8 +60,8 @@ const SYSTEM = [
   '- "violates": a changed line does what the rule forbids, or does it in a place the rule forbids. Read the file and function each line is in: a rule about WHERE something happens (which layer, class or file may do it) is broken by a line in the wrong place, even when the line itself looks ordinary.',
   '- "complies": the change touches what the rule is about and follows it.',
   '- "not_applicable": the change does not touch what the rule is about.',
-  'For "violates", "line" must be copied exactly from one changed line below, without the + or - marker.',
-  'Respond ONLY with JSON: {"rules":[{"rule":1,"verdict":"violates|complies|not_applicable","line":"...","reason":"one sentence","confidence":0.0-1.0}]}',
+  'For "violates" also give "line", copied exactly from one changed line below without the + or - marker, "reason" (one short sentence) and "confidence" (0.0-1.0). For the other verdicts give only "rule" and "verdict".',
+  'Respond ONLY with JSON, for example: {"rules":[{"rule":1,"verdict":"not_applicable"},{"rule":2,"verdict":"violates","line":"...","reason":"...","confidence":0.8}]}',
 ].join('\n');
 
 /** The system prompt, exported so its bytes can be pinned by a test. */
@@ -155,7 +155,8 @@ export async function judgeRules(
   for (let at = 0; at < rules.length; at += perCall) {
     const batch = rules.slice(at, at + perCall);
     if (stopped) { verdicts.push(...batch.map(() => stopped!)); continue; }
-    const maxTokens = 96 + 80 * batch.length;
+    // Short for the verdicts that need no quote, room for a quote and a sentence where one does: output is the slow part on a local model.
+    const maxTokens = 96 + 60 * batch.length;
     let built = '';
     let cut = false;
     const result = await call(SYSTEM, (windowTokens: number) => {

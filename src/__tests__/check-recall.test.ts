@@ -131,7 +131,8 @@ describe('graph mode: a change that breaks a written rule reaches the judge by t
     expect(r.conflicts[0]!.reason).toContain(c.breakingLine!);
     // The judge was shown the rule, and the breaking line under the file it is in.
     const prompts = mockProvider.mock.calls.map(promptOf).join('\n');
-    expect(prompts).toContain(rule.title);
+    // Once: the rule's title heads its entry and is not repeated inside its text.
+    expect(prompts.split(rule.title).length - 1).toBe(1);
     const file = Object.keys(c.edits).find(f => c.edits[f]!.includes(c.breakingLine!))!;
     expect(prompts).toMatch(new RegExp(`File ${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*\\+ ${c.breakingLine!.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   });

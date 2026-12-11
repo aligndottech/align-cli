@@ -13,8 +13,8 @@
  */
 import { matchRules, ruleBody } from './rule-subject.js';
 
-/** Rules one check judges at most: three calls of RULES_PER_CALL (rule-judge.ts). */
-export const MAX_RULES_JUDGED = 15;
+/** Rules one check judges at most: two calls of RULES_PER_CALL (rule-judge.ts). */
+export const MAX_RULES_JUDGED = 16;
 /** Measured on the recall fixture: each breaking change scored 0.14 to 0.28 against the rule it broke, other rules -0.10 to 0.24. */
 export const RULE_DENSE_FLOOR = 0.2;
 export const RULE_DENSE_EXTRAS = 2;
