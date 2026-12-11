@@ -299,6 +299,8 @@ describe('fetchDocsItems - CLAUDE.md / AGENTS.md', () => {
     // nobody wrote that as a section. scanned = the two headed sections.
     expect(report).toEqual({
       scanned: 2,
+      // No ADR anywhere is said once, plainly, rather than left for the reader to infer from a count.
+      scopeNote: expect.stringMatching(/^no ADRs found/),
       skips: [{ count: 1, detail: 'sections under 20 characters (a bare heading or a one-line pointer)' }],
     });
   });

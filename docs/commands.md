@@ -30,7 +30,7 @@ align connect scan-runs       List historical scan runs
 align connect git             Import local git commit history (no auth required)
                               flags: --limit --since --from --to --branch --approve --env
 align connect docs            Import ADRs and RFCs, decision logs, CLAUDE.md/AGENTS.md, tenets and architecture docs, and the rules in README, CONTRIBUTING and the changelog (no auth required)
-                              flags: --limit --approve --docs-path --env
+                              flags: --limit --approve --docs-path --strict --env
 align connect agents          Connect the coding agents on this machine to your Align server with a read-only agent token: shows each diff first, --undo takes it back (a terminal only)
                               flags: --env --name --client --yes --dry-run --print --undo --expires-in --paste --revoke
 align connect github          Import your GitHub PRs and issues
@@ -209,6 +209,9 @@ align config detector [version]
                               Which relationship detector runs: v0 or v1 (default v0)
 align config backlog-offer [state]
                               The one line align capture prints offering to turn a plan-shaped decision into tickets: on or off (default on)
+align config adr-patterns [patterns]
+                              Extra places align connect docs reads ADRs from, as git glob patterns relative to where it runs (for example "**/design-records/*"); --clear removes them
+                              flags: --clear
 
 # What your graph has done for you
 

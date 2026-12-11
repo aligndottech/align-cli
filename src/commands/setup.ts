@@ -770,7 +770,7 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
   if (!docsKnown) localDocsSpinner.start('Reading ADRs and CLAUDE.md/AGENTS.md...');
   try {
     if (docsKnown) throw new SkipDocs();
-    const docs = await fetchDocsItems({ limit: SYNC_CEILINGS.docs });
+    const docs = await fetchDocsItems({ limit: SYNC_CEILINGS.docs, adrPatterns: config.getAdrPatterns() });
     const docsCs = capture.add(toCaptureSource(CAPTURE_SOURCES.docs, docs));
     const docsItems = docs.items;
     if (docsItems.length) {
@@ -1623,7 +1623,7 @@ async function runCloudSetup(ctx: {
   const docsSpinner = p.spinner();
   docsSpinner.start('Reading ADRs and CLAUDE.md/AGENTS.md...');
   try {
-    const docs = await fetchDocsItems({ limit: SYNC_CEILINGS.docs });
+    const docs = await fetchDocsItems({ limit: SYNC_CEILINGS.docs, adrPatterns: config.getAdrPatterns() });
     const docsCs = capture.add(toCaptureSource(CAPTURE_SOURCES.docs, docs));
     const docsItems = docs.items;
     if (docsItems.length) {

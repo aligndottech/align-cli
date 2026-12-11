@@ -51,4 +51,24 @@ export function registerConfigCommand(program: Command): void {
       console.log(`Saved: backlog offer ${state}.`);
       if (process.env['ALIGN_NO_BACKLOG_OFFER']) console.log('ALIGN_NO_BACKLOG_OFFER is set in this shell and keeps the offer off.');
     });
+  config
+    .command('adr-patterns [patterns...]')
+    .description('Extra places align connect docs reads ADRs from, as git glob patterns relative to where it runs (for example "**/design-records/*"); --clear removes them')
+    .option('--clear', 'Remove every saved pattern')
+    .action((patterns: string[], opts: { clear?: boolean }) => {
+      const store = createConfigStore();
+      if (opts.clear) {
+        store.setAdrPatterns([]);
+        console.log('Saved: no extra ADR patterns.');
+        return;
+      }
+      if (patterns.length === 0) {
+        const saved = store.getAdrPatterns();
+        console.log(saved.length > 0 ? `ADR patterns: ${saved.join(', ')}` : 'ADR patterns: none');
+        console.log('Change them with: align config adr-patterns "<pattern>" ... (or --clear)');
+        return;
+      }
+      store.setAdrPatterns(patterns);
+      console.log(`Saved: ADR patterns ${patterns.join(', ')}. They apply in git repos only.`);
+    });
 }

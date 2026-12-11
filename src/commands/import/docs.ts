@@ -17,6 +17,7 @@ interface DocsImportOpts {
   approve?: boolean;
   env?: EnvName;
   docsPath?: string[];
+  strict?: boolean;
 }
 
 const collect = (value: string, previous: string[]): string[] => [...previous, value];
@@ -28,6 +29,7 @@ export function registerImportDocsCommand(importCmd: Command): void {
     .option('--limit <n>', 'Max items to import', String(SYNC_CEILINGS.docs))
     .option('--approve', 'Skip confirmation prompt')
     .option('--docs-path <dir>', 'Also read every markdown file in this folder of the repo, numbered or not (repeat for more folders)', collect, [] as string[])
+    .option('--strict', 'Exit 1 when anything was left unread: a stopped scan, a depth or folder cap, a skipped file name or submodule, or the limit')
     .option('--env <env>', 'Environment')
     .action(async (_opts: DocsImportOpts, cmd: Command) => {
       const opts = subcommandOpts<DocsImportOpts>(cmd);
@@ -43,7 +45,7 @@ export function registerImportDocsCommand(importCmd: Command): void {
       spinner.start('Reading ADRs, CLAUDE.md/AGENTS.md, README and CONTRIBUTING rules...');
       let fetched: Awaited<ReturnType<typeof fetchDocsItems>>;
       try {
-        fetched = await fetchDocsItems({ limit: parseInt(opts.limit, 10), extraDocsPaths: opts.docsPath ?? [] });
+        fetched = await fetchDocsItems({ limit: parseInt(opts.limit, 10), extraDocsPaths: opts.docsPath ?? [], adrPatterns: config.getAdrPatterns() });
       } catch (err) {
         // A folder the user named that cannot be read is an error to fix, not an empty import.
         spinner.stop('Could not read the docs');
@@ -61,5 +63,14 @@ export function registerImportDocsCommand(importCmd: Command): void {
         funnel: { env, source: 'docs' },
       });
       console.log(`${renderCaptureReport([toCaptureSource(CAPTURE_SOURCES.docs, fetched)])}\n`);
+      if (docsStrictExitCode(fetched.truncated, opts.strict === true) !== 0) {
+        for (const line of fetched.truncated) p.log.error(`--strict: ${line}`);
+        process.exitCode = 1;
+      }
     });
+}
+
+/** `--strict`: any cut that left an ADR or doc unread fails the command, so a CI job cannot pass on a partial read. */
+export function docsStrictExitCode(truncated: readonly string[], strict: boolean): number {
+  return strict && truncated.length > 0 ? 1 : 0;
 }
