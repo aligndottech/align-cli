@@ -16,7 +16,11 @@ receive, and promotion moves those same bytes - one dist-tag, one flag flip, no 
    the release's own install.sh with `ALIGN_VERSION=<tag>`, checksum verification,
    then the zero-credential golden path (setup, git import with bodies and a promoted
    merge, ask) asserting answer CONTENT and the funnel stages against a local
-   telemetry sink. Plus an npm leg installing `@next`.
+   telemetry sink. Plus an npm leg installing `@next`. And a `platforms` leg: it calls
+   `ci.yml` on the release commit and runs every macOS and Windows leg of `cross-platform`
+   and `install-smoke` there. Pushes to main no longer run macOS (it runs nightly), and the
+   release commit's own push skips macOS and Windows because it changes only versions, so
+   this is where the release commit gets them.
 3. **The human pass** - optional, no longer a gate (see step 4): still worth doing, since
    it is the only part of this pipeline that runs on a real desktop against a real repo,
    which is exactly what caught the `XDG_CONFIG_HOME` collision documented below.
@@ -72,7 +76,15 @@ receive, and promotion moves those same bytes - one dist-tag, one flag flip, no 
    default environment being clean.
 
 4. **Promote runs automatically** when `e2e-release.yml` finishes green for the release
-   `release-please` just cut - no action needed. It is scoped to that specific trigger
+   `release-please` just cut - no action needed. It also reads that E2E run's jobs and
+   refuses unless each macOS and Windows leg of the `platforms` job ran exactly once and
+   concluded `success` (`scripts/check-release-platforms.sh`): a skipped job leaves the run
+   green, so the run's conclusion alone is not enough. The `platforms` job runs only on the
+   `release` event, because a called workflow tests the caller's commit and a manual E2E
+   dispatch runs on the dispatched ref, not the tag. So a flaky leg is retried with "Re-run
+   failed jobs" on the release-triggered E2E run (same event, same commit), and promotion then
+   fires as usual. A tag cut before the `platforms` job existed, or one only tested by a manual
+   dispatch, fails this check with `MISSING`; promoting it needs `force=true`, break-glass only. It is scoped to that specific trigger
    (the E2E run's own upstream event must be `release`, not a manual re-run), so re-testing
    an older tag by hand for debugging never auto-promotes it over a newer one already live;
    a second, independent check in the workflow also refuses to move `latest` backwards.

@@ -4,14 +4,37 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Manual run of ONLY the cross-platform job, on any ref, so a Windows or macOS fix can be
-  # proven on a branch before it merges. Every other job skips on this event: install-smoke
-  # alone would bill a macOS runner. The default is what the push path runs.
+  # Nightly on main: the one place macOS runs outside a release. macOS bills 10x Linux and was
+  # this repo's largest CI cost on every push, so it moved here and into the release gate
+  # (e2e-release.yml). 03:17 UTC, off the hour, when nothing else here is scheduled.
+  schedule:
+    - cron: '17 3 * * *'
+  # Manual run on any ref, so a Windows or macOS fix can be proven on a branch before it merges.
+  # By default only cross-platform runs, on Windows: agents dispatch this often, and macOS bills
+  # 10x. Pass os '["windows-latest","macos-latest"]' for macOS too, or full=true for every
+  # macOS and Windows leg the nightly runs. The Linux jobs skip on this event.
   workflow_dispatch:
     inputs:
       os:
         description: 'JSON list of runners for cross-platform'
-        default: '["windows-latest","macos-latest"]'
+        default: '["windows-latest"]'
+      full:
+        description: 'Run every macOS and Windows leg (cross-platform and install-smoke), as the nightly does'
+        type: boolean
+        default: false
+  # The release gate: e2e-release.yml calls this workflow on the release commit with
+  # release_gate: true, and promote-release.yml refuses a release whose run lacks a green
+  # macOS and Windows leg (scripts/check-release-platforms.sh). Only the plan, cross-platform
+  # and install-smoke jobs run on this path.
+  #
+  # No ref input on purpose: a called workflow checks out the caller's commit, which for a
+  # `release` event is the tagged commit. Taking a ref from an input would let a caller point a
+  # job that saves the shared model cache at arbitrary code (CodeQL cache-poisoning).
+  workflow_call:
+    inputs:
+      release_gate:
+        type: boolean
+        default: false
 
 # onnxruntime-node (a dev dependency, via @huggingface/transformers) downloads its CUDA binaries
 # from a Microsoft host during `npm ci`, on Linux x64 only. Nothing here uses CUDA - the CPU
@@ -20,7 +43,68 @@ on:
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
 
+# Read-only by default. A job that needs more says so itself (plan reads pull requests).
+permissions:
+  contents: read
+
 jobs:
+  # Decides which macOS and Windows legs cross-platform and install-smoke get on this run. The
+  # rules, and why each doubt resolves toward running, are in scripts/ci-platform-plan.mjs; its
+  # suite is scripts/__tests__/test-ci-platform-plan.sh.
+  #
+  # Fails toward running, in two layers: the script itself runs every leg when it cannot read the
+  # commit, and if the script cannot run at all the step writes the every-leg plan. If this job
+  # fails anyway, its outputs are empty and the two jobs below fall back to every leg too.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the pull request that produced a main commit: who opened it
+    outputs:
+      xp_os: ${{ steps.plan.outputs.xp_os }}
+      smoke: ${{ steps.plan.outputs.smoke }}
+      smoke_exclude: ${{ steps.plan.outputs.smoke_exclude }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The pushed commit and its parent: the version-only check diffs the two.
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19'
+
+      - name: Plan the macOS and Windows legs
+        id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
+          INPUT_OS: ${{ inputs.os }}
+          INPUT_FULL: ${{ inputs.full }}
+          RELEASE_GATE: ${{ inputs.release_gate }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          PR_AUTHOR=""
+          if [ "$EVENT" = push ]; then
+            # The pull request whose merge produced this exact commit. The opener of a pull
+            # request is a GitHub account, which a contributor cannot forge the way a commit's
+            # author email can be (rebase merges keep the branch's own author lines).
+            PR_AUTHOR="$(gh api "repos/$REPO/commits/$SHA/pulls" \
+              --jq "[.[] | select(.merge_commit_sha == \"$SHA\")][0].user.login // \"\"" 2>/dev/null || true)"
+          fi
+          export PR_AUTHOR
+          if ! out="$(node scripts/ci-platform-plan.mjs .)"; then
+            echo "::warning::the leg planner failed; running every macOS and Windows leg"
+            out=$'xp_os=["windows-latest","macos-latest"]\nsmoke=true\nsmoke_exclude=[]\nreason=planner failed'
+          fi
+          echo "$out"
+          echo "$out" >> "$GITHUB_OUTPUT"
+
   # Job name MUST stay "test" - main's branch protection requires the "test" context, and it is
   # the ONLY required one, so every other job here is advisory. Checking that claim has two
   # traps, both of which produced the opposite answer first: it is CLASSIC branch
@@ -30,8 +114,12 @@ jobs:
   #
   #   gh api repos/aligndottech/align-cli/branches/main/protection \
   #     --jq .required_status_checks.contexts      # ["test"]
+  #
+  # It runs on every push and pull request, so the required context always reports. It skips on
+  # the nightly, a manual dispatch and the release gate, which only test macOS and Windows and
+  # have no pull request waiting on a status.
   test:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +185,14 @@ jobs:
       - name: Vitest RPC flake detector guards
         run: bash scripts/__tests__/test-vitest-rpc-flake.sh
 
+      # The macOS/Windows leg planner (which commits skip the expensive legs) and the release
+      # gate that refuses a release without a green macOS and Windows run of its own.
+      - name: CI leg planner guards
+        run: bash scripts/__tests__/test-ci-platform-plan.sh
+
+      - name: Release platform gate guards
+        run: bash scripts/__tests__/test-check-release-platforms.sh
+
       - name: Every shell suite has a runner a pull request reaches
         run: bash scripts/check-test-runners.sh
 
@@ -137,19 +233,23 @@ jobs:
     # 2026-09-01..05 consumed 6,410 - 43% of the entire organisation's usage, more than
     # align-stack spends in a month. What has actually broken on these platforms is the
     # INSTALL path (the huggingface rate limit, the binary targets), and
-    # install-smoke still covers that on every PR on every OS. Runs on push-to-main, and
-    # releases are covered by e2e-release.yml, so a break is caught before it can ship.
+    # install-smoke still covers that on every PR. Windows runs on every push to main; macOS
+    # runs nightly and on every release commit (the `plan` job above decides the matrix), and a
+    # release cannot be promoted without both green on its own commit, so a macOS break is found
+    # within a day and can never ship.
     #
     # The one thing that gap let through was the launcher's Windows path: 37 tests were red on
     # main for a day before anyone saw them, because only a merge runs this job. The
     # `windows-launch` job below closes exactly that hole on pull requests - Windows only, and
     # only when the diff touches launch or config-writing code - so this job stays as it is.
-    if: github.event_name != 'pull_request'
+    needs: plan
+    # !cancelled() so a failed plan still runs the legs (on its every-leg fallback below) rather
+    # than skipping them. An empty list is the plan saying "no legs on this run".
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.plan.outputs.xp_os != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        # inputs.os is empty on push, so the fallback IS the push matrix. Keep the two lists equal.
-        os: ${{ fromJSON(inputs.os || '["windows-latest","macos-latest"]') }}
+        os: ${{ fromJSON(needs.plan.outputs.xp_os || '["windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -215,7 +315,7 @@ jobs:
   # Linux half of the real credential store check, in a job that runs on pull requests (cross-platform does not). The Secret
   # Service needs a session bus and an unlocked keyring, which `dbus-run-session` and `gnome-keyring-daemon --unlock` provide.
   credential-store-linux:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -368,7 +468,7 @@ jobs:
   # Same gate on the newest Node (not a required context). 22.19 is the floor and the
   # required `test` job covers it, so the value here is the OTHER end of the range.
   test-node24:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -404,7 +504,7 @@ jobs:
   # NOT a required context yet - same reasoning as install-smoke below: prove it stable
   # first. A flaky required gate teaches everyone to ignore red.
   binaries:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -472,7 +572,9 @@ jobs:
   # protection (a gate is only real once something requires it, but a flaky
   # required gate teaches everyone to ignore red).
   install-smoke:
-    if: github.event_name != 'workflow_dispatch'
+    needs: plan
+    # !cancelled() so a failed plan still runs every leg instead of skipping the job.
+    if: ${{ !cancelled() && needs.plan.outputs.smoke != 'false' }}
     permissions:
       contents: read  # CodeQL: the job only checks out and runs; never let the default token write
     strategy:
@@ -480,19 +582,27 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: ['22', '24']
+        # Which legs run is decided by the `plan` job (scripts/ci-platform-plan.mjs):
+        #   pull request    no macOS, Windows on node 24 only
+        #   push to main    no macOS; Linux and Windows at both versions
+        #   release-bot version-only commit: Linux only
+        #   nightly, release gate, dispatch with full=true: every leg
+        # macOS moved off the push for the reason below: it now runs nightly and on every release
+        # commit, which promote-release.yml requires before shipping.
+        #
+        # Original note, from when the pull-request half was set here:
         # On a pull request: no macOS at all, and Windows on node 24 only.
         #
         # macOS bills at 10x the Linux rate. Measured 2026-09-01..05, align-cli's macOS legs
         # burned 6,410 of the organisation's 50,000 monthly weighted minutes - 43% of
         # everything, from 641 real minutes - and the org went over in August. Windows is 2x
         # and stays, at one version, because it is the platform whose path handling actually
-        # differs. Full matrix still runs on push-to-main, so no macOS
-        # regression can reach a published version; it is caught on main instead of on the PR.
-        # (Precisely: this workflow runs on push-to-main and pull_request only. Release is
-        # covered by e2e-release.yml, whose own matrix includes macOS.)
+        # differs. macOS runs nightly and on each release commit through e2e-release.yml, and
+        # promote-release.yml refuses a release without those legs green, so no macOS
+        # regression can reach a published version.
         #
-        # The trade is explicit: a macOS-only break is now found after merge rather than
-        # before it. That is worth revisiting if it ever actually happens.
+        # The trade is explicit: a macOS-only break is now found by the next nightly (or the
+        # release gate) rather than on the merge. That is worth revisiting if it ever happens.
         #
         # Original note, still true for the Windows leg that remains:
         # drop the node-22 leg on the EXPENSIVE platforms only.
@@ -504,7 +614,9 @@ jobs:
         # avoid. Excluding rather than rewriting `node` keeps ubuntu/22 in the base matrix,
         # which is what lets the `include` below add a key to it instead of creating a
         # tenth job.
-        exclude: ${{ github.event_name == 'pull_request' && fromJSON('[{"os":"macos-latest","node":"22"},{"os":"macos-latest","node":"24"},{"os":"windows-latest","node":"22"}]') || fromJSON('[]') }}
+        #
+        # Empty (a failed plan) means every leg runs.
+        exclude: ${{ fromJSON(needs.plan.outputs.smoke_exclude || '[]') }}
         include:
           # ONE leg never restores the model cache, so the real download from
           # huggingface.co is still exercised on every run. A cache covering all nine legs
@@ -612,7 +724,7 @@ jobs:
   # is the defect it exists to catch.
   ruleset-guard:
     name: Copilot review guard (parser)
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     # CodeQL: an explicit floor. Read is genuinely all this job needs - it checks out the repo
     # and runs a fixture-driven shell test against a fake curl. The LIVE ruleset read is not

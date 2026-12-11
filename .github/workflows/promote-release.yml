@@ -116,7 +116,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The gate: a promotion without a green E2E for THIS tag is refused, because an
+      # The gate: a promotion without a green E2E for THIS tag, including its macOS and Windows
+      # legs (scripts/check-release-platforms.sh), is refused, because an
       # unexercised promote is exactly the "ship what you didn't test" this pipeline
       # exists to prevent. `force` exists for a broken E2E harness, not a red one. Always
       # runs for the auto-promote path too - the workflow_run trigger already implies a
@@ -136,13 +137,19 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
           E2E_RUN_ID: ${{ needs.resolve.outputs.e2e_run_id }}
         run: |
+          set -uo pipefail
           if [ -n "$E2E_RUN_ID" ]; then
+            run_id="$E2E_RUN_ID"
             conclusion="$(gh run view "$E2E_RUN_ID" --json conclusion --jq '.conclusion // "absent"')"
             echo "e2e run $E2E_RUN_ID (exact, for $TAG): $conclusion"
           else
-            conclusion="$(gh run list --workflow=e2e-release.yml --json conclusion,displayTitle \
-              --jq "[.[] | select(.displayTitle | contains(\"$TAG\"))][0].conclusion // \"absent\"")"
-            echo "e2e for $TAG (searched by tag, no exact run id available): $conclusion"
+            # The exact title e2e-release.yml's run-name gives ("E2E <tag>"), not a substring: a
+            # newer cli-v0.96.10 run must not stand in for cli-v0.96.1.
+            found="$(gh run list --workflow=e2e-release.yml --limit 100 --json conclusion,displayTitle,databaseId \
+              --jq "[.[] | select(.displayTitle == \"E2E $TAG\")][0] | \"\\(.databaseId // \"\") \\(.conclusion // \"absent\")\"")"
+            run_id="${found%% *}"
+            conclusion="${found##* }"
+            echo "e2e for $TAG (searched by tag, no exact run id available): run ${run_id:-none}, $conclusion"
           fi
           if [ "$conclusion" != "success" ]; then
             echo "FATAL: the most recent E2E run for $TAG is '$conclusion', not success."
@@ -150,6 +157,14 @@ jobs:
             echo "       force=true overrides - break-glass only."
             exit 1
           fi
+          # The same run must carry a green macOS and Windows run of the release commit. macOS
+          # no longer runs on every push, so this is the one place a release proves it. A
+          # skipped leg leaves the run's conclusion green, which is why the jobs are read too.
+          case "$run_id" in ''|*[!0-9]*) echo "FATAL: no E2E run id to read the platform legs from"; exit 1 ;; esac
+          gh api "repos/${{ github.repository }}/actions/runs/$run_id/jobs?per_page=100" --paginate \
+            --jq '.jobs[] | [.name, (.conclusion // "none")] | @tsv' > "$RUNNER_TEMP/e2e-jobs.tsv" || {
+            echo "FATAL: could not read the jobs of E2E run $run_id"; exit 1; }
+          bash scripts/check-release-platforms.sh "$RUNNER_TEMP/e2e-jobs.tsv"
 
       - uses: actions/setup-node@v4
         with:
