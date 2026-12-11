@@ -80,6 +80,17 @@ about 7 seconds of the hook starting. A timeout falls back to the related decisi
 saying the change could not be checked in time; it is never reported as aligned. Local mode skips
 the `full` check, because there it calls your own AI provider.
 
+## Written rules in a local graph
+
+Against a local graph, `align check` also judges the repo's written rules (ADRs and rules-file
+sections that `align up` imported) that the change could break. A rule is picked when it shares a
+name with the files the change touches or the lines it adds or removes ("controller", "pool",
+"publish"), not only when its text reads like the diff: a prose rule and the code that breaks it are
+rarely similar enough for that. Up to 16 rules are judged, eight per model call, and `align check`
+shows `Checking N written rules ... k/N` while it waits. More matching rules than that is exit `2`
+(reason `rules_not_checked`), never aligned. A rule the model does not answer for, or a violation
+without a quoted changed line, is exit `2` too.
+
 ## Secrets in the diff
 
 A rule such as "never commit a real secret" may not be retrieved for a diff, so the judge never weighs it. Align
@@ -171,12 +182,15 @@ align check --ci --base origin/main --decisions-file DECISIONS.md
 The decisions come from the file, not a graph. No account, no MCP server and no local graph are
 needed. The only network call is the one to your provider (the first key it finds: `OPENAI_API_KEY`,
 `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and the others in [Configuration](configuration.md)). It sends
-the diff, cut to fit your model's context window, and the decisions in the file. By default that is
-one call per check.
+the changed lines (by file and enclosing function) and the decisions in the file, eight decisions per
+call, so a file of up to eight decisions is one call per check.
 
 Every decision in the file is judged, not only the ones that look similar to the diff. The file is
-the short list, so there is nothing to retrieve. A conflict is a decision the change contradicts or
-reverses.
+the short list, so there is nothing to retrieve. For each decision the model answers whether the
+change breaks it, follows it or does not touch it. A conflict is a decision the change breaks, and the
+model must quote the changed line that breaks it. A decision the model does not answer for, an
+answer it gives without a quoted changed line, and a prompt too long for the model's window are all
+exit `2`, never a pass.
 
 | Exit | Meaning |
 |---|---|

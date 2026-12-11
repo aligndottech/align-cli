@@ -64,9 +64,6 @@ const SYSTEM = [
   'Respond ONLY with JSON, for example: {"rules":[{"rule":1,"verdict":"not_applicable"},{"rule":2,"verdict":"violates","line":"...","reason":"...","confidence":0.8}]}',
 ].join('\n');
 
-/** The system prompt, exported so its bytes can be pinned by a test. */
-export const RULE_JUDGE_SYSTEM_PROMPT = SYSTEM;
-
 interface ChangedLine { path: string; text: string }
 
 /** The changed lines of a diff with the file they are in, and the diff rendered compactly by file and hunk. */
