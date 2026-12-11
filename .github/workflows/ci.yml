@@ -56,6 +56,9 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job carries a timeout-minutes. Without one a hung job runs to GitHub's 6-hour default,
+# which on macOS (0.062 USD/min in Dec 2026) is about 22 USD for one leg. Each value is about
+# 2-3x the slowest run measured Dec 1-11 2026 (cross-platform 40 min, test 13, the rest 5 or less).
 jobs:
   # Decides which macOS and Windows legs cross-platform and install-smoke get on this run. The
   # rules, and why each doubt resolves toward running, are in scripts/ci-platform-plan.mjs; its
@@ -130,6 +133,7 @@ jobs:
   test:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -260,6 +264,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.xp_os || '["windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -390,6 +395,7 @@ jobs:
   windows-launch:
     if: github.event_name == 'pull_request'
     runs-on: windows-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -479,6 +485,7 @@ jobs:
   test-node24:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -515,6 +522,7 @@ jobs:
   binaries:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -637,6 +645,9 @@ jobs:
             node: '22'
             cold_model: 'true'
     runs-on: ${{ matrix.os }}
+    # Above the sum of smoke-install.sh's own per-step bounds (about 26 min worst case, the
+    # 600s cold model download included), so a slow step fails on its own named timeout, not here.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -735,6 +746,7 @@ jobs:
     name: Copilot review guard (parser)
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # CodeQL: an explicit floor. Read is genuinely all this job needs - it checks out the repo
     # and runs a fixture-driven shell test against a fake curl. The LIVE ruleset read is not
     # reachable from here at all; it moved to .github/workflows/ruleset-drift.yml.
