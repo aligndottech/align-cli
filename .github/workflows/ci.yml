@@ -47,6 +47,15 @@ env:
 permissions:
   contents: read
 
+# A newer push to the same pull request makes the older run's answer worthless, so it is cancelled.
+# Every other run gets a group of its own (its run id), so nothing else is cancelled or evicted:
+# each main SHA still gets its own full run, and two manual
+# dispatches on one branch (say Windows, then macOS) both finish.
+# Measured Dec 1-11 2026: 8 PR runs were still running when a newer push to the same branch started.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Decides which macOS and Windows legs cross-platform and install-smoke get on this run. The
   # rules, and why each doubt resolves toward running, are in scripts/ci-platform-plan.mjs; its
