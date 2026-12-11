@@ -3,11 +3,13 @@
  *
  * On a large repo nearly every commit with a body states some reason, so "decision-shaped and no ADR" lists hundreds of
  * routine changes and their repeats. This narrows that to what an architecture board would read:
- *  1. repeats merge: a cherry-pick, a squash next to its original, a subject committed twice (normalised subject, or a
- *     near-identical subject touching the same files) are one candidate;
+ *  1. repeats merge: a cherry-pick, a squash next to its original, a subject committed twice (normalised subject on
+ *     overlapping files, or a near-identical subject on the same files) are one candidate, and a repeat of a commit an
+ *     ADR already links to is covered by that ADR;
  *  2. a commit whose revert is in the history is not standing, so it is not proposed;
  *  3. a routine change (an enum or schema migration, a route removal, a dependency upgrade, a rename, a translation, a
- *     flag removal, formatting) is left out unless its text weighs an alternative or a trade-off;
+ *     flag removal, formatting) is left out unless its text weighs an alternative or a trade-off, or its subject is
+ *     structural (introduce, extract, a layer, a bus ...);
  *  4. what is left is scored by signals that each print as a reason: an alternative or trade-off, a stated cause, an
  *     architectural subject, a dependency manifest touched, several areas touched, a large change;
  *  5. the best `cap` are listed, grouped by the area they touch most. `all` lists everything, routine changes included.
@@ -36,15 +38,21 @@ const SUPPORT_AREAS = /^(?:config|conf|docs?|deploy|deployment|infra|migrations?
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const inFolder = (re: RegExp) => (files: string[]) => files.length > 0 && files.every((f) => f.split('/').some((seg) => re.test(seg)));
+/**
+ * Words that make a subject structural whatever routine shape it also has: "Rename Order to Booking and extract a bounded
+ * context", "Remove the REST endpoints; services now use the event bus". Such a commit is never routine.
+ */
+const STRUCTURAL = /\b(?:introduc\w*|adopt\w*|split\w*|extract\w*|layers?|bus|broker|aggregates?|bounded contexts?|monolith|architecture|frameworks?|protocol|wire format)\b/i;
 /** Routine change classes: a subject shape, or every file in one kind of folder. Each name prints in `--all`. */
-const ROUTINE: ReadonlyArray<{ name: string; subject?: RegExp; files?: (files: string[]) => boolean }> = [
-  { name: 'schema migration', subject: /\benums?\b|\bmigrations?\b|\b(?:add|drop|remove|rename)\b.*\b(?:columns?|index(?:es)?|fields?)\b|\bindex(?:es)? on\b/i, files: inFolder(/^migrations?$/i) },
+const ROUTINE: ReadonlyArray<{ name: string; subject?: RegExp; needsFiles?: (files: string[]) => boolean; files?: (files: string[]) => boolean }> = [
+  { name: 'schema migration', subject: /\benums?\b|\b(?:add|drop|remove|rename)\b.*\b(?:columns?|index(?:es)?|fields?)\b|\bindex(?:es)? on\b/i, files: inFolder(/^migrations?$/i) },
   { name: 'route removal', subject: /\b(?:remove[sd]?|delete[sd]?|drop(?:ped|s)?)\b.*\b(?:routes?|endpoints?|controllers?|actions?|pages?)\b/i },
-  { name: 'dependency upgrade', subject: /\b(?:upgrade|bump|update|use)\b.*\bv?\d+\.\d+/i, files: (fs) => fs.length > 0 && fs.every((f) => MANIFEST.test(f) || LOCKFILE.test(f)) },
+  // A version number in the subject counts only when a manifest or lockfile changed too: "use a 2.0 multiplier" is not an upgrade.
+  { name: 'dependency upgrade', subject: /\b(?:upgrade|bump|update|use)\b.*\bv?\d+\.\d+/i, needsFiles: (fs) => fs.some((f) => MANIFEST.test(f) || LOCKFILE.test(f)), files: (fs) => fs.length > 0 && fs.every((f) => MANIFEST.test(f) || LOCKFILE.test(f)) },
   { name: 'rename', subject: /\brenam(?:e|ed|es|ing)\b/i },
-  { name: 'translation', subject: /\btranslat\w*|\bi18n\b|\bl10n\b|\btypos?\b|\bwording\b/i, files: inFolder(/^(?:translations?|locales?|i18n|lang)$/i) },
+  { name: 'translation', subject: /\btranslations?\b|\bi18n\b|\bl10n\b|\btypos?\b|\bwording\b/i, files: inFolder(/^(?:translations?|locales?|i18n|lang)$/i) },
   { name: 'flag removal', subject: /\b(?:remove[sd]?|delete[sd]?|drop(?:ped|s)?|clean(?:ed)? ?up)\b.*\b(?:feature[ _-])?(?:flags?|toggles?)\b/i },
-  { name: 'formatting', subject: /\b(?:lint|linting|format(?:ting)?|code style|cs ?fix)\b/i },
+  { name: 'formatting', subject: /\b(?:lint|linting|formatting|reformat\w*|code style|cs ?fix|prettier)\b/i },
 ];
 
 export interface RankedCandidate extends AdrCandidate { area: string; score: number; why: string[]; repeats: number; routine?: string }
@@ -56,6 +64,8 @@ export interface AdrRanking {
   routineLeftOut: number;
   repeatsMerged: number;
   reverted: number;
+  /** Repeats of a commit an existing ADR already links to. */
+  coveredByAdr: number;
 }
 
 interface Parsed { subject: string; body: string; files: string[]; filesOmitted: number }
@@ -114,7 +124,8 @@ function areasOf(files: string[]): string[] {
 }
 
 function routineClass(p: Parsed): string | undefined {
-  return ROUTINE.find((c) => (c.subject?.test(p.subject) ?? false) || (c.files?.(p.files) ?? false))?.name;
+  if (STRUCTURAL.test(p.subject)) return undefined;
+  return ROUTINE.find((c) => ((c.subject?.test(p.subject) ?? false) && (c.needsFiles?.(p.files) ?? true)) || (c.files?.(p.files) ?? false))?.name;
 }
 
 /** Points and the reason each prints. Integer weights, so two runs can never order differently. */
@@ -136,13 +147,29 @@ function score(p: Parsed, areas: string[]): { score: number; why: string[] } {
 
 const isCode = (r: AdrRow) => CODE_PLATFORMS.has(r.platform ?? '');
 
-/** The subjects that `Revert "<subject>"` commits name, from a list of commit subjects. */
+/**
+ * The subjects whose change is undone, from a list of commit subjects. `Revert "X"` undoes X, and `Revert "Revert "X""`
+ * lands X again, so a subject is reverted only when its own revert is not itself reverted. A squash's ` (#N)` is allowed.
+ */
 export function revertedSubjects(subjects: Iterable<string>): Set<string> {
-  const out = new Set<string>();
-  for (const s of subjects) { const m = /^Revert "(.*)"$/.exec(s.trim()); if (m) out.add(m[1]!); }
-  return out;
+  const named = new Set<string>();
+  for (const s of subjects) { const m = /^Revert "(.*)"(?: \(#\d+\))?$/.exec(s.trim()); if (m) named.add(m[1]!); }
+  const undone = (x: string, depth: number): boolean => depth < 50 && named.has(x) && !undone(`Revert "${x}"`, depth + 1);
+  return new Set([...named].filter((x) => undone(x, 0)));
 }
 
+interface Keyed { key: string; tokens: Set<string>; files: string[] }
+const keyed = (p: Parsed): Keyed => ({ key: subjectKey(p.subject), tokens: tokens(subjectKey(p.subject)), files: p.files });
+const overlap = (a: string[], b: string[]) => a.some((f) => b.includes(f));
+/**
+ * One change committed twice: the same normalised subject on overlapping files (a squash touches more files than the
+ * commit it repeats), or a near-identical subject on the same files. Generic subjects in two modules ("introduce an
+ * outbox" in billing and in orders) touch different files and stay apart. A row with no file list matches on the key alone.
+ */
+function sameChange(a: Keyed, b: Keyed): boolean {
+  if (a.key === b.key) return a.files.length === 0 || b.files.length === 0 || overlap(a.files, b.files);
+  return a.files.length > 0 && sameFiles(a.files, b.files) && jaccard(a.tokens, b.tokens) >= NEAR_DUPLICATE;
+}
 
 export function rankAdrCandidates(rows: AdrRow[], repoRoot: string, o: { all?: boolean; cap?: number; reverted?: ReadonlySet<string> }): AdrRanking {
   // The pool: what reads as a decision, plus any commit that weighs an alternative, which the subject test can miss.
@@ -156,7 +183,12 @@ export function rankAdrCandidates(rows: AdrRow[], repoRoot: string, o: { all?: b
   const reverted = o.reverted ?? new Set<string>();
   const revertedKeys = new Set([...reverted].map(subjectKey));
   let revertedCount = 0;
-  const scored = adrCandidates(pool, repoRoot).flatMap((c) => {
+  const open = adrCandidates(pool, repoRoot);
+  // A commit an ADR already links to: its repeats (a cherry-pick, the squash) are covered by that ADR too.
+  const openRows = new Set(open.map((c) => c.row));
+  const covered = pool.filter((r) => !openRows.has(r)).map((r) => keyed(parse(r)));
+  let coveredCount = 0;
+  const scored = open.flatMap((c) => {
     const r = c.row!;
     const p = parse(r);
     if (revertedKeys.has(subjectKey(p.subject))) { revertedCount += 1; return []; }
@@ -164,14 +196,15 @@ export function rankAdrCandidates(rows: AdrRow[], repoRoot: string, o: { all?: b
     const { score: s, why } = score(p, areas);
     const routine = isCode(r) && !ALTERNATIVE.test(`${p.subject}\n${p.body}`) ? routineClass(p) : undefined;
     const ranked: RankedCandidate = { ...c, area: areas[0] ?? (p.files.length ? 'repo root' : 'other'), score: s, why, repeats: 0, ...(routine ? { routine } : {}) };
-    return [{ ranked, key: subjectKey(p.subject), tokens: tokens(subjectKey(p.subject)), files: p.files }];
+    return [{ ranked, ...keyed(p) }];
   });
   // Best first: score, then newest, then link, so the order never depends on how the rows arrived.
   scored.sort((a, b) => b.ranked.score - a.ranked.score || cmp(b.ranked.date ?? '', a.ranked.date ?? '') || cmp(a.ranked.sourceUrl ?? '', b.ranked.sourceUrl ?? ''));
   const kept: typeof scored = [];
   let repeatsMerged = 0;
   for (const s of scored) {
-    const into = kept.find((k) => k.key === s.key || (jaccard(k.tokens, s.tokens) >= NEAR_DUPLICATE && sameFiles(k.files, s.files)));
+    if (covered.some((c) => sameChange(c, s))) { coveredCount += 1; continue; }
+    const into = kept.find((k) => sameChange(k, s));
     if (into) { into.ranked.repeats += 1; repeatsMerged += 1; } else kept.push(s);
   }
   const candidates = kept.map((k) => k.ranked);
@@ -179,5 +212,5 @@ export function rankAdrCandidates(rows: AdrRow[], repoRoot: string, o: { all?: b
   const routineLeftOut = o.all ? 0 : candidates.length - notRoutine.length;
   const eligible = o.all ? candidates : notRoutine;
   const cap = o.all ? eligible.length : (o.cap ?? DEFAULT_ADR_CAP);
-  return { listed: eligible.slice(0, cap), more: eligible.length - Math.min(cap, eligible.length), routineLeftOut, repeatsMerged, reverted: revertedCount };
+  return { listed: eligible.slice(0, cap), more: eligible.length - Math.min(cap, eligible.length), routineLeftOut, repeatsMerged, reverted: revertedCount, coveredByAdr: coveredCount };
 }

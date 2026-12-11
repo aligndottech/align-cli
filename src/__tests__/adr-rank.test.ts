@@ -94,6 +94,15 @@ describe('align adr on a large history', () => {
     expect(out.join('\n')).not.toMatch(/more, run/);
   });
 
+  it('at a terminal, says what it left out before the first question', async () => {
+    const out: string[] = [];
+    await runAdr(rows as never, repo, { interactive: true, write: true, today: '2026-12-11', ask: async () => 'q', out: (l) => out.push(l) });
+    const firstQuestion = out.findIndex((l) => /^\n\[1\/\d+\]/.test(l));
+    const leftOut = out.findIndex((l) => /routine changes left out\. Run `align adr --all`/.test(l));
+    expect(leftOut).toBeGreaterThanOrEqual(0);
+    expect(leftOut).toBeLessThan(firstQuestion);
+  });
+
   it('gives every listed candidate a one-line reason', async () => {
     const out = await listing();
     out.forEach((l, i) => { if (l.startsWith('  - ')) expect(out[i + 1]).toMatch(/^ {6}why: \S/); });
@@ -186,9 +195,56 @@ describe('rankAdrCandidates rules', () => {
       commit('Apply code style fixes, the build must stay green', 'Because the style check blocks every merge.', ['src/Orders/Order.php'], 'r3'),
       commit('feat: pin the http client', 'Because the older release is end of life and gets no fixes.', ['composer.json', 'composer.lock'], 'r4'),
       commit('feat: localise the signup form', 'Because the form is shown to accounts in other countries.', ['translations/signup.cs.yaml'], 'r5'),
+      // A version in the subject with only a lockfile changed beside code is still an upgrade.
+      commit('Use mailer 3.2 in the newsletter sender', 'Because 3.1 is end of life and gets no fixes.', ['composer.lock', 'src/Newsletter/Sender.php'], 'r6'),
     ], root(), {});
     expect(r.listed.map((c) => c.title)).toEqual([]);
-    expect(r.routineLeftOut).toBe(5);
+    expect(r.routineLeftOut).toBe(6);
+  });
+
+  it('keeps a structural change that also has a routine shape', () => {
+    const cause = 'Because the old shape kept leaking into every caller of the module.';
+    const subjects = [
+      'feat: introduce a translation layer between legacy billing and the orders service',
+      'feat: change the wire format to protobuf',
+      'feat: rename the Order aggregate to Booking and extract a bounded context',
+      'feat: remove the legacy REST endpoints, services now use the event bus',
+      'feat: use a 2.0 retry multiplier for the queue consumer',
+      'feat: replace ad-hoc scripts with a migration framework',
+    ];
+    const r = rankAdrCandidates(subjects.map((t, i) => commit(t, cause, [`src/M${i}/x.php`], `s${i}`)), root(), {});
+    expect(r.listed.map((c) => c.title).sort()).toEqual(subjects.map((t) => t.slice(0, 80)).sort());
+    expect(r.routineLeftOut).toBe(0);
+  });
+
+  it('merges two rows with the same subject when neither lists its files', () => {
+    const body = 'We decided to queue sends rather than send inline, so that a slow provider cannot block requests.';
+    const bare = (subject: string, sha: string) => ({ ...commit(subject, body, [], sha), summary: `${subject}\n\n${body}\n\nAuthor: Dev\n\nDate: 2026-10-01T00:00:00Z` });
+    const r = rankAdrCandidates([bare('Queue notification sends', 'k1'), bare('Queue notification sends (#42)', 'k2')], root(), {});
+    expect(r.listed).toHaveLength(1);
+  });
+
+  it('keeps one subject committed in two modules as two decisions', () => {
+    const body = 'We decided on an outbox rather than retrying inline, so a retry can never run twice.';
+    const r = rankAdrCandidates([
+      commit('feat(billing): introduce an outbox for events', body, ['src/Billing/Outbox.php'], 'm1'),
+      commit('feat(orders): introduce an outbox for events', body, ['src/Orders/Outbox.php'], 'm2'),
+    ], root(), {});
+    expect(r.listed).toHaveLength(2);
+  });
+
+  it('does not propose a repeat of a commit an existing ADR already links to', () => {
+    const dir = root();
+    fs.mkdirSync(path.join(dir, 'docs/adr'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'docs/adr/0001-queue-sends.md'), '# 1. Queue sends\n\nDecided in https://github.com/o/r/commit/w1\n');
+    const body = 'We decided to queue sends rather than send inline, so that a slow provider cannot block requests.';
+    const r = rankAdrCandidates([
+      commit('Queue notification sends', body, ['src/Notifications/Sender.php'], 'w1'),
+      commit('Queue notification sends (#42)', body, ['src/Notifications/Sender.php', 'src/Notifications/Queue.php'], 'w2'),
+      commit('Queue webinar reminders', body, ['src/Webinars/Reminder.php'], 'w3'),
+    ], dir, {});
+    expect(r.listed.map((c) => c.title)).toEqual(['Queue webinar reminders']);
+    expect(r.coveredByAdr).toBe(1);
   });
 
   it('merges a near-identical subject touching the same files, and not one that shares the files but not the words', () => {
@@ -258,5 +314,11 @@ describe('rankAdrCandidates rules', () => {
 describe('revertedSubjects', () => {
   it('reads the subject a revert commit names, and nothing from other commits', () => {
     expect([...revertedSubjects(['Revert "Adopt X as the bus"', 'Adopt Y', 'Revert "Revert "Use Z""'])]).toEqual(['Adopt X as the bus', 'Revert "Use Z"']);
+  });
+
+  it('treats a revert of a revert as landing the change again, and allows a squash suffix', () => {
+    const got = revertedSubjects(['Revert "Use protobuf"', 'Revert "Revert "Use protobuf""', 'Revert "Adopt a bus" (#77)']);
+    expect(got.has('Use protobuf')).toBe(false);
+    expect(got.has('Adopt a bus')).toBe(true);
   });
 });

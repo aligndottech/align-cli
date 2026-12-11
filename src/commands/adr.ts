@@ -71,6 +71,8 @@ export async function runAdr(rows: AdrRow[], repoRoot: string, d: AdrDeps): Prom
       : 'Run `align adr write` to go through them and write an ADR for each one you accept.');
     return [];
   }
+  const more = leftOutLine(ranking);
+  if (more) d.out(more);
   const written: string[] = [];
   for (const [i, c] of candidates.entries()) {
     d.out(`\n[${i + 1}/${candidates.length}] ${c.title}${c.sourceUrl ? `\n  ${c.sourceUrl}` : ''}${c.reason ? `\n  Why: ${c.reason}` : ''}`);
