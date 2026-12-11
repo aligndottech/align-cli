@@ -15,6 +15,7 @@
  * 10. 7 rules at 5 per call -> 2 calls, progress 5/7 then 7/7, verdicts in rule order across calls
  * 11. a window too small for the whole prompt -> cut, even when the model answered; one that fits -> judged
  * 12. the prompt names each changed line's file and enclosing function, and leaves context lines out
+ * 13. a diff with no changed line -> no_change for every rule, and the model is not asked
  */
 import { describe, expect, it, vi } from 'vitest';
 import { judgeRules, renderChange } from '../lib/rule-judge.js';
@@ -165,5 +166,21 @@ describe('rule judge: what the model is shown', () => {
     expect(renderChange(diff).text).toContain('- await http.post(url, body, { timeout: 5000 });');
     const r = await judgeRules(diff, 't', [RULE], { call: answer([{ rule: 1, verdict: 'violates', line: 'await http.post(url, body, { timeout: 5000 });' }]) });
     expect(r.verdicts[0]!.kind).toBe('violates');
+  });
+});
+
+describe('rule judge: nothing to judge is never a pass', () => {
+  it('a diff with no added or removed line -> no_change for every rule, the model not asked', async () => {
+    const call = answer([{ rule: 1, verdict: 'not_applicable' }, { rule: 2, verdict: 'not_applicable' }]);
+    const r = await judgeRules('just prose, no hunks', 't', [RULE, RULE], { call });
+    expect(call).not.toHaveBeenCalled();
+    expect(r.verdicts).toEqual([{ kind: 'no_change' }, { kind: 'no_change' }]);
+  });
+
+  it('the same answer about a real diff is judged (control)', async () => {
+    const call = answer([{ rule: 1, verdict: 'not_applicable' }]);
+    const r = await judgeRules(DIFF, 't', [RULE], { call });
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(r.verdicts).toEqual([{ kind: 'not_applicable' }]);
   });
 });

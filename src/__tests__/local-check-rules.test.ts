@@ -6,7 +6,9 @@
  * the change. The provider is the only other fake.
  *
  * Test List:
- * 1. more word-matched rules than one check judges -> unknown / rules_not_checked, naming the count; exactly the cap -> aligned
+ * 1. more rules sharing two terms than one check judges -> unknown / rules_not_checked, naming the count; exactly the cap -> aligned;
+ *    rules past the cap that share ONE term -> a note, and still aligned
+ * 6. a rejected or draft ADR is not judged as a rule; an accepted one is
  * 2. the cap does not hide a conflict's question status, but the result is still not aligned
  * 3. a file's proposed text (the edit gate, not a diff) -> the rule judge is not asked
  * 4. a rule the judge leaves out -> unknown; a rule cut by the window -> unknown, with a note
@@ -50,12 +52,16 @@ const LINE = "const rows = await pool.query('SELECT 1');";
 let dir: string;
 let client: ReturnType<typeof createLocalGatewayClient>;
 
-function graphWith(ruleCount: number) {
+function graphWith(ruleCount: number, summary = (i: number) => `Controllers never touch the pool, rule ${i}.`, extra: Array<{ title: string; summary: string }> = []) {
   dir = mkdtempSync(path.join(tmpdir(), 'align-check-rules-'));
   const dbPath = path.join(dir, '.graph.db');
   const db = createLocalDb(dbPath);
   for (let i = 1; i <= ruleCount; i++) {
-    const id = db.insertDecision({ title: `Controller rule ${i}`, summary: `Controllers stay thin, rule ${i}.`, sourceUrl: `https://example.test/adr/${i}`, platform: 'docs' });
+    const id = db.insertDecision({ title: `Controller rule ${i}`, summary: summary(i), sourceUrl: `https://example.test/adr/${i}`, platform: 'docs' });
+    db.setEmbedding(typeof id === 'string' ? id : (id as { id: string }).id, new Float32Array(384).fill(0.1), 'Xenova/all-MiniLM-L6-v2');
+  }
+  for (const [n, e] of extra.entries()) {
+    const id = db.insertDecision({ title: e.title, summary: e.summary, sourceUrl: `https://example.test/extra/${n}`, platform: 'docs' });
     db.setEmbedding(typeof id === 'string' ? id : (id as { id: string }).id, new Float32Array(384).fill(0.1), 'Xenova/all-MiniLM-L6-v2');
   }
   db.close();
@@ -91,6 +97,14 @@ describe('local check: the cap on written rules', () => {
     const progress: Array<[number, number]> = [];
     await client.checkAlignment(DIFF, 'main', { onProgress: (d, t) => progress.push([d, t]) });
     expect(progress).toEqual([[RULES_PER_CALL, RULES_PER_CALL + 2], [RULES_PER_CALL + 2, RULES_PER_CALL + 2]]);
+  });
+
+  it('rules past the cap that share one word only -> a note naming them, still aligned', async () => {
+    graphWith(MAX_RULES_JUDGED + 2, (i) => (i <= MAX_RULES_JUDGED ? `Controllers never touch the pool, rule ${i}.` : `Controllers stay thin, rule ${i}.`));
+    judgeAll();
+    const r = await client.checkAlignment(DIFF, 'main');
+    expect(r.status).toBe('aligned');
+    expect(r.notes?.join('\n')).toContain('2 more written rule(s) share only one word with this change and were not judged');
   });
 
   it('exactly the cap -> every rule judged, aligned (control)', async () => {
@@ -138,6 +152,16 @@ describe('local check: only a diff goes to the rule judge', () => {
     judgeAll();
     await client.checkAlignment(DIFF, 'main', { depth: 'full' });
     expect(rulePrompts()).toBe(1);
+  });
+});
+
+describe('local check: only a standing document is judged as a rule', () => {
+  const adr = (status: string) => ({ title: `Pool rule (${status})`, summary: `# Pool rule\n\n## Status\n\n${status}\n\n## Decision\n\nControllers never touch the pool.` });
+  it('a rejected, a deprecated and a proposed ADR are not judged; an accepted one is', async () => {
+    graphWith(0, undefined, [adr('Rejected'), adr('Deprecated'), adr('Proposed'), adr('Accepted')]);
+    judgeAll();
+    const r = await client.checkAlignment(DIFF, 'main');
+    expect(r.relevant_decisions.map(d => d.title)).toEqual(['Pool rule (Accepted)']);
   });
 });
 

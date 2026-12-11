@@ -51,6 +51,7 @@ export async function judgeAgainstDecisionsFile(
   }]);
   const confidence = Math.max(0, ...typed.map(({ v }) => v.kind === 'violates' ? v.confidence : 0));
   const cut = typed.some(({ v }) => v.kind === 'cut');
+  const noChange = typed.some(({ v }) => v.kind === 'no_change');
   const failed = typed.find(({ v }) => v.kind === 'failed');
   // Answer items the judge gave and the program could not use, rules it did not answer for, or entries naming no rule.
   const unverified = typed.filter(({ v }) => v.kind === 'discarded' || v.kind === 'missing').length + judged.unattributed;
@@ -64,6 +65,17 @@ export async function judgeAgainstDecisionsFile(
       relevant_decisions,
       conflicts,
       message: `This change may conflict with ${conflicts.length} decision(s) in ${opts.file}. A model's verdict is a question for the owner, not a refusal.`,
+    };
+  }
+
+  if (noChange) {
+    return {
+      status: 'unknown',
+      reason: 'classifier_error',
+      confidence: 0,
+      relevant_decisions,
+      conflicts: [],
+      message: `Could not check this change against the ${decisions.length} decision(s) in ${opts.file}: the diff has no added or removed line Align could read, so nothing was asked. This is NOT a pass.`,
     };
   }
 

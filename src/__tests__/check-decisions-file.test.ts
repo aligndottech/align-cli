@@ -227,6 +227,17 @@ describe('--decisions-file: a decision the judge does not answer for is never a 
   });
 });
 
+describe('--decisions-file: a diff with no changed line is never a pass', () => {
+  it('a non-empty diff with no hunk (a binary file, a rename) -> exit 2, unknown, and the provider is never asked', async () => {
+    mockGetBaseDiff.mockResolvedValue('diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ');
+    const r = await runCheck(ciArgs());
+    expect(r.exitCode).toBe(2);
+    expect(json(r)['status']).toBe('unknown');
+    expect(String(json(r)['message'])).toContain('no added or removed line');
+    expect(mockProvider).not.toHaveBeenCalled();
+  });
+});
+
 describe('--decisions-file: fails closed (exit 2, never 0)', () => {
   it('no provider key: unknown / no_llm_key, naming the fix', async () => {
     mockHasProvider.mockReturnValue(false);

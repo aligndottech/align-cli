@@ -28,6 +28,7 @@ import { LOCAL_CONFLICTS_NOTE } from './local-conflicts-note.js';
 import { maxScorePerDecision } from './edit-intent-line.js';
 import { changedLinesOf } from './diff-changed-lines.js';
 import { pickRules } from './check-rules.js';
+import { docStanding } from './doc-status.js';
 import { changedLineTexts } from './rule-subject.js';
 import { judgeRules, type RuleVerdict } from './rule-judge.js';
 
@@ -1056,13 +1057,14 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // its paths and changed lines (check-rules.ts): similarity alone left every rule-breaking change in the recall
       // fixture under the floor. Judged by the rule judge (rule-judge.ts), so they leave the relationship judge's set.
       // Only for a diff: the edit gate sends a file's proposed text, which has no changed lines for the judge to quote.
-      const rulePick = opts.depth === 'related' || !changedLineTexts(diff).length ? { picked: [], overflow: 0 } : (() => {
+      const rulePick = opts.depth === 'related' || !changedLineTexts(diff).length ? { picked: [], overflow: 0, weak: 0 } : (() => {
         const vectors = new Map(inScope().map(e => [e.decisionId, e.embedding]));
         const dense = (r: { id: string }) => {
           const v = vectors.get(r.id);
           return v ? Math.max(cosineSimilarity(embedding, v), changedEmbedding ? cosineSimilarity(changedEmbedding, v) : -1) : 0;
         };
-        const rules = db.listDecisions({ ...dbFilter, platform: 'docs' }).filter(r => !hidden.has(r.id) && !db.isSuperseded(r.id));
+        // A rejected, retired or draft document governs nothing (doc-status.ts), the same rule `align up` applies to the file.
+        const rules = db.listDecisions({ ...dbFilter, platform: 'docs' }).filter(r => !hidden.has(r.id) && !db.isSuperseded(r.id) && docStanding(r.platform, r.summary) === 'standing');
         return pickRules(diff, rules, dense);
       })();
       const ruleIds = new Set(rulePick.picked.map(p => p.rule.id));
@@ -1164,7 +1166,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
           found_by: p.by === 'words' ? 'rule-words' : 'rule-similarity',
           failureReason: v.kind === 'failed' ? v.reason : undefined,
           // Answered and unusable, not answered, or not read whole: the judge did not clear this rule.
-          discarded: v.kind === 'discarded' || v.kind === 'missing' || v.kind === 'cut',
+          discarded: v.kind === 'discarded' || v.kind === 'missing' || v.kind === 'cut' || v.kind === 'no_change',
           failure: v.kind === 'failed' ? v.failure : undefined,
           reason: v.kind === 'violates' ? `${v.reason ?? 'Breaks a written rule'} (changed line: ${v.line})` : v.kind === 'complies' || v.kind === 'not_applicable' ? v.reason : undefined,
           evidence: undefined,
@@ -1235,6 +1237,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const ruleNotes = [
         ...(rulesCut ? [`${rulesCut} written rule(s) did not fit the model's window whole and were not judged.`] : []),
         ...(rulePick.overflow ? [`${rulePick.overflow} more written rule(s) name what this change touches and were not judged (a check judges ${rulePick.picked.length}).`] : []),
+        ...(rulePick.weak ? [`${rulePick.weak} more written rule(s) share only one word with this change and were not judged.`] : []),
       ];
       const allNotes = [...checkNotes(dbPath, judge, retrieved, relevant_decisions, reviewed, files), ...(cutNote ? [cutNote] : []), ...ruleNotes];
       const notes = allNotes.length ? { notes: allNotes } : {};

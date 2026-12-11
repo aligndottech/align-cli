@@ -86,10 +86,13 @@ Against a local graph, `align check` also judges the repo's written rules (ADRs 
 sections that `align up` imported) that the change could break. A rule is picked when it shares a
 name with the files the change touches or the lines it adds or removes ("controller", "pool",
 "publish"), not only when its text reads like the diff: a prose rule and the code that breaks it are
-rarely similar enough for that. Up to 16 rules are judged, eight per model call, and `align check`
-shows `Checking N written rules ... k/N` while it waits. More matching rules than that is exit `2`
-(reason `rules_not_checked`), never aligned. A rule the model does not answer for, or a violation
-without a quoted changed line, is exit `2` too.
+rarely similar enough for that. A rejected, deprecated or draft document is not judged as a rule. Up
+to 24 rules are judged, eight per model call, best match first, and `align check` shows
+`Checking N written rules ... k/N` while it waits. A rule past that cap that shares two or more names
+with the change makes the result exit `2` (reason `rules_not_checked`), never aligned. One that shares
+a single name is listed in a note instead, since a word like "error" is in most rules and most
+changes. A rule the model does not answer for, or a violation without a quoted changed line, is exit
+`2` too.
 
 ## Secrets in the diff
 
@@ -189,8 +192,8 @@ Every decision in the file is judged, not only the ones that look similar to the
 the short list, so there is nothing to retrieve. For each decision the model answers whether the
 change breaks it, follows it or does not touch it. A conflict is a decision the change breaks, and the
 model must quote the changed line that breaks it. A decision the model does not answer for, an
-answer it gives without a quoted changed line, and a prompt too long for the model's window are all
-exit `2`, never a pass.
+answer it gives without a quoted changed line, a prompt too long for the model's window and a diff
+with no added or removed line (only a binary file or a rename) are all exit `2`, never a pass.
 
 | Exit | Meaning |
 |---|---|
