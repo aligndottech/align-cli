@@ -28,8 +28,8 @@ repository also exits `1`.
 |------|----------|
 | (default) | Human-readable output. Exits `1` on a conflict that refuses; a model-only verdict is shown as a question and exits `0`. |
 | `--hook` | Pre-commit mode. Silent when there's no context, only fails on **critical** conflicts. |
-| `--advisory` | Agent hook mode. **Always exits 0**, emits a verdict when one arrives in time (a conflict names the decision and its link), the related decisions with a "could not check in time" line when it does not, or an explicit "could not check" notice, in the host's hook shape (<code>--format claude&#124;codex&#124;cursor&#124;copilot&#124;gemini&#124;pi&#124;opencode&#124;text</code>). Fail-open. |
-| `--advisory --block-on-critical` | Opt-in deferred adjudication. See below. |
+| `--advisory` | Agent hook mode. **Always exits 0**, emits a verdict when one arrives in time (a conflict names the decision and its link), the related decisions with a "could not check in time" line when it does not, or an explicit "could not check" notice, in the host's hook shape (<code>--format claude&#124;codex&#124;cursor&#124;copilot&#124;gemini&#124;pi&#124;opencode&#124;text</code>). When the verdict did not fit, it checks in the background and shows the result on the next edit to the same file, as advice (see below). Fail-open. |
+| `--advisory --block-on-critical` | Opt-in: also denies a retry of a change judged a critical conflict. See below. |
 | `--ci` | JSON to stdout, and the exit contract above. **Pass `--base`** or there is nothing to diff. |
 | `--json` | Same output and exit codes as `--ci`. |
 
@@ -52,6 +52,24 @@ nothing is printed. Semantic parts of a rule (a name in free text, a pasted cont
 matched here. Those wait for `--hook`, the git pre-commit check, which refuses a commit on a
 critical conflict, lets a warning through, and never blocks when the check could not run.
 
+### What `--advisory` does by default, in the background
+
+A model-backed verdict takes about 11 seconds and the hook waits 7, so most edits get the related
+decisions and a line saying the change is UNVERIFIED. When that happens, and the hook found something
+new to judge, it starts the full check in the background. On the next edit to the same file, the
+result is shown once, labelled as about the **earlier** change. It is advice and denies nothing.
+
+- Turn it off with `ALIGN_HOOK_DEFERRED=off`. That also turns off the pickup. Any value other than
+  `on` or `off` counts as off, with a line on stderr.
+- Cost: one background check per edit whose verdict did not fit, at most 3 at once per project. With the
+  hosted gateway it is one more check request, under the gateway's per-tenant rate limit.
+- A local graph never sends the edit to a hosted provider this way. The check starts only with no hosted
+  provider key configured and a model on your machine (Ollama, or an `ALIGN_LLM_BASE_URL` here; a model on another machine does not count).
+- To get the verdict inline instead, raise `ALIGN_HOOK_VERDICT_DEADLINE_MS` and the host's hook `timeout`
+  together. The shipped Codex hook timeout is 10 seconds, so the default wait stays at 7.
+
+[Agent hooks](agent-hooks.md#what-the-default-edit-hook-does) has the full account.
+
 ### What `--block-on-critical` changes
 
 When retrieval finds related decisions and the verdict does not arrive in the hook's window, the
@@ -63,7 +81,8 @@ It's keyed on the tool, the target file and the text together, so a different fi
 adjusted approach proceeds untouched. It catches a re-presentation, never a first proposal.
 Runs per edit, up to 3 at a time per project.
 
-In local mode it calls **your own AI provider**, which the default hook never does.
+In local mode it calls **your own AI provider**, hosted ones included. The default background check
+never sends a local-graph edit to a hosted provider; this flag is how you choose to.
 
 ## Useful flags
 
@@ -78,7 +97,8 @@ whose `fail-on` treats unknown as a failure. `--depth` is ignored under `--advis
 retrieval first, then, when something related was found, one `full` check that must answer within
 about 7 seconds of the hook starting. A timeout falls back to the related decisions with a line
 saying the change could not be checked in time; it is never reported as aligned. Local mode skips
-the `full` check, because there it calls your own AI provider.
+the inline `full` check, because there it calls your own AI provider; the background check described
+above runs there only against a model on your machine.
 
 ## Written rules in a local graph
 

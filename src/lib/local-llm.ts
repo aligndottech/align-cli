@@ -1096,6 +1096,49 @@ export function unusedExportedKeys(): Array<{ id: LlmProviderId; envVar: string 
     .map((c) => ({ id: c.id, envVar: c.envVar! }));
 }
 
+/**
+ * Is this URL on THIS machine: loopback only. Stricter than `isLocalEndpoint`, which also counts a private network
+ * (a 10.x address, a `.local` name), because that is the right answer for "how long to wait" and the wrong one for
+ * "does the edit leave the machine": a company LLM proxy on 10.x is somebody else's server.
+ */
+function isThisMachine(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '::1') return true;
+  // Docker and podman name the machine the container runs on by these.
+  if (host === 'host.docker.internal' || host === 'host.containers.internal') return true;
+  const v4 = /^(\d{1,3})\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.exec(host);
+  return v4 !== null && Number(v4[1]) === 127;
+}
+
+/**
+ * Would a chat call leave this machine? True when any credential the chain would try (usable ones only, in the
+ * same walk as `runChat`) is not a custom endpoint on this machine. Local Ollama is last in the chain and is not a
+ * credential, so it never counts. The edit hook's background check asks this in local mode before it starts one:
+ * the egress default is that local mode makes no hosted provider call.
+ *
+ * Conservative on purpose: a hosted key anywhere in the chain counts even when Ollama is preferred, because an
+ * unavailable Ollama falls through to it, and the edit would go there.
+ */
+export function hostedProviderConfigured(): boolean {
+  const customHere = isThisMachine(process.env['ALIGN_LLM_BASE_URL'] ?? '');
+  return credentials(resolution()).some((c) => c.usable && !(c.id === 'custom' && customHere));
+}
+
+/** Whether a model on this machine exists to answer: a custom endpoint here, or a running local Ollama with a model. */
+export async function localModelReachable(): Promise<boolean> {
+  // Ollama is last in the chain and takes over when anything before it is unavailable, so a custom endpoint here
+  // does not excuse an OLLAMA_HOST that names another machine: a stopped local server would fall through to it.
+  if (!isThisMachine(ollamaHost())) return false;
+  if (isThisMachine(process.env['ALIGN_LLM_BASE_URL'] ?? '')) return true;
+  return (await probeOllama()) !== null;
+}
+
 const warnedUnknownProvider = new Set<string>();
 
 /**

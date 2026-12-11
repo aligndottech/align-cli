@@ -9,12 +9,14 @@ import { createHash, randomUUID } from 'node:crypto';
  * back to the NEXT advisory hook invocation.
  *
  * The hook is retrieval-only inside its window - adjudication measured ~11s against a ~10s
- * host budget, and in local mode it is also the pipeline's only provider egress. So under
- * `--block-on-critical` the hook spawns a detached adjudicator and exits; the adjudicator
- * writes its verdict here; and the next PreToolUse reads it. A verdict names the exact
- * CHANGE it judged (see `changeIdentityHash` in commands/check.ts - tool, target file,
- * replaced text and new text, not the new text alone), because a deny must hit a RETRY of
- * the adjudicated change and nothing else.
+ * host budget, and in local mode it is also the pipeline's only provider egress. So when the
+ * verdict did not fit, the hook spawns a detached adjudicator and exits (by default, and always
+ * under `--block-on-critical`); the adjudicator writes its verdict here; and the next hook call
+ * reads it. Two readers, one store: the next PreToolUse proposing the SAME change reads it by
+ * CHANGE identity (see `changeIdentityHash` in commands/check.ts - tool, target file, replaced
+ * text and new text, not the new text alone) and may deny it under the flag; and the next hook
+ * call for the same FILE reads it by file (`unseenVerdictsFor`) and shows it once, as advice
+ * about the earlier change, which can never deny.
  *
  * Everything here is best-effort and fail-open, like advisory-dedup one file over: a
  * malformed store, a full disk or a lost race must never block an edit or error a hook.
@@ -77,6 +79,13 @@ export interface StoredVerdict {
    */
   adjudicated: boolean;
   conflicts: VerdictConflict[];
+  /**
+   * Set once this verdict has been shown to the agent as context on a later hook call (or was shown inline when it
+   * was computed). Advisory only: it never touches `blockableVerdictFor`, because a retry of the judged change must
+   * still be answered whatever was shown. Optional so an older writer's rows read as "not shown", and
+   * the schema number above stays put - an older CLI ignores the field rather than choking on it.
+   */
+  pickedUp?: boolean;
 }
 
 interface PendingMark {
@@ -188,6 +197,7 @@ function toVerdict(raw: unknown): StoredVerdict | null {
     contentHash: r['contentHash'],
     adjudicated: r['adjudicated'] === true,
     conflicts,
+    ...(r['pickedUp'] === true ? { pickedUp: true } : {}),
   };
 }
 
@@ -335,5 +345,39 @@ export function markAdjudicationPending(
     { ts: now, contentHash },
     ...store.pending.filter(m => m.contentHash !== contentHash && fresh(m.ts, now, PENDING_TTL_MS)),
   ].slice(0, MAX_STORED_VERDICTS);
+  writeStore(cwd, envName, store);
+}
+
+/**
+ * What the NEXT hook call shows the agent for this file: verdicts that finished after the hook window closed, were
+ * not shown yet, and are still within their lifetime. Same store and same file as `blockableVerdictFor`, read by a
+ * different key on purpose - the next edit is a different change, so the change identity cannot match, and the
+ * output it feeds is advisory context, never a deny. Newest first. An unadjudicated row (the check could not
+ * judge) is not a verdict and is never returned.
+ */
+export function unseenVerdictsFor(
+  cwd: string,
+  envName: string,
+  filePath: string,
+  now: number = Date.now(),
+): StoredVerdict[] {
+  return readStore(cwd, envName)
+    .verdicts.filter(v => v.filePath === filePath && v.adjudicated && !v.pickedUp && fresh(v.ts, now, VERDICT_TTL_MS))
+    .sort((a, b) => b.ts - a.ts);
+}
+
+/** Record that these verdicts reached the agent. Only the named ones change; best-effort like every write here. */
+export function markVerdictsPickedUp(
+  cwd: string,
+  envName: string,
+  contentHashes: string[],
+  now: number = Date.now(),
+): void {
+  if (!contentHashes.length) return;
+  const store = readStore(cwd, envName);
+  const named = new Set(contentHashes);
+  store.verdicts = store.verdicts
+    .filter(v => fresh(v.ts, now, ttlFor(v)))
+    .map(v => (named.has(v.contentHash) ? { ...v, pickedUp: true } : v));
   writeStore(cwd, envName, store);
 }

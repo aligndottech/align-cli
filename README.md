@@ -90,6 +90,13 @@ decision behind the code and where it came from.
 - **Cursor, Copilot CLI and Gemini CLI:** their hooks hand the result to the model after the edit
   lands. None of the three has been tested against a live session.
 - It warns by default, and blocking is opt-in. If Align is slow or errors, the edit goes ahead.
+- By default the hook lists the decisions related to an edit. A model's verdict takes about 11
+  seconds and the hook waits 7, so it usually says the change is unverified. It then checks in the
+  background, and the result arrives on your next edit to the same file, labelled as about the earlier
+  change. To get the verdict inline instead, raise `ALIGN_HOOK_VERDICT_DEADLINE_MS` together with the
+  host's hook timeout (the Codex hook ships with 10 seconds, so the default stays at 7).
+  `ALIGN_HOOK_DEFERRED=off` turns the background check off. With a local graph it never sends the edit
+  to a hosted provider.
 
 [Hook coverage](docs/hook-coverage.md) lists what has and has not been tested, host by host.
 [Agent hooks](docs/agent-hooks.md) has what each agent can and can't do, what setup writes, and

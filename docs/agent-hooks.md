@@ -308,6 +308,55 @@ whether mutating the `output` argument changes anything. That question is settle
 confirmed that way rather than from the plugin docs, which state the `after` signature
 without saying what the caller does with it.
 
+## What the default edit hook does
+
+Without `--block-on-critical`, the edit hook never blocks on a verdict. (The two denies that do not
+depend on a model are under "Blocking is opt-in, everywhere" below.) Here is what it does, in order:
+
+1. **It lists related decisions inline**, found by content search (and by `git blame` for the lines
+   an edit changes). On a host with a pre-edit channel that text reaches the model before the edit is
+   written. These are related, not judged: the hook says so.
+2. **It asks for a verdict and waits 7 seconds**, measured from when the hook started. A model-backed
+   verdict takes about 11 seconds, so it usually does not fit. Then the output says the change is
+   UNVERIFIED. It never says aligned for a check that did not finish.
+3. **It starts the check in the background** when the verdict did not fit and something new was found
+   to judge. The check keeps running after the hook returns, and the output says so.
+4. **On your next edit to the same file, it shows the result.** Once, labelled as about the earlier
+   change and not the one in front of the agent (or as the same change, when the agent proposes it
+   again). A conflict names the decision and its link. A clean
+   result says it found no conflict. It is advice and blocks nothing, whatever the severity.
+5. **An inline verdict needs a longer deadline** that the host allows:
+   `ALIGN_HOOK_VERDICT_DEADLINE_MS=12000` (a whole number from 1000 to 60000; anything else is ignored
+   with one line on stderr). The variable moves only Align's own wait. Set the host's hook `timeout`
+   to a few seconds more than it, in the place the hook is registered. The Codex plugin ships
+   `timeout: 10`, so the default stays at 7 seconds: a hook that outlives its host timeout is killed
+   with nothing printed, which is worse than UNVERIFIED.
+
+The background check and the pickup are one switch. `ALIGN_HOOK_DEFERRED=off` (also `0`, `false`,
+`no`) turns both off and brings back the old behaviour: titles and UNVERIFIED, no verdict. Unset or
+`on` leaves them on. Any other value is treated as off, with one line on stderr, because this setting
+guards a model call per edit and a typo should not leave it running.
+
+What this costs and where it goes:
+
+- **One background check per edit whose inline verdict did not fit**, and only when the hook found
+  something new to judge. At most 3 run at once per project. Over that, the hook skips the check and
+  loses a verdict, never the edit. The same change is not checked twice while a check for it is
+  running or recent.
+- **With the hosted gateway** each check is one more request to the gateway's full check, on top of
+  the hook's own retrieval request. It counts against the gateway's per-tenant rate limit for checks.
+  If that limit or the model fails, there is no verdict and the edit still goes through.
+- **With a local graph nothing is sent to a hosted provider by default.** The check starts only when
+  no hosted provider key is configured (exported or saved with `align ai`) and a model on this machine
+  can answer: a running Ollama with a model, or an `ALIGN_LLM_BASE_URL` on this machine. A model on
+  another machine does not count, your own network included, and neither does an `OLLAMA_HOST` that names
+  another machine. The hook looks for the model first, so it only says a check started when one can.
+  The cost there is your own machine's time. With a hosted key configured, a local-graph edit gets no background check
+  unless you pass `--block-on-critical`, which is the explicit opt-in to your provider.
+- **A verdict can be missed**: it is only shown on a later edit to the same file, it expires after 15
+  minutes, and it is keyed on the project and the file, not on the agent session. An edit with no next
+  edit gets no answer.
+
 ## Blocking is opt-in, everywhere
 
 Default behaviour on every host is: surface the finding, never deny the edit on a model's
@@ -323,16 +372,8 @@ whose verdict did not arrive in time, also spawns a detached
 adjudicator for that exact proposed change. The adjudicator runs the full check after the
 hook window closes and records a verdict, with a 15-minute expiry. A later PreToolUse
 proposing the same change is answered from that verdict - denied if it holds a critical
-conflict, surfaced as context on the hosts that have a channel for it.
-
-**Without the flag, there is no verdict by default.** The hook waits 7 seconds for a verdict and a
-model-backed one usually takes about 11, so the usual output is the related decision titles and a
-line saying the change is UNVERIFIED. A host whose hook timeout allows more can move the wait:
-`ALIGN_HOOK_VERDICT_DEADLINE_MS=12000` (a whole number from 1000 to 60000; anything else is ignored
-with one line on stderr). The variable moves only Align's own wait. Set the host's hook `timeout`
-to a few seconds more than it, in the place the hook is registered. The Codex plugin ships
-`timeout: 10`, and a hook that outlives its host timeout is killed with nothing printed, which is
-worse than UNVERIFIED. It stays non-blocking either way, and the edit still goes through.
+conflict, surfaced as context on the hosts that have a channel for it. The flag does not change
+what the default hook shows: that is in "What the default edit hook does" above.
 
 **A deny lands on a retry, never on a first proposal.** The verdict is keyed on the tool, the
 target file and the text together, so it can only answer a re-presentation of the change that
@@ -348,12 +389,14 @@ retrieval path so `AfterTool` can carry it.
 Two costs worth stating before you opt in:
 
 - **In local mode the adjudicator calls your own AI provider** (the same terms as
-  `align check`), which the default hook never does.
+  `align check`), hosted ones included. The default background check never sends a local-graph
+  edit to a hosted provider; this flag is how you choose to.
 - **It runs per edit, not per session.** The content dedup only catches a re-proposal of the
   identical change, and an agent iterating produces different content every time - so expect
   roughly one background adjudication per edit where retrieval found anything, capped at 3 in
   flight per project at once. Over the cap the hook skips the spawn and loses the verdict,
-  never the edit.
+  never the edit. This is the same cost as the default background check, except that the flag
+  does not wait for the verdict to miss its window first.
 
 **It is not a boundary against the agent itself.** An agent with shell access can delete or
 pre-seed the verdict store. It constrains an agent that is not trying to get around it, which
