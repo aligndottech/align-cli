@@ -11,9 +11,9 @@
  * verdict keyed on text would let one deny answer an Edit to another file that happens to
  * share a new_string, so the lookup ARGUMENTS are asserted here, not just its return value.
  *
- * Everything stays opt-in behind the flag, because in local mode adjudication is the
- * pipeline's only provider egress (#143 turned that off by default, deliberately): no flag,
- * no store lookup, no spawn, no provider call. That property is pinned here, not described.
+ * The flag is the explicit opt-in. Without it, the retry lookup is never made, and the background check is the
+ * on-by-default one, tested in check-advisory-deferred-default.test.ts (the suite runs with ALIGN_HOOK_DEFERRED=off,
+ * see vitest.config.ts, so the tests here that say "without the flag" are about the flag alone).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
@@ -306,7 +306,7 @@ describe('spawning the deferred adjudicator', () => {
     expect(written).toContain(PROPOSED);
   });
 
-  it('never spawns without the flag - in local mode adjudication is the only provider egress', async () => {
+  it('never spawns without the flag when the default check is off - the flag is the explicit opt-in to a provider', async () => {
     await runCheck(['--advisory']);
 
     expect(mockSpawn).not.toHaveBeenCalled();

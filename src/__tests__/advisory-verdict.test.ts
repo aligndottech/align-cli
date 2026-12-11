@@ -22,10 +22,12 @@ import {
   contentHashOf,
   inFlightAdjudications,
   markAdjudicationPending,
+  markVerdictsPickedUp,
   MAX_STORED_VERDICTS,
   PENDING_TTL_MS,
   recordVerdict,
   type StoredVerdict,
+  unseenVerdictsFor,
   VERDICT_TTL_MS,
 } from '../lib/advisory-verdict.js';
 
@@ -360,5 +362,131 @@ describe('the store is not readable or plantable by other users', () => {
     const base = path.basename(storeFileFor(cwd));
     const strays = fs.readdirSync(storeDir()).filter(f => f.startsWith(base) && f.endsWith('.tmp'));
     expect(strays).toEqual([]);
+  });
+});
+
+/**
+ * The pickup: a verdict computed after the hook window closed is shown on the NEXT hook call for the same file.
+ * It reads the one store above (a second store would be a second writer of the same fact), so it has to be exact
+ * about what counts: this file, this environment, adjudicated, fresh, and not already shown.
+ */
+describe('pickup of a deferred verdict (unseenVerdictsFor)', () => {
+  const OTHER_HASH = contentHashOf('a different change');
+
+  it('returns the fresh adjudicated verdict for the same file, whatever the content', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict(), T0);
+
+    // The asking change is not part of the key: the next edit differs from the one that was judged.
+    const hits = unseenVerdictsFor(cwd, ENV, FILE, T0 + 1_000);
+
+    expect(hits.map(v => v.contentHash)).toEqual([HASH]);
+    expect(hits[0]?.conflicts[0]?.title).toBe('Use Postgres for persistence');
+  });
+
+  it('returns nothing for another file', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict(), T0);
+
+    expect(unseenVerdictsFor(cwd, ENV, 'docs/scratch.md', T0 + 1_000)).toEqual([]);
+  });
+
+  it('returns nothing across environments', () => {
+    const cwd = freshCwd();
+    track(cwd, 'prod');
+    track(cwd, 'local');
+    recordVerdict(cwd, 'prod', verdict(), T0);
+
+    expect(unseenVerdictsFor(cwd, 'local', FILE, T0 + 1_000)).toEqual([]);
+    expect(unseenVerdictsFor(cwd, 'prod', FILE, T0 + 1_000)).toHaveLength(1); // positive control: the row is there
+  });
+
+  it('returns nothing once the verdict is past its lifetime, and still returns it just inside it', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict(), T0);
+
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + VERDICT_TTL_MS)).toHaveLength(1);
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + VERDICT_TTL_MS + 1)).toEqual([]);
+  });
+
+  it('never returns a check that could not judge: an unadjudicated row says nothing about the change', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict({ adjudicated: false, conflicts: [] }), T0);
+
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 1_000)).toEqual([]);
+  });
+
+  it('returns a clean verdict too (no conflicts), so the hook can close the UNVERIFIED it printed', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict({ conflicts: [] }), T0);
+
+    const hits = unseenVerdictsFor(cwd, ENV, FILE, T0 + 1_000);
+
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.conflicts).toEqual([]);
+  });
+
+  it('returns the newest first', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict({ ts: T0 }), T0);
+    recordVerdict(cwd, ENV, verdict({ ts: T0 + 5_000, contentHash: OTHER_HASH }), T0 + 5_000);
+
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 6_000).map(v => v.contentHash)).toEqual([OTHER_HASH, HASH]);
+  });
+
+  it('a verdict marked picked up is not returned again - and is still there for the retry deny', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict(), T0);
+    recordVerdict(cwd, ENV, verdict({ contentHash: OTHER_HASH }), T0);
+
+    markVerdictsPickedUp(cwd, ENV, [HASH], T0 + 1_000);
+
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 2_000).map(v => v.contentHash)).toEqual([OTHER_HASH]);
+    // The pickup is advisory context only. It must not use up the verdict the --block-on-critical retry answers from.
+    expect(blockableVerdictFor(cwd, ENV, HASH, FILE, T0 + 2_000)?.conflicts).toHaveLength(1);
+  });
+
+  it('marking changes only the named verdicts', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict(), T0);
+    recordVerdict(cwd, ENV, verdict({ contentHash: OTHER_HASH }), T0);
+
+    markVerdictsPickedUp(cwd, ENV, [OTHER_HASH], T0 + 1_000);
+
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 2_000).map(v => v.contentHash)).toEqual([HASH]);
+  });
+
+  it('a verdict re-recorded for the same change is unseen again (a fresh judgement is new information)', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict(), T0);
+    markVerdictsPickedUp(cwd, ENV, [HASH], T0 + 1_000);
+    recordVerdict(cwd, ENV, verdict({ ts: T0 + 3_000 }), T0 + 3_000);
+
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 4_000)).toHaveLength(1);
+  });
+
+  it('a verdict recorded as already shown inline is never picked up', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict({ pickedUp: true }), T0);
+
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 1_000)).toEqual([]);
+  });
+
+  it('keeps pickedUp through the store file, as a boolean only', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict(), T0);
+    markVerdictsPickedUp(cwd, ENV, [HASH], T0 + 1_000);
+
+    expect((rawStore(cwd).verdicts?.[0] as { pickedUp?: unknown }).pickedUp).toBe(true);
+    // A hand-edited store with a non-boolean must read as "not shown", never as truthy.
+    const raw = rawStore(cwd);
+    (raw.verdicts?.[0] as { pickedUp?: unknown }).pickedUp = 'yes';
+    fs.writeFileSync(storeFileFor(cwd), JSON.stringify(raw));
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 2_000)).toHaveLength(1);
+  });
+
+  it('returns nothing, and does not throw, when there is no store at all', () => {
+    expect(unseenVerdictsFor(freshCwd(), ENV, FILE, T0)).toEqual([]);
+    expect(() => markVerdictsPickedUp(freshCwd(), ENV, [HASH], T0)).not.toThrow();
   });
 });
