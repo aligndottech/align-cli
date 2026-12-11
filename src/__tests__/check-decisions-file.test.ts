@@ -2,8 +2,8 @@
  * `align check --decisions-file <file>`: judge the diff against the decisions in a committed file
  * (DECISIONS.md, from `align up --out`), with the user's own provider key and no graph.
  *
- * The provider is the only fake: the file parser, the prompt, the shared v1 set classifier and its
- * deterministic resolver are all real. What these tests pin is the CI contract: exit 0 for a model-judged conflict (a question for the owner, not a refusal), exit 1 for a
+ * The provider is the only fake: the file parser, the rule judge's prompt and its parser (rule-judge.ts)
+ * are all real. What these tests pin is the CI contract: exit 0 for a model-judged conflict (a question for the owner, not a refusal), exit 1 for a
  * conflict, exit 2 for every way the check could not run, and never 0 for a check that did not look.
  */
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -55,12 +55,13 @@ const DECISIONS = renderDecisionsFile([
 const decisionsPath = join(dir, 'DECISIONS.md');
 writeFileSync(decisionsPath, DECISIONS);
 
-const PR_DIFF = 'diff --git a/db.ts b/db.ts\n+// switch the orders table to mongodb';
+const PR_DIFF = 'diff --git a/db.ts b/db.ts\n--- a/db.ts\n+++ b/db.ts\n@@ -1 +1,2 @@\n+// switch the orders table to mongodb';
 
-const verdict = (ref: number) => ({
-  relationships: { similar: [{ decision_ref: ref, type: 'incompatible', confidence: 0.95, evidence: { new_quote: 'switch the orders table to mongodb', existing_quote: 'Use PostgreSQL for all persistent data' }, replaced: 'new', reasons: ['The diff moves data to MongoDB, which the decision rules out.'] }] },
-});
-const clean = { relationships: { similar: [] } };
+// The rule judge must answer for EVERY decision: the other one is answered not_applicable.
+const violates = (ref: number) => ({ rule: ref, verdict: 'violates', line: '// switch the orders table to mongodb', confidence: 0.95, reason: 'The diff moves data to MongoDB, which the decision rules out.' });
+const notApplicable = (ref: number) => ({ rule: ref, verdict: 'not_applicable', reason: 'not touched' });
+const verdict = (ref: number) => ({ rules: [violates(ref), ...[1, 2].filter(n => n !== ref).map(notApplicable)] });
+const clean = { rules: [notApplicable(1), notApplicable(2)] };
 const answer = (body: unknown) => mockProvider.mockResolvedValue({ ok: true, text: JSON.stringify(body) });
 const promptOf = (): string => {
   const u = mockProvider.mock.calls[0]![1] as string | ((w: number) => string);
@@ -97,7 +98,6 @@ const json = (r: { stdout: string }) => JSON.parse(r.stdout.trim().split('\n')[0
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv('ALIGN_DETECTOR', 'v1');
   mockGetBaseDiff.mockResolvedValue(PR_DIFF);
   mockHasProvider.mockReturnValue(true);
   answer(clean);
@@ -133,7 +133,7 @@ describe('--decisions-file: a conflict', () => {
 });
 
 describe('--decisions-file: aligned', () => {
-  it('the provider finds no relationship -> exit 0 and status aligned', async () => {
+  it('the provider finds every decision not applicable -> exit 0 and status aligned', async () => {
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(0);
     expect(json(r)['status']).toBe('aligned');
@@ -175,12 +175,12 @@ describe('--decisions-file: never opens the graph', () => {
   });
 });
 
-// Reported against 0.96.0: an `incompatible` with no evidence failed the
+// Reported against 0.96.0: a conflict verdict with no evidence failed the
 // contract, was dropped, and the file check printed the same `aligned`, exit 0, as a judge that found nothing.
 describe('--decisions-file: a judge item the contract refuses is never a pass', () => {
-  const noEvidence = (ref: number) => ({ decision_ref: ref, type: 'incompatible', confidence: 0.95, replaced: null, reasons: ['The diff moves data to MongoDB.'] });
-  it('incompatible with no evidence -> exit 2, unknown, and the message counts the unverified item', async () => {
-    answer({ relationships: { similar: [noEvidence(1)] } });
+  const noEvidence = (ref: number) => ({ rule: ref, verdict: 'violates', confidence: 0.95, reason: 'The diff moves data to MongoDB.' });
+  it('a violation with no quoted changed line -> exit 2, unknown, and the message counts the unverified item', async () => {
+    answer({ rules: [noEvidence(1), notApplicable(2)] });
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(2);
     expect(json(r)).toMatchObject({ status: 'unknown', reason: 'classifier_unparseable' });
@@ -196,17 +196,34 @@ describe('--decisions-file: a judge item the contract refuses is never a pass', 
   });
 
   it('a readable verdict on decision 1 does not hide an unreadable one on decision 2 (exit 2)', async () => {
-    answer({ relationships: { similar: [verdict(1).relationships.similar[0], noEvidence(2)] } });
+    answer({ rules: [violates(1), noEvidence(2)] });
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(2);
     expect(String(json(r)['message'])).toContain('Could not verify 1 of the judge');
   });
 
   it('an entry naming a decision outside the file, beside a clean one, is exit 2 and counted', async () => {
-    answer({ relationships: { similar: [{ decision_ref: 1, type: 'relates', confidence: 0.6 }, verdict(9).relationships.similar[0]] } });
+    answer({ rules: [notApplicable(1), notApplicable(2), violates(9)] });
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(2);
     expect(String(json(r)['message'])).toContain('Could not verify 1 of the judge');
+  });
+});
+
+describe('--decisions-file: a decision the judge does not answer for is never a pass', () => {
+  it('an answer that leaves decision 2 out -> exit 2, unknown, counted', async () => {
+    answer({ rules: [notApplicable(1)] });
+    const r = await runCheck(ciArgs());
+    expect(r.exitCode).toBe(2);
+    expect(json(r)).toMatchObject({ status: 'unknown', reason: 'classifier_unparseable' });
+    expect(String(json(r)['message'])).toContain('Could not verify 1 of the judge');
+  });
+
+  it('a conflict on decision 1 does not hide decision 2 left out (exit 2)', async () => {
+    answer({ rules: [violates(1)] });
+    const r = await runCheck(ciArgs());
+    expect(r.exitCode).toBe(2);
+    expect(json(r)['status']).toBe('unknown');
   });
 });
 
@@ -235,7 +252,7 @@ describe('--decisions-file: fails closed (exit 2, never 0)', () => {
   });
 
   it('a non-empty answer in which no entry names a decision is unreadable (exit 2), not "aligned"', async () => {
-    answer({ relationships: { similar: [null] } });
+    answer({ rules: [null] });
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(2);
     expect(json(r)).toMatchObject({ status: 'unknown', reason: 'classifier_unparseable' });
@@ -297,7 +314,7 @@ describe('--decisions-file: content that does not fit the model window is never 
   });
 
   it('a window too small for the whole diff -> exit 2, status unknown, and the message says what did not fit', async () => {
-    answerCleanWithWindow(3_000);
+    answerCleanWithWindow(300);
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(2);
     expect(json(r)['status']).toBe('unknown');
