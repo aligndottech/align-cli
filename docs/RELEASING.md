@@ -79,10 +79,12 @@ receive, and promotion moves those same bytes - one dist-tag, one flag flip, no 
    `release-please` just cut - no action needed. It also reads that E2E run's jobs and
    refuses unless each macOS and Windows leg of the `platforms` job ran exactly once and
    concluded `success` (`scripts/check-release-platforms.sh`): a skipped job leaves the run
-   green, so the run's conclusion alone is not enough. A tag cut before the `platforms` job
-   existed fails this with `MISSING`: dispatch `e2e-release.yml` from main with that tag (a
-   dispatch runs main's workflow file, which has the `platforms` job, against the tag's code),
-   then promote it by hand. It is scoped to that specific trigger
+   green, so the run's conclusion alone is not enough. The `platforms` job runs only on the
+   `release` event, because a called workflow tests the caller's commit and a manual E2E
+   dispatch runs on the dispatched ref, not the tag. So a flaky leg is retried with "Re-run
+   failed jobs" on the release-triggered E2E run (same event, same commit), and promotion then
+   fires as usual. A tag cut before the `platforms` job existed, or one only tested by a manual
+   dispatch, fails this check with `MISSING`; promoting it needs `force=true`, break-glass only. It is scoped to that specific trigger
    (the E2E run's own upstream event must be `release`, not a manual re-run), so re-testing
    an older tag by hand for debugging never auto-promotes it over a newer one already live;
    a second, independent check in the workflow also refuses to move `latest` backwards.

@@ -26,15 +26,15 @@ on:
   # release_gate: true, and promote-release.yml refuses a release whose run lacks a green
   # macOS and Windows leg (scripts/check-release-platforms.sh). Only the plan, cross-platform
   # and install-smoke jobs run on this path.
+  #
+  # No ref input on purpose: a called workflow checks out the caller's commit, which for a
+  # `release` event is the tagged commit. Taking a ref from an input would let a caller point a
+  # job that saves the shared model cache at arbitrary code (CodeQL cache-poisoning).
   workflow_call:
     inputs:
       release_gate:
         type: boolean
         default: false
-      ref:
-        description: 'The commit to test (the release tag)'
-        type: string
-        default: ''
 
 # onnxruntime-node (a dev dependency, via @huggingface/transformers) downloads its CUDA binaries
 # from a Microsoft host during `npm ci`, on Linux x64 only. Nothing here uses CUDA - the CPU
@@ -42,6 +42,10 @@ on:
 # that host failed install-smoke (ubuntu, 22) on main with no code change. Skip the download.
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
+
+# Read-only by default. A job that needs more says so itself (plan reads pull requests).
+permissions:
+  contents: read
 
 jobs:
   # Decides which macOS and Windows legs cross-platform and install-smoke get on this run. The
@@ -249,9 +253,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          # Empty except on the release gate, where it is the release tag.
-          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -629,9 +630,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          # Empty except on the release gate, where it is the release tag.
-          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v4
         with:

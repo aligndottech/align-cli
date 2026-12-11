@@ -40,8 +40,13 @@ jobs:
   # promote-release.yml requires every one of those legs to be green in this run
   # (scripts/check-release-platforms.sh) - a skipped leg leaves the run green, so the run's
   # conclusion alone is not the gate.
+  #
+  # The `release` event only. A called workflow checks out the caller's commit, which here is the
+  # tagged commit. A manual dispatch runs on whatever ref it was dispatched from, not the tag, so
+  # it gets no platforms job, and promoting from such a run fails the check (MISSING). To retry a
+  # failed leg, use "Re-run failed jobs" on the release-triggered run: it keeps the event and SHA.
   platforms:
-    if: startsWith(github.event.release.tag_name || inputs.tag, 'cli-v')
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'cli-v')
     # A called workflow gets no more than this. ci.yml's plan job declares pull-requests: read.
     permissions:
       contents: read
@@ -49,7 +54,6 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       release_gate: true
-      ref: ${{ github.event.release.tag_name || inputs.tag }}
 
   binary-e2e:
     # Only the cli-v* releases release-please cuts. ort-runtime.yml publishes the embedding runtime
