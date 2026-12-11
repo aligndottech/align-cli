@@ -3,62 +3,30 @@
  *
  * WHY THIS DOES NOT SEED A THROWAWAY LOCAL GRAPH AND RUN THE NORMAL LOCAL CHECK. That path first embeds
  * the diff and every decision with an on-device model that is downloaded from huggingface.co on first use,
- * so a fresh CI runner would make a second network call besides the provider's, and it retrieves by
- * similarity, so a decision the retrieval misses is never judged. The file is already the short list
- * (`align up` caps it), so every decision goes to the judge. What is reused is the part that judges:
- * `classifyCandidates`, the same detector, prompt, parser and resolver the local check runs, so the
- * verdicts mean what they mean in `align check` against a local graph.
+ * so a fresh CI runner would make a second network call besides the provider's. The file is already the
+ * short list (`align up` caps it), so every decision goes to the judge.
  *
- * The mapping from verdicts to a result below mirrors the end of `checkAlignment` in
- * local-gateway-client.ts: a conflicts_with, contradicts or supersedes verdict is a conflict, a conflict
- * found still wins over a candidate that could not be judged, and anything that could not be judged and
- * found no conflict is `unknown`, never `aligned`.
+ * The judge is the rule judge (rule-judge.ts), the same one the local graph check asks about written
+ * rules: one question per decision ("does this change break it?"), a few decisions per call, a quoted
+ * changed line required for every "violates". It replaced the relationship detector here, which compared
+ * the diff to each decision as if both were decisions and missed a rule about WHERE something is done.
+ *
+ * The mapping to a result mirrors the end of `checkAlignment` in local-gateway-client.ts: a violation is
+ * a conflict (a model's verdict, so a question for the owner), a conflict found still wins over a
+ * decision that could not be judged, and anything that could not be judged and found no conflict is
+ * `unknown`, never `aligned`.
  */
 import { conflictSeverity, statusForConflicts } from './conflict-severity.js';
 import type { AlignmentResult } from './gateway-client.js';
 import type { FileDecision } from './decisions-file.js';
-import { callChatDetailed, noProviderHintInline } from './local-llm.js';
-import { classifyCandidates } from './local-candidate-classify.js';
-import { classifyCandidateSet, ordinal, similarEntries } from './local-set-classifier.js';
+import { noProviderHintInline } from './local-llm.js';
+import { judgeRules } from './rule-judge.js';
 
 export interface FileJudgeDeps {
-  classify?: typeof classifyCandidates;
+  judge?: typeof judgeRules;
+  /** Told after each judge call how many of the decisions have been judged. */
+  onProgress?: (done: number, total: number) => void;
 }
-
-/**
- * The shared set classifier reads a non-empty `similar` array in which no entry names one of the
- * candidates (`[null]`, a ref outside the list) as "judged, nothing related", and the caller then reads
- * that as aligned. Here that is an unreadable answer: nothing was judged. An EMPTY array stays a valid
- * "no conflict" answer.
- */
-type SetClassifier = NonNullable<Parameters<typeof classifyCandidates>[3]>['set'];
-
-/**
- * The prompt builder shares what is left of the model's window between the diff and every decision summary, and cuts
- * each to its share - to nothing when the window is small. A "no conflict" answer about text the model never saw is
- * not a pass, so the prompt that was actually built is checked for the whole diff and every whole summary.
- */
-const makeSetClassifier = (onCut: () => void): SetClassifier => async (subject, candidates) => {
-  let text: string | undefined;
-  const whole = [subject.summary, ...candidates.map((c) => c.summary)];
-  const result = await classifyCandidateSet(subject, candidates, async (system, user, opts) => {
-    const seen = typeof user === 'function'
-      ? (windowTokens: number) => {
-          const built = user(windowTokens);
-          if (whole.some((t) => !built.includes(t))) onCut();
-          return built;
-        }
-      : user;
-    if (typeof user === 'string' && whole.some((t) => !user.includes(t))) onCut();
-    const r = await callChatDetailed(system, seen, opts);
-    if (r.ok) text = r.text;
-    return r;
-  });
-  const entries = result.ok && text !== undefined ? similarEntries(text) : null;
-  const judged = (e: unknown): boolean => typeof e === 'object' && e !== null && ordinal((e as Record<string, unknown>)['decision_ref'], candidates.length) !== null;
-  if (entries && entries.length > 0 && !entries.some(judged)) return { ok: false, reason: 'classifier_unparseable' };
-  return result;
-};
 
 export async function judgeAgainstDecisionsFile(
   diff: string,
@@ -66,45 +34,27 @@ export async function judgeAgainstDecisionsFile(
   opts: { title?: string; file: string },
   deps: FileJudgeDeps = {},
 ): Promise<AlignmentResult> {
-  const candidates = decisions.map((d, i) => ({
-    id: `${opts.file}#${i + 1}`,
+  const candidates = decisions.map((d, i) => ({ id: `${opts.file}#${i + 1}`, title: d.title, summary: d.why ? `${d.title}\n${d.why}` : d.title }));
+  const judged = await (deps.judge ?? judgeRules)(diff, opts.title ?? 'Proposed change', decisions.map(d => ({ title: d.title, text: d.why ?? '' })), { onProgress: deps.onProgress });
+  const typed = candidates.map((c, i) => ({ c, d: decisions[i]!, v: judged.verdicts[i] ?? { kind: 'missing' as const } }));
+  // Not a retrieval score: every decision in the file is judged.
+  const relevant_decisions = typed.map(({ c, d }) => ({ id: c.id, title: c.title, summary: c.summary, similarity: 1, ...(d.url ? { url: d.url } : {}) }));
+
+  const conflicts = typed.flatMap(({ c, d, v }) => v.kind !== 'violates' ? [] : [{
+    decision_id: c.id,
     title: d.title,
-    summary: d.why ? `${d.title}\n${d.why}` : d.title,
-    // Not a retrieval score: every decision in the file is judged. 1 says "judge this one" and
-    // is never read back, since a verdict carries its own confidence.
-    similarity: 1,
-    platform: 'docs',
-    decidedAt: null,
-    status: null,
-  }));
-  const subject = { title: opts.title ?? 'Proposed change', summary: diff, decidedAt: null, platform: 'cli' };
-  let cut = false;
-  const { outcomes, unattributed = 0 } = await (deps.classify ?? classifyCandidates)(subject, candidates, 'candidate-first', { set: makeSetClassifier(() => { cut = true; }) });
-
-  const typed = candidates.map((c, i) => {
-    const outcome = outcomes[i];
-    const rel = outcome?.ok ? outcome.relationship : null;
-    return { c, d: decisions[i]!, rel, outcome };
-  });
-  const relevant_decisions = typed.map(({ c, d }) => ({ id: c.id, title: c.title, summary: c.summary, similarity: c.similarity, ...(d.url ? { url: d.url } : {}) }));
-
-  const conflicts = typed
-    .filter(({ rel }) => rel && (rel.type === 'conflicts_with' || rel.type === 'contradicts' || rel.type === 'supersedes'))
-    .map(({ c, d, rel }) => ({
-      decision_id: c.id,
-      title: d.title,
-      ...(d.why ? { summary: d.why } : {}),
-      ...(d.url ? { url: d.url } : {}),
-      reason: rel!.type === 'supersedes'
-        ? `Reverses a recorded decision: ${rel!.reason ?? 'this change replaces it'}`
-        : rel!.reason ?? `Conflicts with a decision in ${opts.file}`,
-      severity: conflictSeverity(rel!.confidence, { decisionText: c.summary, changeText: diff, evidence: rel!.evidence }),
-      basis: 'model' as const, // a model's verdict: a question for the owner, never a refusal
-    }));
-  const confidence = Math.max(0, ...typed.map(({ rel }) => rel?.confidence ?? 0));
-  const failed = typed.find(({ outcome }) => outcome?.ok !== true && !outcome?.discarded);
-  // Answer items the judge gave and the contract refused, or that named no decision. Same rule as checkAlignment.
-  const unverified = typed.filter(({ outcome }) => outcome?.ok === false && outcome.discarded).length + unattributed;
+    ...(d.why ? { summary: d.why } : {}),
+    ...(d.url ? { url: d.url } : {}),
+    reason: `${v.reason ?? `Breaks a decision in ${opts.file}`} (changed line: ${v.line})`,
+    severity: conflictSeverity(v.confidence, { decisionText: c.summary, changeText: diff }),
+    basis: 'model' as const, // a model's verdict: a question for the owner, never a refusal
+  }]);
+  const confidence = Math.max(0, ...typed.map(({ v }) => v.kind === 'violates' ? v.confidence : 0));
+  const cut = typed.some(({ v }) => v.kind === 'cut');
+  const noChange = typed.some(({ v }) => v.kind === 'no_change');
+  const failed = typed.find(({ v }) => v.kind === 'failed');
+  // Answer items the judge gave and the program could not use, rules it did not answer for, or entries naming no rule.
+  const unverified = typed.filter(({ v }) => v.kind === 'discarded' || v.kind === 'missing').length + judged.unattributed;
 
   // A question does not refuse, so it must not hide a decision that was cut, not classified or set aside:
   // that check is incomplete, and falls through to `unknown` below.
@@ -115,6 +65,17 @@ export async function judgeAgainstDecisionsFile(
       relevant_decisions,
       conflicts,
       message: `This change may conflict with ${conflicts.length} decision(s) in ${opts.file}. A model's verdict is a question for the owner, not a refusal.`,
+    };
+  }
+
+  if (noChange) {
+    return {
+      status: 'unknown',
+      reason: 'classifier_error',
+      confidence: 0,
+      relevant_decisions,
+      conflicts: [],
+      message: `Could not check this change against the ${decisions.length} decision(s) in ${opts.file}: the diff has no added or removed line Align could read, so nothing was asked. This is NOT a pass.`,
     };
   }
 
@@ -130,9 +91,8 @@ export async function judgeAgainstDecisionsFile(
   }
 
   if (failed) {
-    const o = failed.outcome;
-    const reason = o && !o.ok ? o.reason : 'classifier_error';
-    const failure = o && !o.ok ? o.failure : undefined;
+    const reason = failed.v.kind === 'failed' ? failed.v.reason : 'classifier_error';
+    const failure = failed.v.kind === 'failed' ? failed.v.failure : undefined;
     const hint = reason === 'no_llm_key'
       ? noProviderHintInline('the decisions in the file can be checked')
       : failure?.kind === 'provider_stopped'
@@ -156,7 +116,7 @@ export async function judgeAgainstDecisionsFile(
       relevant_decisions,
       conflicts: [],
       message: `Could not verify ${unverified} of the judge's answer item(s) about the ${decisions.length} decision(s) in ${opts.file}: ` +
-        `it gave a verdict Align could not read (such as a conflict without its evidence quotes), so the item was set aside, not counted as "no conflict".${
+        `it gave a verdict Align could not read (such as a violation without a quoted changed line) or no answer at all, so the item was set aside, not counted as "no conflict".${
           conflicts.length ? ` It also flagged ${conflicts.length} decision(s).` : ''} This is NOT a pass.`,
     };
   }

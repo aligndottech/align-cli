@@ -182,9 +182,10 @@ describe('conflictSeverity', () => {
 });
 
 describe('judgeAgainstDecisionsFile uses the same rule', () => {
-  const run = (confidence: number, why: string, evidence?: { new_quote: string; existing_quote: string }) =>
-    judgeAgainstDecisionsFile(CHANGE, [{ title: 'A rule', why }], { file: 'DECISIONS.md' }, {
-      classify: async () => ({ version: 'v1', outcomes: [{ ok: true, relationship: { type: 'conflicts_with', confidence, reason: 'likely relates to the audit findings, potentially undermining them', ...(evidence ? { evidence } : {}) } }] }),
+  const violation = (confidence: number) => ({ kind: 'violates' as const, line: 'MAX_REVIEW_DAYS = 3650', confidence, reason: 'likely relates to the audit findings, potentially undermining them' });
+  const run = (confidence: number, why: string) =>
+    judgeAgainstDecisionsFile(CHANGE, [{ kind: 'rule', title: 'A rule', why }], { file: 'DECISIONS.md' }, {
+      judge: async () => ({ verdicts: [violation(confidence)], unattributed: 0, calls: 1, promptChars: 0 }),
     });
   it('a hedged 0.9 conflict on an ungrounded rule is a warning, and still a conflict', async () => {
     const r = await run(0.9, UNRELATED);
@@ -197,11 +198,8 @@ describe('judgeAgainstDecisionsFile uses the same rule', () => {
   // A model's question does not refuse, so it must not hide a decision that was never checked:
   // `align check --ci` would exit 0 over it. One decision conflicts, the other fails: `unknown`.
   it('a model question beside a decision that failed classification is unknown, not question', async () => {
-    const r = await judgeAgainstDecisionsFile(CHANGE, [{ title: 'A rule', why: UNRELATED }, { title: 'Another rule', why: UNRELATED }], { file: 'DECISIONS.md' }, {
-      classify: async () => ({ version: 'v1', outcomes: [
-        { ok: true, relationship: { type: 'conflicts_with', confidence: 0.9, reason: 'opposes it' } },
-        { ok: false, reason: 'classifier_error' },
-      ] }),
+    const r = await judgeAgainstDecisionsFile(CHANGE, [{ kind: 'rule', title: 'A rule', why: UNRELATED }, { kind: 'rule', title: 'Another rule', why: UNRELATED }], { file: 'DECISIONS.md' }, {
+      judge: async () => ({ verdicts: [violation(0.9), { kind: 'failed', reason: 'classifier_error' }], unattributed: 0, calls: 1, promptChars: 0 }),
     });
     expect(r.status).toBe('unknown');
     expect(r.relevant_decisions!.map(d => d.title)).toEqual(['A rule', 'Another rule']);

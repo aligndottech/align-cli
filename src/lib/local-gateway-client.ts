@@ -27,6 +27,10 @@ import { noteRedacted } from './redaction-notice.js';
 import { LOCAL_CONFLICTS_NOTE } from './local-conflicts-note.js';
 import { maxScorePerDecision } from './edit-intent-line.js';
 import { changedLinesOf } from './diff-changed-lines.js';
+import { pickRules } from './check-rules.js';
+import { docStanding } from './doc-status.js';
+import { changedLineTexts } from './rule-subject.js';
+import { judgeRules, type RuleVerdict } from './rule-judge.js';
 
 /** How many of the five places an adjudicated check gives to the best rows for the changed lines alone. */
 const CHANGED_LINES_PLACES = 2;
@@ -68,7 +72,7 @@ export { CAPTURE_CLASSIFY_TOP_K } from './local-ingest.js';
 /** Writers found with blame that join the judge's candidates; the search candidates (up to 5) are on top of these. */
 const MAX_BLAME_CANDIDATES = 4;
 
-type CheckOpts = { depth?: CheckDepth; title?: string; intent?: string };
+type CheckOpts = { depth?: CheckDepth; title?: string; intent?: string; onProgress?: (done: number, total: number) => void };
 
 export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: string; matrixMaxRows?: number; judgeId?: string; scopeConfig?: Pick<ReturnType<typeof createConfigStore>, 'getConnectorScope'> } = {}) {
   const db = createLocalDb(dbPath);
@@ -981,6 +985,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const window = 5 + hidden.size;
       const topK = opts.depth === 'related' || asksChanged ? Number.MAX_SAFE_INTEGER : window;
       let found = rankBySimilarity(embedding, inScope(), topK, threshold);
+      let changedEmbedding: Float32Array | undefined;
       if (asksChanged) {
         // The whole diff is mostly the file's name and the lines around the change, so it sits next to every commit that
         // touched the file: on a real repo a decision stating the rule the edit reverses ranked 40th of 66 by the diff and
@@ -988,7 +993,8 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
         // looser question than the diff, so no more than two) take the last places of the five, and the rest keep the
         // dense order and scores they had. A question that adds nothing new leaves the five exactly as they were, and
         // the cut stays five, so the provider calls do not grow.
-        const second = rankBySimilarity(await getEmbedding(changed), inScope(), topK, threshold);
+        changedEmbedding = await getEmbedding(changed);
+        const second = rankBySimilarity(changedEmbedding, inScope(), topK, threshold);
         const seen = new Set(found.filter(r => !hidden.has(r.decisionId)).slice(0, 5).map(r => r.decisionId));
         const extras = second.filter(r => !hidden.has(r.decisionId)).slice(0, CHANGED_LINES_PLACES).filter(r => !seen.has(r.decisionId));
         if (extras.length) {
@@ -1043,12 +1049,28 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const searchScore = new Map(searched.map(c => [c.id, c.score]));
       const blamedIds = new Set(blamed.map(b => b.row.id));
       type Found = typeof searched[number] & { via: BlameVia | 'search' };
-      const candidates: Found[] = [
+      const allCandidates: Found[] = [
         ...blamed.map((b): Found => ({ ...b.row, score: searchScore.get(b.row.id) ?? 0, via: b.via })),
         ...searched.filter(c => !blamedIds.has(c.id)).map((c): Found => ({ ...c, via: 'search' })),
       ];
+      // The written rules (ADRs, rules-file sections) this change could break, found by the names they share with
+      // its paths and changed lines (check-rules.ts): similarity alone left every rule-breaking change in the recall
+      // fixture under the floor. Judged by the rule judge (rule-judge.ts), so they leave the relationship judge's set.
+      // Only for a diff: the edit gate sends a file's proposed text, which has no changed lines for the judge to quote.
+      const rulePick = opts.depth === 'related' || !changedLineTexts(diff).length ? { picked: [], overflow: 0, weak: 0 } : (() => {
+        const vectors = new Map(inScope().map(e => [e.decisionId, e.embedding]));
+        const dense = (r: { id: string }) => {
+          const v = vectors.get(r.id);
+          return v ? Math.max(cosineSimilarity(embedding, v), changedEmbedding ? cosineSimilarity(changedEmbedding, v) : -1) : 0;
+        };
+        // A rejected, retired or draft document governs nothing (doc-status.ts), the same rule `align up` applies to the file.
+        const rules = db.listDecisions({ ...dbFilter, platform: 'docs' }).filter(r => !hidden.has(r.id) && !db.isSuperseded(r.id) && docStanding(r.platform, r.summary) === 'standing');
+        return pickRules(diff, rules, dense);
+      })();
+      const ruleIds = new Set(rulePick.picked.map(p => p.rule.id));
+      const candidates = allCandidates.filter(c => !ruleIds.has(c.id));
 
-      if (!candidates.length) {
+      if (!candidates.length && !rulePick.picked.length) {
         return emptyCheck(retrieved);
       }
 
@@ -1121,11 +1143,37 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // same fact, at a number unrelated to any window. Send the diff uncut.
       const subject = { title: opts.title ?? 'Proposed change', summary: diff, decidedAt: null, platform: 'cli' };
       // ALIGN_DETECTOR (local-candidate-classify.ts): v0 types each candidate in turn, v1 types the set in one call.
-      const { outcomes, cuts, unattributed = 0 } = await classifyCandidates(subject, candidates.map(c => ({
+      const ruleJudged = await judgeRules(diff, subject.title, rulePick.picked.map(p => ({ title: p.rule.title, text: p.text })), { onProgress: opts.onProgress });
+      const { outcomes, cuts, unattributed: setUnattributed = 0 } = await classifyCandidates(subject, candidates.map(c => ({
         id: c.id, title: c.title, summary: c.summary, similarity: c.score, platform: c.platform, decidedAt: c.decidedAt,
         status: db.isSuperseded(c.id) ? 'superseded' : null,
       })), 'candidate-first'); // the classifier asks how B relates to A: recorded decision A, proposed change B
+      const unattributed = setUnattributed + ruleJudged.unattributed;
       const typed = [];
+      for (const [i, p] of rulePick.picked.entries()) {
+        const v: RuleVerdict = ruleJudged.verdicts[i] ?? { kind: 'missing' };
+        const c = p.rule;
+        typed.push({
+          id: c.id,
+          title: c.title,
+          summary: c.summary,
+          url: c.sourceUrl ?? undefined,
+          provenance: provenanceOf(c),
+          dates: datesOf(c),
+          relationship: v.kind === 'violates' ? 'conflicts_with' : 'relates',
+          confidence: v.kind === 'violates' ? v.confidence : 0,
+          typed: v.kind === 'violates' || v.kind === 'complies' || v.kind === 'not_applicable',
+          found_by: p.by === 'words' ? 'rule-words' : 'rule-similarity',
+          failureReason: v.kind === 'failed' ? v.reason : undefined,
+          // Answered and unusable, not answered, or not read whole: the judge did not clear this rule.
+          discarded: v.kind === 'discarded' || v.kind === 'missing' || v.kind === 'cut' || v.kind === 'no_change',
+          failure: v.kind === 'failed' ? v.failure : undefined,
+          reason: v.kind === 'violates' ? `${v.reason ?? 'Breaks a written rule'} (changed line: ${v.line})` : v.kind === 'complies' || v.kind === 'not_applicable' ? v.reason : undefined,
+          evidence: undefined,
+          decisionText: `${c.title}\n${c.summary}`,
+          similarity: 0,
+        });
+      }
       for (const [i, c] of candidates.entries()) {
         const outcome = outcomes[i]!;
         const rel = outcome.ok ? outcome.relationship : null;
@@ -1185,7 +1233,13 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       const conflicts = reviewed.conflicts;
       // LM: say what a mark changed - a decision left out, a decision a person declared replaced.
       const cutNote = promptCutNote(cuts, candidates.map(c => c.title));
-      const allNotes = [...checkNotes(dbPath, judge, retrieved, relevant_decisions, reviewed, files), ...(cutNote ? [cutNote] : [])];
+      const rulesCut = ruleJudged.verdicts.filter(v => v.kind === 'cut').length;
+      const ruleNotes = [
+        ...(rulesCut ? [`${rulesCut} written rule(s) did not fit the model's window whole and were not judged.`] : []),
+        ...(rulePick.overflow ? [`${rulePick.overflow} more written rule(s) name what this change touches and were not judged (a check judges ${rulePick.picked.length}).`] : []),
+        ...(rulePick.weak ? [`${rulePick.weak} more written rule(s) share only one word with this change and were not judged.`] : []),
+      ];
+      const allNotes = [...checkNotes(dbPath, judge, retrieved, relevant_decisions, reviewed, files), ...(cutNote ? [cutNote] : []), ...ruleNotes];
       const notes = allNotes.length ? { notes: allNotes } : {};
 
       // A candidate we retrieved but could not classify is exactly the case
@@ -1204,7 +1258,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // A prompt the judge read only part of is incomplete too: a rule stated late may not have been seen.
       const truncated = cutNote !== null;
 
-      if (status && !(status === 'question' && (unclassified || truncated || unverified))) {
+      if (status && !(status === 'question' && (unclassified || truncated || unverified || rulePick.overflow))) {
         return {
           status,
           confidence,
@@ -1270,6 +1324,20 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
           ...notes,
           message: `A model flagged ${conflicts.length} decision(s), but it read only part of the text, so this change was not fully checked. ` +
             `This is NOT a pass: treat it as unchecked and review these decisions before proceeding. ${cutNote}`,
+        };
+      }
+
+      if (rulePick.overflow) {
+        return {
+          status: 'unknown',
+          reason: 'rules_not_checked',
+          confidence: 0,
+          relevant_decisions,
+          conflicts: [],
+          ...notes,
+          message: `${rulePick.overflow} more written rule(s) name what this change touches than one check judges, so they were not judged.${
+            conflicts.length ? ` A model also flagged ${conflicts.length} decision(s).` : ''} ` +
+            'This is NOT a pass: split the change, or check it against those rules with --decisions-file.',
         };
       }
 

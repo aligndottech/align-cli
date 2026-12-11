@@ -343,11 +343,14 @@ export function registerCheckCommand(program: Command): void {
           }
         }
       }
+      // A visible count while the judge works ("2/5 rules"): a local model can take minutes, and a silent spinner reads as hung.
+      const progress: { show?: (done: number, total: number) => void } = {};
+      const onProgress = (done: number, total: number) => progress.show?.(done, total);
       const judgeDecisions = async (): Promise<AlignmentResult> => {
         if (fileDecisions) {
-          return (await import('../lib/decisions-file-check.js')).judgeAgainstDecisionsFile(diff, fileDecisions, { title: opts.title, file: opts.decisionsFile! });
+          return (await import('../lib/decisions-file-check.js')).judgeAgainstDecisionsFile(diff, fileDecisions, { title: opts.title, file: opts.decisionsFile! }, { onProgress });
         }
-        const call = () => client.checkAlignment(diff, branch, checkOpts);
+        const call = () => client.checkAlignment(diff, branch, { ...checkOpts, onProgress });
         return violations.length === 0 ? call() : (await import('../lib/co-change-check.js')).judgeWithCoChange(call, violations);
       };
       // A secret shape in the added lines is a finding whatever retrieval surfaced, so it wraps every judge.
@@ -380,6 +383,7 @@ export function registerCheckCommand(program: Command): void {
       }
 
       const spinner = ora('Checking alignment...').start();
+      progress.show = (done, total) => { spinner.text = `Checking ${total} written rule${total === 1 ? '' : 's'} ... ${done}/${total}`; };
       try {
         const result = await judge();
         spinner.stop();

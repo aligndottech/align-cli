@@ -237,7 +237,9 @@ export type UnknownReason =
   | 'no_llm_key'
   | 'classifier_error'
   | 'classifier_unparseable'
-  | 'unvetted_local_model';
+  | 'unvetted_local_model'
+  /** Local check: more written rules named what the change touches than one check judges (check-rules.ts). */
+  | 'rules_not_checked';
 
 export interface AlignmentResult {
   /**
@@ -787,6 +789,8 @@ function buildHttpGatewayClient(env: EnvironmentConfig) {
          * afterwards cannot undo a verdict that already saw post-cutoff decisions.
          */
         createdBefore?: string;
+        /** Local check only: told after each judge call how many written rules have been judged. Never sent. */
+        onProgress?: (done: number, total: number) => void;
       } = {},
     ): Promise<AlignmentResult> {
       return request<AlignmentResult>('/alignment/check', {
