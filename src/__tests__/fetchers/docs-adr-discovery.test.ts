@@ -81,7 +81,7 @@ describe('fetchDocsItems - ADR directories found by name anywhere', () => {
     put('notes/decisions/README.md');
     const { items, report } = await fetchDocsItems({ limit: 100, cwd: repo });
     expect(items).toEqual([]);
-    expect(report.scopeNote).toBeUndefined();
+    expect(report.scopeNote).toMatch(/^no ADRs found/);
   });
 
   it('A4 one numbered file beside a README and a template is not enough', async () => {
@@ -176,7 +176,7 @@ describe('fetchDocsItems - ADR directories found by name anywhere', () => {
       }
       const { items, report } = await none();
       expect(items).toEqual([]);
-      expect(report.scopeNote).toBeUndefined();
+      expect(report.scopeNote).toMatch(/^no ADRs found/);
     });
 
     it('B3b one record plus one standup note is still not enough', async () => {

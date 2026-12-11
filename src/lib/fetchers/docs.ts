@@ -15,8 +15,10 @@ import {
   CHANGELOG_FILES, CONTRIBUTING_FILES, type DocKind, inferCoChangeRule, isRuleSection, isVersionedReleaseHeading, README_FILES, sectionBody,
 } from './docs-conventions.js';
 import {
-  ADR_MIN_RECORDS, discoverAdrDirs, gitignoreMatcherFromContent, hasRecordContent, isDiscoverableAdrDir, isRecordName, loadRootIgnore, reusedAdrNumbers,
+  ADR_MIN_RECORDS, discoverAdrDirs, type DiscoveredAdrDirs, gitignoreMatcherFromContent, hasRecordContent, isAdrNumberedRecord, isDiscoverableAdrDir,
+  isRecordName, loadRootIgnore, reusedAdrNumbers,
 } from './adr-dir-discovery.js';
+import { discoveryCuts } from './adr-discovery-report.js';
 import { createHash } from 'node:crypto';
 import { splitRuleList } from './docs-rule-list.js';
 import { entryDate, findDecisionLogFiles, isDecisionLogPath, readLogFile, splitDecisionLog } from './docs-decision-log.js';
@@ -104,7 +106,10 @@ function slugify(heading: string): string {
     .replace(/\s+/g, '-');
 }
 
-type AdrFile = { relPath: string; content: string; discoveredDir?: string; /** The folder the user named that this file was read from. */ named?: string };
+type AdrFile = {
+  relPath: string; content: string; discoveredDir?: string; /** The folder the user named that this file was read from. */ named?: string;
+  /** Matched a configured ADR pattern. */ configured?: boolean;
+};
 
 async function readAdrDirs(
   repoRoot: string,
@@ -114,6 +119,8 @@ async function readAdrDirs(
   unreadable: Set<string>,
   discovered = false,
   isIgnored: (rel: string, name: string) => boolean = () => false,
+  /** Folders that qualified through ADR-numbered file names: only those files are read from them. */
+  numberedOnly: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   for (const dir of dirs) {
     let entries;
@@ -128,6 +135,7 @@ async function readAdrDirs(
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
       if (!entry.isFile() || !/\.(mdx?|adoc|asciidoc)$/i.test(entry.name)) continue;
+      if (numberedOnly.has(dir) && !isAdrNumberedRecord(entry.name)) continue;
       const relPath = `${dir}/${entry.name}`;
       if (discovered && isIgnored(relPath, entry.name)) continue; // root .gitignore applies to discovered dirs only
       try {
@@ -148,8 +156,8 @@ interface AdrRead {
   discoveredDirs: string[];
   omittedDirs: string[];
   unreadable: number;
-  stoppedAtVisited?: number;
-  depthLimited: boolean;
+  /** Everything discovery reported, for the cut lines (adr-discovery-report.ts). */
+  discovery: DiscoveredAdrDirs;
   /** The folders the user named with --docs-path. */
   namedDirs: string[];
 }
@@ -199,7 +207,7 @@ async function topLevelOf(cwd: string): Promise<string> {
   return cwd;
 }
 
-async function readAdrFiles(repoRoot: string, extraDocsPaths: readonly string[] = []): Promise<AdrRead> {
+async function readAdrFiles(repoRoot: string, extraDocsPaths: readonly string[] = [], adrPatterns: readonly string[] = []): Promise<AdrRead> {
   const candidates: AdrFile[] = [];
   const found: AdrFile[] = [];
   const unreadable = new Set<string>();
@@ -218,8 +226,20 @@ async function readAdrFiles(repoRoot: string, extraDocsPaths: readonly string[] 
   namedFiles.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
   await readAdrDirs(repoRoot, ADR_DIR_CANDIDATES, seen, candidates, unreadable);
   // Then any ADR-named directory elsewhere in the tree. `seen` keeps a dir from being read twice.
-  const disc = await discoverAdrDirs(repoRoot, seen, unreadable);
-  await readAdrDirs(repoRoot, disc.dirs, seen, found, unreadable, true, await loadRootIgnore(repoRoot));
+  const disc = await discoverAdrDirs(repoRoot, seen, unreadable, adrPatterns);
+  await readAdrDirs(repoRoot, disc.dirs, seen, found, unreadable, true, await loadRootIgnore(repoRoot), new Set(disc.numberedOnly));
+  // Files matching a configured pattern are records as they stand, like a --docs-path folder's, unless already read.
+  const already = new Set([...namedFiles, ...candidates, ...found].map((f) => f.relPath));
+  for (const relPath of disc.configuredFiles) {
+    if (already.has(relPath)) continue;
+    try {
+      const content = await readFile(path.join(repoRoot, relPath), 'utf8');
+      if (!isGeneratedDecisionsFile(content)) found.push({ relPath, content, configured: true });
+    } catch (err) {
+      // Tracked but deleted from the working tree: nothing on disk was skipped.
+      if ((err as { code?: string }).code !== 'ENOENT') unreadable.add(relPath);
+    }
+  }
   // readdir order is not guaranteed sorted or stable across platforms, and it decides which
   // ADRs survive `limit` when there are more than it allows - sort so that choice is the same
   // on every run. Candidates keep their own order and always come before discovered files, so
@@ -230,11 +250,13 @@ async function readAdrFiles(repoRoot: string, extraDocsPaths: readonly string[] 
     discoveredDirs: disc.dirs,
     omittedDirs: disc.omitted,
     unreadable: unreadable.size,
-    ...(disc.stoppedAtVisited !== undefined ? { stoppedAtVisited: disc.stoppedAtVisited } : {}),
-    depthLimited: disc.depthLimited,
+    discovery: disc,
     namedDirs: named,
   };
 }
+
+const NO_ADRS_NOTE = 'no ADRs found: no usual ADR folder (docs/adr, adr, docs/decisions ...), no folder named adr, decisions or '
+  + 'decision-records holding records, and no ADR-0001 style file names';
 
 /** The scope note, built from what the import actually did: only discovered dirs that
  *  contributed items after the limit slice are named as read. */
@@ -255,9 +277,11 @@ function adrScopeNote(read: AdrRead, kept: readonly AdrFile[]): string | undefin
     parts.push(`${read.omittedDirs.length} ADR directories found by name not read, cap ${read.discoveredDirs.length}: ${read.omittedDirs.join(', ')}`);
   }
   if (cut.length > 0) parts.push(`found by name but cut by the limit: ${cut.join(', ')}`);
+  const configured = kept.filter((f) => f.configured).length;
+  if (configured > 0) parts.push(`${configured} file${configured === 1 ? '' : 's'} from your configured ADR patterns`);
   if (read.unreadable > 0) parts.push(`${read.unreadable} unreadable ADR file${read.unreadable === 1 ? '' : 's'} skipped`);
-  if (read.stoppedAtVisited !== undefined) parts.push(`scan stopped at ${read.stoppedAtVisited} dirs`);
-  if (read.depthLimited) parts.push('deeper than 6 levels not scanned');
+  parts.push(...discoveryCuts(read.discovery));
+  if (read.files.length === 0 && parts.length === 0) parts.push(NO_ADRS_NOTE);
   return parts.length > 0 ? parts.join('; ') : undefined;
 }
 
@@ -555,7 +579,13 @@ async function readDecisionLogItems(repoRoot: string, remoteUrl: string | null, 
   return items;
 }
 
-async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths?: readonly string[] }): Promise<{
+type DocsReadOpts = {
+  limit: number; cwd?: string; extraDocsPaths?: readonly string[];
+  /** Extra glob pathspecs (`align config adr-patterns`) whose doc files are read as ADRs. They need a git repo. */
+  adrPatterns?: readonly string[];
+};
+
+async function readDocsItems(opts: DocsReadOpts): Promise<{
   items: DocsItem[];
   /** Every ADR file and every headed section seen, kept or dropped. */
   scanned: number;
@@ -570,13 +600,15 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
   warnings: string[];
   /** Rules past a section's cap, by section. */
   droppedRules: Array<{ section: string; count: number }>;
+  /** One line per ADR discovery cut (a stopped walk, a depth limit, a folder cap, a skipped name). Empty when nothing was cut. */
+  adrCuts: string[];
 }> {
   const repoRoot = opts.cwd ?? process.cwd();
   const gitOpts = opts.cwd ? { cwd: opts.cwd } : undefined;
   const [remoteUrl, branch, adrRead] = await Promise.all([
     getRemoteUrl(gitOpts),
     getCurrentBranch(gitOpts).catch(() => 'main'),
-    readAdrFiles(repoRoot, opts.extraDocsPaths),
+    readAdrFiles(repoRoot, opts.extraDocsPaths, opts.adrPatterns),
   ]);
   const localScope = repoWebBase(remoteUrl) ? null : await localBlobScope(gitOpts);
 
@@ -584,6 +616,11 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
   const keptAdrFiles = adrFiles.slice(0, opts.limit);
   const note = adrScopeNote(adrRead, keptAdrFiles);
   const discovery = note ? { discoveryNote: note } : {};
+  const adrCuts = [
+    ...discoveryCuts(adrRead.discovery),
+    ...(adrRead.omittedDirs.length > 0 ? [`${adrRead.omittedDirs.length} ADR directories past the cap of ${adrRead.discoveredDirs.length} not read: ${adrRead.omittedDirs.join(', ')}`] : []),
+    ...(adrRead.unreadable > 0 ? [`${adrRead.unreadable} unreadable ADR file${adrRead.unreadable === 1 ? '' : 's'} skipped`] : []),
+  ];
   const warnings = reusedAdrNumbers(adrFiles.map((f) => f.relPath));
   // Once per import: a shallow clone's history says nothing true about when an ADR was added.
   const useGit = !(await isShallowRepo(repoRoot));
@@ -595,7 +632,7 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
   const remaining = opts.limit - adrItems.length;
   // Capped even at exact equality: the agent-rules files were never opened BECAUSE the
   // limit was already full, so something may have been left out and nobody counted it.
-  if (remaining <= 0) return { items: adrItems, scanned: adrFiles.length, capped: true, droppedShort: 0, droppedNonRule: 0, droppedRules: [], ...discovery, warnings };
+  if (remaining <= 0) return { items: adrItems, scanned: adrFiles.length, capped: true, droppedShort: 0, droppedNonRule: 0, droppedRules: [], ...discovery, warnings, adrCuts };
 
   const { items: agentRulesItems, droppedShort, droppedRelease, droppedRules } = await readAgentRulesItems(repoRoot, remoteUrl, branch, localScope);
   const conventions = await readConventionItems(repoRoot, remoteUrl, branch, localScope);
@@ -612,6 +649,7 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
     ...discovery,
     droppedRules,
     warnings,
+    adrCuts,
   };
 }
 
@@ -625,10 +663,14 @@ async function readDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths
  * clause: the user got what they asked for, and how many more exist is unknown when the
  * ADRs alone fill the limit, so no count is invented for it.
  */
-export async function fetchDocsItems(opts: { limit: number; cwd?: string; extraDocsPaths?: readonly string[] }): Promise<CaptureFetchResult> {
-  const { items, scanned, capped, droppedShort, droppedNonRule, droppedRules, discoveryNote, warnings } = await readDocsItems(opts);
+export async function fetchDocsItems(opts: DocsReadOpts): Promise<CaptureFetchResult & {
+  /** Every cut that left something unread, one line each, for `--strict` to fail on. Empty when the read was whole. */
+  truncated: string[];
+}> {
+  const { items, scanned, capped, droppedShort, droppedNonRule, droppedRules, discoveryNote, warnings, adrCuts } = await readDocsItems(opts);
   return {
     items,
+    truncated: [...adrCuts, ...(capped ? [`the limit of ${opts.limit} items cut the read`] : [])],
     report: {
       scanned,
       ...(capped ? { requested: opts.limit } : {}),
@@ -730,11 +772,14 @@ export async function fetchDocsItemsAtCommit(opts: CommitDocsOpts): Promise<{ it
     return raw;
   };
 
-  // Cache whether a newly seen discoverable ADR directory qualifies at `ref` (>= ADR_MIN_RECORDS record files).
+  // Cache whether a newly seen discoverable ADR directory qualifies at `ref` (>= ADR_MIN_RECORDS record files). A folder
+  // that is not ADR-named qualifies through ADR-numbered records only, the same rule the import's discovery applies.
   const discoveredDirOk = new Map<string, boolean | 'error'>();
+  const numberedOnlyDir = (dir: string): boolean => !isDiscoverableAdrDir(dir, isIgnored);
   const qualifiesDiscoveredDir = async (dir: string): Promise<boolean | 'error'> => {
     if (discoveredDirOk.has(dir)) return discoveredDirOk.get(dir)!;
-    if (!isDiscoverableAdrDir(dir, isIgnored)) {
+    const numberedOnly = numberedOnlyDir(dir);
+    if (!isDiscoverableAdrDir(dir, isIgnored, numberedOnly)) {
       discoveredDirOk.set(dir, false);
       return false;
     }
@@ -748,7 +793,7 @@ export async function fetchDocsItemsAtCommit(opts: CommitDocsOpts): Promise<{ it
     for (const child of entries) {
       if (records >= ADR_MIN_RECORDS) break;
       const base = path.posix.basename(child);
-      if (!isRecordName(base) || isIgnored(child, base)) continue;
+      if (!(numberedOnly ? isAdrNumberedRecord(base) : isRecordName(base)) || isIgnored(child, base)) continue;
       const content = await readBlob(child);
       if (content === null) {
         discoveredDirOk.set(dir, 'error');
@@ -789,7 +834,7 @@ export async function fetchDocsItemsAtCommit(opts: CommitDocsOpts): Promise<{ it
     const dir = path.posix.dirname(relPath);
     const base = path.posix.basename(relPath);
     let asAdr = Boolean(opts.storedPaths?.has(relPath)) || (dir !== '.' && (Boolean(opts.extraDocsDirs?.has(dir)) || candidateDirSet.has(dir)));
-    if (!asAdr && dir !== '.' && !isIgnored(relPath, base)) {
+    if (!asAdr && dir !== '.' && !isIgnored(relPath, base) && (!numberedOnlyDir(dir) || isAdrNumberedRecord(base))) {
       const disc = await qualifiesDiscoveredDir(dir);
       if (disc === 'error') return { items: [], incomplete: true };
       asAdr = disc;

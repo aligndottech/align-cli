@@ -64,7 +64,7 @@ describe('SYNC_CEILINGS (was IMPORT_LIMITS; L3 made it the one table)', () => {
     expect(buildSources).toContain('limit: GIT_DEFAULT_LIMIT');
     // Both docs sites (the local value phase and cloud setup), and no literal anywhere in
     // the file - `toContain` alone is satisfied while the other site regresses.
-    expect(src.match(/fetchDocsItems\(\{ limit: SYNC_CEILINGS\.docs \}\)/g)).toHaveLength(2);
+    expect(src.match(/fetchDocsItems\(\{ limit: SYNC_CEILINGS\.docs, adrPatterns: config\.getAdrPatterns\(\) \}\)/g)).toHaveLength(2);
     expect(src.match(/limit: \d+/g) ?? []).toEqual([]);
     // Slack's look-back is the shared window now (`since`), not a second 90-day literal.
     expect(src).not.toMatch(/daysBack/);

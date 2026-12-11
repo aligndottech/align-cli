@@ -207,6 +207,8 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     autoClassify?: boolean;
     /** Print the one-line offer to turn a captured decision into tickets. Unset: on. */
     backlogOffer?: boolean;
+    /** Extra glob pathspecs whose doc files `align connect docs` reads as ADRs, in a git repo. Unset: none. */
+    adrPatterns?: string[];
     backgroundSyncNoticeShownAt?: string;
     reauthLineShownAt?: string;
     refusedWrites?: string[];
@@ -726,6 +728,15 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     },
     setBacklogOffer(on: boolean) {
       store.set('backlogOffer', on);
+    },
+    // `align config adr-patterns`: extra places `align connect docs` reads ADRs from, as git glob pathspecs.
+    getAdrPatterns(): string[] {
+      const v = store.get('adrPatterns');
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+    },
+    setAdrPatterns(patterns: readonly string[]) {
+      if (patterns.length === 0) store.delete('adrPatterns');
+      else store.set('adrPatterns', [...patterns]);
     },
     // L6: the one-time disclosure line before the first background refresh. Its presence is the "shown" flag.
     backgroundSyncNoticeShown(): boolean {

@@ -129,6 +129,8 @@ const makeDefaultConfig = () => ({
     getLlmPreference: mockGetLlmPreference,
     clearLlmPreference: mockClearLlmPreference,
     getAgent: mockGetAgent,
+    // The docs read takes the extra ADR patterns from the store (`align config adr-patterns`); none saved by default.
+    getAdrPatterns: () => [],
   });
 
 vi.mock('../lib/config.js', async (importOriginal) => ({
@@ -1574,6 +1576,7 @@ describe('align setup', () => {
           getProviderKey: mockGetProviderKey,
           setProviderKey: mockSetProviderKey,
           clearProviderKey: mockClearProviderKey,
+          getAdrPatterns: () => [],
         } as unknown as ReturnType<typeof createConfigStore>);
         vi.mocked(createConfigStore).mockImplementation(noLogin);
       }
@@ -2169,6 +2172,7 @@ describe('align setup', () => {
       getTelemetryConsent: vi.fn(() => state.consent),
       getTelemetryNoticeShownAt: () => undefined,
       setTelemetryConsent: vi.fn((v: 'granted' | 'declined') => { state.consent = v; }),
+      getAdrPatterns: () => [],
     });
 
     beforeEach(async () => {
