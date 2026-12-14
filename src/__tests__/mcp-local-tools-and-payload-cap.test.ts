@@ -473,5 +473,17 @@ describe('MCP tool payload bounding through createCallToolHandler', () => {
     expect(linksOut.links[0]!.summary).toMatch(/\.\.\. \[truncated \d+ chars\]$/);
     expect(linksOut.links[0]!.summary).not.toContain('link-row-77');
     expect(linksOut.links[0]!.from_decision.summary).toContain('decision_id "dec-from-1"');
+
+    const timelineOut = boundMcpResult('align_get_decision_timeline', {
+      id: 'dec-root-10',
+      events: [
+        { id: 'evt-row-1', summary: 'a'.repeat(3_000) },
+        { id: 'evt-row-2', decision_id: 'dec-pred-9', summary: 'b'.repeat(3_000) },
+      ],
+    }) as { events: Array<{ summary: string }> };
+    expect(timelineOut.events[0]!.summary).toContain('decision_id "dec-root-10"');
+    expect(timelineOut.events[0]!.summary).not.toContain('evt-row-1');
+    expect(timelineOut.events[1]!.summary).toContain('decision_id "dec-pred-9"');
+    expect(timelineOut.events[1]!.summary).not.toContain('evt-row-2');
   });
 });

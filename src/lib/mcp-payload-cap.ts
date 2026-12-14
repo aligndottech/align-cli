@@ -97,8 +97,15 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function explicitDecisionIdOf(record: Record<string, unknown>): string | undefined {
+  return typeof record['decision_id'] === 'string' && record['decision_id'].length > 0
+    ? record['decision_id']
+    : undefined;
+}
+
 function decisionIdOf(record: Record<string, unknown>, fallback?: string): string | undefined {
-  if (typeof record['decision_id'] === 'string' && record['decision_id'].length > 0) return record['decision_id'];
+  const explicit = explicitDecisionIdOf(record);
+  if (explicit !== undefined) return explicit;
   if (typeof record['id'] === 'string' && record['id'].length > 0) return record['id'];
   return fallback;
 }
@@ -109,7 +116,7 @@ function boundRecordSummary(
   opts: { nestedKeys?: readonly string[]; fallbackId?: string; skipSelfId?: boolean } = {},
 ): unknown {
   if (!isPlainRecord(value)) return value;
-  const id = opts.skipSelfId ? opts.fallbackId : decisionIdOf(value, opts.fallbackId);
+  const id = opts.skipSelfId ? (explicitDecisionIdOf(value) ?? opts.fallbackId) : decisionIdOf(value, opts.fallbackId);
   let copy: Record<string, unknown> | undefined;
 
   if (typeof value['summary'] === 'string' && value['summary'].length > maxChars) {
@@ -220,6 +227,7 @@ export function boundMcpResult(toolName: string, result: unknown): unknown {
       return boundFields(result, ['events', 'timeline', 'history'], MAX_LIST_SUMMARY_CHARS, {
         includeTopLevel: true,
         fallbackIdFromRoot: true,
+        skipSelfId: true,
       });
     default:
       return result;
