@@ -79,17 +79,25 @@ describe('the retrieval tools say which graph they search', () => {
     expect(local?.description).toBe(cloud?.description);
   });
 
-  it('keeps the tool set identical across modes, so only wording differs', () => {
+  it('omits mode-exclusive tools symmetrically: local hides cloud-only tools and cloud hides local-only tools', () => {
+    const localNames = toolSchemasFor(localEnv).map(t => t.name);
+    const cloudNames = toolSchemasFor(cloudEnv).map(t => t.name);
+    // Shared tool list keeps identical order once each mode's exclusive tools are excluded.
+    expect(localNames.filter(n => n !== 'align_mark' && n !== 'align_share' && n !== 'align_share_status')).toEqual(
+      cloudNames.filter(n => n !== 'align_get_decision_timeline'),
+    );
+    // Cloud-only: align_get_decision_timeline has no local implementation, so local mode does not offer it.
+    expect(localNames).not.toContain('align_get_decision_timeline');
+    expect(cloudNames).toContain('align_get_decision_timeline');
     // LM: align_mark records into the local graph, so a hosted server does not offer it.
-    expect(toolSchemasFor(localEnv).map(t => t.name).filter(n => n !== 'align_mark' && n !== 'align_share' && n !== 'align_share_status')).toEqual(toolSchemasFor(cloudEnv).map(t => t.name));
-    expect(toolSchemasFor(localEnv).map(t => t.name)).toContain('align_mark');
-    expect(toolSchemasFor(cloudEnv).map(t => t.name)).not.toContain('align_mark');
+    expect(localNames).toContain('align_mark');
+    expect(cloudNames).not.toContain('align_mark');
     // L9: align_share previews a share from the local graph, so a hosted server does not offer it either.
-    expect(toolSchemasFor(localEnv).map(t => t.name)).toContain('align_share');
-    expect(toolSchemasFor(cloudEnv).map(t => t.name)).not.toContain('align_share');
+    expect(localNames).toContain('align_share');
+    expect(cloudNames).not.toContain('align_share');
     // So is the tool that finishes it once the user approves in a browser.
-    expect(toolSchemasFor(localEnv).map(t => t.name)).toContain('align_share_status');
-    expect(toolSchemasFor(cloudEnv).map(t => t.name)).not.toContain('align_share_status');
+    expect(localNames).toContain('align_share_status');
+    expect(cloudNames).not.toContain('align_share_status');
   });
 });
 
