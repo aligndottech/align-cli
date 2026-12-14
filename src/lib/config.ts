@@ -613,6 +613,19 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
       const { [scopeKey(env, connectorKey, repo)]: _gone, ...kept } = getTokens();
       store.set('connectorTokens', kept);
     },
+    /** True when `repo` has at least one non-skip per-repo connector scope saved for `env`. */
+    hasRepoConnectorScope(env: EnvName, repo: string): boolean {
+      const tokens = getTokens();
+      const prefix = `${env}:`;
+      const suffix = `:scope:repo:${repo}`;
+      for (const [key, raw] of Object.entries(tokens)) {
+        if (!key.startsWith(prefix) || !key.endsWith(suffix)) continue;
+        const connector = key.slice(prefix.length, key.length - suffix.length);
+        if (!connector || connector.includes(':')) continue;
+        if (topLevelKind(raw) !== 'skip') return true;
+      }
+      return false;
+    },
     // L4: the one-time team-scope disclosure, remembered per source and scope so it prints before the FIRST team read of each.
     // Forgetting a connector, or narrowing it to yours, forgets that its scopes were told: a wider one later is announced again.
     clearTeamScopeDisclosed(source: string): void {

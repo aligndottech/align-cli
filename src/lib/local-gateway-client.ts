@@ -4,6 +4,7 @@ import { deriveDeciderKind } from './decider-kind.js';
 import { datesOf, provenanceOf } from './local-provenance.js';
 import { currentRepoIdentity, repoFromSourceUrl } from './repo-identity.js';
 import { createConfigStore } from './config.js';
+import { hasImportedHead } from './import-head.js';
 import { restrictFrom, type ScopeRestrict, scopeUnitOf, unitVisible } from './scope-unit.js';
 import { cosineSimilarity, EMBEDDING_MODEL_ID, getEmbedding } from './local-embeddings.js';
 import { conflictSeverity, statusForConflicts } from './conflict-severity.js';
@@ -74,7 +75,16 @@ const MAX_BLAME_CANDIDATES = 4;
 
 type CheckOpts = { depth?: CheckDepth; title?: string; intent?: string; onProgress?: (done: number, total: number) => void };
 
-export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: string; matrixMaxRows?: number; judgeId?: string; scopeConfig?: Pick<ReturnType<typeof createConfigStore>, 'getConnectorScope'> } = {}) {
+export function createLocalGatewayClient(
+  dbPath: string,
+  clientOpts: {
+    cwd?: string;
+    matrixMaxRows?: number;
+    judgeId?: string;
+    scopeConfig?: Pick<ReturnType<typeof createConfigStore>, 'getConnectorScope'> &
+      Partial<Pick<ReturnType<typeof createConfigStore>, 'hasRepoConnectorScope'>>;
+  } = {},
+) {
   const db = createLocalDb(dbPath);
 
   // Memoized: every retrieval call in one command invocation (a single `align ask`, one
@@ -154,6 +164,15 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       return {};
     }
     return Object.keys(restrict).length ? { scopeRestrict: restrict } : {};
+  }
+
+  function hasActiveRepoScope(repo: string): boolean {
+    try {
+      const config = (clientOpts.scopeConfig ??= createConfigStore());
+      return typeof config.hasRepoConnectorScope === 'function' ? config.hasRepoConnectorScope('local', repo) : false;
+    } catch {
+      return false;
+    }
   }
 
   async function findSimilar(
@@ -943,6 +962,23 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
      */
     decisionsBySourceRefs(commitShas: string[], prUrls: string[]): Array<{ id: string; title: string; summary: string; url?: string; decided_at?: string; created_at?: string }> {
       return db.findBySourceRefs(commitShas, prUrls).map((r) => ({ id: r.id, title: r.title, summary: r.summary, ...(r.sourceUrl ? { url: r.sourceUrl } : {}), ...datesOf(r) }));
+    },
+
+    /**
+     * Whether the current git repository has ever been added to this local graph: at least one
+     * decision stamped for it, a recorded git import head, or an active per-repo connector scope.
+     * Used by the edit hook so an unimported repository exits before loading ONNX embeddings or
+     * surfacing unrelated unattributed (`repo IS NULL`) rows.
+     */
+    async hasRepoContext(opts: { commonGitDir?: string | null; importHeadsStore?: string } = {}): Promise<boolean> {
+      const repo = await getCurrentRepo();
+      if (repo === null) return false;
+      const workDir = clientOpts.cwd ?? process.cwd();
+      if (existsSync(join(workDir, '.align'))) return true;
+      if (db.hasDecisionsForRepo(repo)) return true;
+      if (await hasImportedHead(workDir, { key: opts.commonGitDir, store: opts.importHeadsStore })) return true;
+      if (hasActiveRepoScope(repo)) return true;
+      return false;
     },
 
     async checkAlignment(

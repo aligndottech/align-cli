@@ -647,6 +647,11 @@ export function createLocalDb(dbPath: string) {
         .all() as Array<{ repo: string }>).map((r) => r.repo);
     },
 
+    /** Whether this graph holds any decision stamped with `repo`. O(1) via idx_decisions_repo. */
+    hasDecisionsForRepo(repo: string): boolean {
+      return db.prepare(`SELECT 1 AS hit FROM decisions WHERE repo = ? LIMIT 1`).get(repo) !== undefined;
+    },
+
     /** How many GIT decisions carry this repo stamp. A setup re-run asks before re-scanning
      *  git, so the graph rather than a memory of the last run decides. Git rows only: every
      *  hosted code URL stamps its repo (a PR captured by hand is still code), and a graph
