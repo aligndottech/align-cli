@@ -30,7 +30,7 @@ vi.mock('node:fs', () => ({ existsSync: vi.fn(() => false), readFileSync: vi.fn(
 // write throws first - but that is ACCIDENTAL isolation. Completing that fs mock is a
 // one-line, entirely plausible future edit, and it would silently start launching real
 // detached `node <vitest-worker> check --adjudicate-deferred` processes from the suite.
-const mockSpawn = vi.fn(() => ({ unref: vi.fn(), on: vi.fn() }));
+const mockSpawn = vi.fn(() => ({ pid: 4242, unref: vi.fn(), on: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: (...a: unknown[]) => mockSpawn(...a) }));
 
 const mockSearchDecisions = vi.fn();
