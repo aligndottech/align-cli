@@ -1150,9 +1150,21 @@ export async function localModelReachable(): Promise<boolean> {
   // does not excuse an OLLAMA_HOST that names another machine: a stopped local server would fall through to it.
   if (!isThisMachine(ollamaHost())) return false;
   // A custom endpoint here counts only when it answers: a stopped one falls through to Ollama, as the chain does.
+  // Both are asked at once and the first yes wins, so the hook waits at most one 2s cap, not one after the other.
   const custom = process.env['ALIGN_LLM_BASE_URL'] ?? '';
-  if (isThisMachine(custom) && (await endpointAnswers(custom))) return true;
-  return (await probeOllama()) !== null;
+  const probes = [
+    isThisMachine(custom) ? endpointAnswers(custom) : Promise.resolve(false),
+    probeOllama().then((m) => m !== null, () => false),
+  ];
+  return new Promise<boolean>((resolve) => {
+    let left = probes.length;
+    for (const p of probes) {
+      void p.then((up) => {
+        left -= 1;
+        if (up || left === 0) resolve(up);
+      });
+    }
+  });
 }
 
 const warnedUnknownProvider = new Set<string>();

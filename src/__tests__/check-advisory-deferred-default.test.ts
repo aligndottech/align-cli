@@ -64,6 +64,7 @@ vi.mock('../lib/local-llm.js', async (importOriginal) => ({
 const mockBlockableVerdictFor = vi.fn<(...args: unknown[]) => StoredVerdict | null>(() => null);
 const mockAdjudicationExistsFor = vi.fn(() => false);
 const mockMarkAdjudicationPending = vi.fn();
+const mockClearPending = vi.fn();
 const mockRecordVerdict = vi.fn();
 const mockInFlight = vi.fn(() => 0);
 const mockUnseen = vi.fn<(...args: unknown[]) => StoredVerdict[]>(() => []);
@@ -74,6 +75,7 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   blockableVerdictFor: (...a: unknown[]) => mockBlockableVerdictFor(...a),
   adjudicationExistsFor: () => mockAdjudicationExistsFor(),
   markAdjudicationPending: (...a: unknown[]) => mockMarkAdjudicationPending(...a),
+  clearAdjudicationPending: (...a: unknown[]) => mockClearPending(...a),
   recordVerdict: (...a: unknown[]) => mockRecordVerdict(...a),
   inFlightAdjudications: () => mockInFlight(),
   adjudicationPayloadPath: () => mockPayloadPath,
@@ -86,13 +88,14 @@ const mockSpawn = vi.fn<(...a: unknown[]) => { pid?: number; unref: () => void; 
 vi.mock('node:child_process', () => ({ spawn: (...a: unknown[]) => mockSpawn(...a) }));
 
 const mockWriteFileSync = vi.fn();
+const mockUnlinkSync = vi.fn();
 const mockReadFileSync = vi.fn();
 vi.mock('node:fs', () => ({
   existsSync: vi.fn(() => true),
   mkdirSync: vi.fn(),
   writeFileSync: (...a: unknown[]) => mockWriteFileSync(...a),
   readFileSync: (...a: unknown[]) => mockReadFileSync(...a),
-  unlinkSync: vi.fn(),
+  unlinkSync: (...a: unknown[]) => mockUnlinkSync(...a),
   renameSync: vi.fn(),
 }));
 
@@ -265,6 +268,10 @@ describe('starting the background check by default', () => {
     expect(mockSpawn).toHaveBeenCalledTimes(1);
     expect(failed.stdout).toContain('UNVERIFIED');
     expect(failed.stdout).not.toContain('keeps running');
+    // Nothing is running, so nothing may say it is: the pending mark would block a retry and take an in-flight slot,
+    // and the payload holds the proposed source. The 'error' listener that would remove it never runs before exit.
+    expect(mockClearPending).toHaveBeenCalledWith(process.cwd(), 'prod', PRE_HASH);
+    expect(mockUnlinkSync).toHaveBeenCalledWith('/tmp/align-test/adjudicate-abc.json');
   });
 });
 

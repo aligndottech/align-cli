@@ -265,19 +265,34 @@ function writeStore(cwd: string, envName: string, store: Store): void {
  * every write did before there was one: at worst a verdict is lost, never an edit held.
  */
 const LOCK_WAIT_MS = 500;
-/** A lock older than this was left by a writer that died between taking and releasing it. */
-const LOCK_STALE_MS = 5_000;
+/**
+ * A lock older than this was left by a writer that died between taking and releasing it. Holders take milliseconds,
+ * so this is generous, and it is what a crashed holder costs the writers after it: each waits LOCK_WAIT_MS until then.
+ */
+const LOCK_STALE_MS = 2_000;
 
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** `wx` takes the lock only when no one holds it. False when it could not be taken in time. */
-function takeLock(lock: string): boolean {
+/**
+ * `wx` takes the lock only when no one holds it, and writes this writer's token into it. False when it could not be
+ * taken in time.
+ *
+ * Breaking a stale lock is check-then-act: two writers that both saw it stale can both go on to write. That needs a
+ * dead holder and two writers in the same instant, and it ends where every write ended before there was a lock - a
+ * possible lost verdict, never a held edit - so it is accepted rather than paid for with a heavier lock.
+ */
+function takeLock(lock: string, token: string): boolean {
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
-      closeSync(openSync(lock, 'wx', 0o600));
+      const fd = openSync(lock, 'wx', 0o600);
+      try {
+        writeFileSync(fd, token);
+      } finally {
+        closeSync(fd);
+      }
       return true;
     } catch (err) {
       if ((err as { code?: string }).code !== 'EEXIST') return false;
@@ -300,18 +315,29 @@ function takeLock(lock: string): boolean {
 function updateStore(cwd: string, envName: string, change: (store: Store) => void): void {
   const file = storePath(cwd, envName);
   if (!file) return;
-  const lock = `${file}.lock`;
-  const held = takeLock(lock);
-  try {
+  withFileLock(`${file}.lock`, () => {
     const store = readStore(cwd, envName);
     change(store);
     writeStore(cwd, envName, store);
+  });
+}
+
+/**
+ * Run `fn` holding the lock at `lock`, or without it once the wait runs out. Released only while it is still this
+ * writer's: a holder slower than LOCK_STALE_MS had its lock broken and taken by another writer, and must not remove
+ * that one. Exported for its tests.
+ */
+export function withFileLock(lock: string, fn: () => void): void {
+  const token = randomUUID();
+  const held = takeLock(lock, token);
+  try {
+    fn();
   } finally {
     if (held) {
       try {
-        unlinkSync(lock);
+        if (readFileSync(lock, 'utf8') === token) unlinkSync(lock);
       } catch {
-        // Broken as stale by another writer: nothing left to release.
+        // Broken as stale by another writer, who released it: nothing left to release.
       }
     }
   }
@@ -403,6 +429,13 @@ export function markAdjudicationPending(
       { ts: now, contentHash },
       ...store.pending.filter(m => m.contentHash !== contentHash && fresh(m.ts, now, PENDING_TTL_MS)),
     ].slice(0, MAX_STORED_VERDICTS);
+  });
+}
+
+/** Withdraw a pending mark, for a check that never started: it must not block a retry or hold an in-flight slot. */
+export function clearAdjudicationPending(cwd: string, envName: string, contentHash: string): void {
+  updateStore(cwd, envName, store => {
+    store.pending = store.pending.filter(m => m.contentHash !== contentHash);
   });
 }
 

@@ -88,7 +88,6 @@ describe('localModelReachable', () => {
     vi.stubEnv('ALIGN_LLM_BASE_URL', 'http://localhost:1234/v1/');
     mockFetch.mockResolvedValueOnce(new Response('not found', { status: 404 }));
     expect(await localModelReachable()).toBe(true);
-    expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url, init] = mockFetch.mock.calls[0] as [string, { signal?: AbortSignal }];
     expect(url).toBe('http://localhost:1234/v1/models');
     expect(init.signal).toBeInstanceOf(AbortSignal); // bounded: the hook is waiting on this
@@ -107,6 +106,15 @@ describe('localModelReachable', () => {
     mockFetch
       .mockRejectedValueOnce(new TypeError('fetch failed: ECONNREFUSED'))
       .mockResolvedValueOnce(new Response(JSON.stringify({ models: [{ name: 'qwen2.5:7b' }] }), { status: 200 }));
+    expect(await localModelReachable()).toBe(true);
+  });
+
+  it('the two probes run at once, so a custom endpoint that hangs does not hold up an Ollama that answers', async () => {
+    vi.stubEnv('ALIGN_LLM_BASE_URL', 'http://localhost:1234/v1');
+    mockFetch.mockImplementation((url: string) => (String(url).endsWith('/models')
+      ? new Promise(() => {}) // accepts and never replies
+      : Promise.resolve(new Response(JSON.stringify({ models: [{ name: 'qwen2.5:7b' }] }), { status: 200 }))));
+    // One after the other, this would wait on the hung endpoint first: here the promise never settles.
     expect(await localModelReachable()).toBe(true);
   });
 

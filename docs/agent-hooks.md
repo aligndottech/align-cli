@@ -333,8 +333,10 @@ depend on a model are under "Blocking is opt-in, everywhere" below.) Here is wha
    with nothing printed, which is worse than UNVERIFIED.
 
 The background check and the pickup are one switch. `ALIGN_HOOK_DEFERRED=off` (also `0`, `false`,
-`no`) turns both off and brings back the old behaviour: a verdict that fits the window is still shown
-inline, and one that does not leaves the titles and UNVERIFIED, with nothing checked afterwards. Unset,
+`no`) turns both off and brings back the old behaviour: with the hosted graph, a verdict that fits the
+window is still shown inline, and otherwise the titles and UNVERIFIED stand, with nothing checked
+afterwards. A local graph never asks for a verdict inline. `--block-on-critical` keeps its own background
+check for the retry under any setting, but nothing is shown on the next edit. Unset,
 empty, `on`, `1`, `true` or `yes` leaves them on. Case and surrounding spaces do not matter. Any other
 value is treated as off, with one line on stderr, because this setting guards a model call per edit and
 a typo should not leave it running.

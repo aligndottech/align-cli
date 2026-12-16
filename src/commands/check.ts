@@ -24,6 +24,7 @@ import {
   adjudicationExistsFor,
   adjudicationPayloadPath,
   blockableVerdictFor,
+  clearAdjudicationPending,
   contentHashOf,
   inFlightAdjudications,
   markAdjudicationPending,
@@ -824,7 +825,8 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     const viaFlag = opts.blockOnCritical === true;
     // Local graph, no flag: a check starts only when no hosted provider is configured AND a model on this machine can
     // answer. Asked here, in the hook, so the output never says a check started when its child would find nothing to
-    // call. The probe is a localhost request with a 2s cap, and only runs when everything cheaper has already said yes.
+    // call. The probe is at most two localhost requests at once (a custom endpoint here, and Ollama), each capped at 2s,
+    // and only runs when everything cheaper has already said yes.
     let localModelOnly = false;
     if (!viaFlag && deferredOn && envName === 'local' && fresh.length && verdict.kind === 'not_requested' && !hostedProviderConfiguredSafe()) {
       localModelOnly = await localModelReachableSafe();
@@ -1073,9 +1075,19 @@ function spawnDeferredAdjudication(payload: AdjudicationPayload, envName: EnvNam
       }
     });
     child.unref();
-    // No pid: the launch failed, and the reason arrives later on 'error'. Not a started check, so the hook does not
-    // say one is running.
-    return child.pid !== undefined;
+    // No pid: the launch failed, and the reason arrives later on 'error', after this hook has exited. Not a started
+    // check: the hook does not say one is running, the pending mark is withdrawn so a retry can start one, and the
+    // payload (the proposed source) is removed here because the listener above will not get to run.
+    if (child.pid === undefined) {
+      clearAdjudicationPending(payload.cwd, envName, payload.contentHash);
+      try {
+        unlinkSync(file);
+      } catch {
+        // Already gone.
+      }
+      return false;
+    }
+    return true;
   } catch {
     // Best-effort: the pending marker (if written) expires on its own.
     return false;

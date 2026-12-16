@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import {
   adjudicationExistsFor,
   blockableVerdictFor,
+  clearAdjudicationPending,
   contentHashOf,
   inFlightAdjudications,
   markAdjudicationPending,
@@ -31,6 +32,7 @@ import {
   type StoredVerdict,
   unseenVerdictsFor,
   VERDICT_TTL_MS,
+  withFileLock,
 } from '../lib/advisory-verdict.js';
 
 const T0 = 1_700_000_000_000;
@@ -518,11 +520,22 @@ describe('concurrent writers', () => {
     fs.writeFileSync(lock, '', { flag: 'wx' });
     try {
       const b = verdict({ ts: now, contentHash: contentHashOf('b') });
-      const code = `import { recordVerdict } from ${JSON.stringify(MODULE)};\nrecordVerdict(${JSON.stringify(cwd)}, ${JSON.stringify(ENV)}, ${JSON.stringify(b)});`;
+      const marker = `${lock}.child-ready`;
+      // The child says when it is about to write, so the test releases the lock while the child is in its wait, not
+      // after a guessed startup time: a slow runner would otherwise release first and the test would check nothing.
+      const code = [
+        `import { writeFileSync } from 'node:fs';`,
+        `import { recordVerdict } from ${JSON.stringify(MODULE)};`,
+        `writeFileSync(${JSON.stringify(marker)}, '');`,
+        `recordVerdict(${JSON.stringify(cwd)}, ${JSON.stringify(ENV)}, ${JSON.stringify(b)});`,
+      ].join('\n');
       const child = spawn(process.execPath, [TSX, '--eval', code], { env: process.env, stdio: 'ignore' });
       const exited = new Promise<number | null>((resolve) => child.on('exit', resolve));
-      // Long enough for a child that ignores the lock to have read and written; short of the lock's wait budget.
-      await new Promise((r) => setTimeout(r, 400));
+      for (let i = 0; i < 1500 && !fs.existsSync(marker); i += 1) await new Promise((r) => setTimeout(r, 10));
+      expect(fs.existsSync(marker)).toBe(true); // control: the child reached the write
+      fs.rmSync(marker);
+      // A child that ignores the lock has read and written well inside this; one that waits is still inside its budget.
+      await new Promise((r) => setTimeout(r, 100));
       const c = verdict({ ts: now, contentHash: contentHashOf('c') });
       fs.writeFileSync(storeFileFor(cwd), JSON.stringify({ pending: [], verdicts: [c, a] }));
       fs.unlinkSync(lock);
@@ -533,6 +546,30 @@ describe('concurrent writers', () => {
     const hashes = (rawStore(cwd).verdicts as StoredVerdict[]).map((v) => v.contentHash).sort();
     expect(hashes).toEqual([contentHashOf('a'), contentHashOf('b'), contentHashOf('c')].sort());
   }, 20_000);
+
+  it('a writer releases only its own lock: one broken as stale and taken by another writer is left to that writer', () => {
+    const lock = path.join(storeDir(), `owner-test-${process.pid}.lock`);
+    let ran = false;
+    withFileLock(lock, () => {
+      ran = true;
+      fs.writeFileSync(lock, 'another-writer'); // this lock was broken as stale and another writer now holds it
+    });
+    expect(ran).toBe(true);
+    expect(fs.readFileSync(lock, 'utf8')).toBe('another-writer');
+    fs.rmSync(lock, { force: true });
+    withFileLock(lock, () => {});
+    expect(fs.existsSync(lock)).toBe(false); // control: its own lock it does release
+  });
+
+  it('a pending mark can be withdrawn, for a check that never started', () => {
+    const cwd = track(freshCwd());
+    markAdjudicationPending(cwd, ENV, HASH, T0);
+    markAdjudicationPending(cwd, ENV, contentHashOf('other'), T0);
+    expect(inFlightAdjudications(cwd, ENV, T0)).toBe(2); // control
+    clearAdjudicationPending(cwd, ENV, HASH);
+    expect(adjudicationExistsFor(cwd, ENV, HASH, T0)).toBe(false);
+    expect(inFlightAdjudications(cwd, ENV, T0)).toBe(1);
+  });
 
   it('a lock left behind by a writer that died is broken, so the store is never wedged', () => {
     const cwd = track(freshCwd());
