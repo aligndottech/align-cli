@@ -27,7 +27,7 @@ const mockReadHookPayload = vi.fn(() => Promise.resolve<unknown>(null));
 vi.mock('../lib/hook-payload.js', () => ({ readHookPayload: () => mockReadHookPayload() }));
 vi.mock('../lib/gateway-client.js', () => ({ createGatewayClient: vi.fn(() => ({ checkAlignment: mockCheckAlignment })) }));
 vi.mock('../lib/advisory-dedup.js', () => ({ dedupScope: (cwd: string) => cwd, recentlySurfaced: vi.fn(() => new Set<string>()), markSurfaced: vi.fn() }));
-const mockSpawn = vi.fn(() => ({ unref: vi.fn(), on: vi.fn() }));
+const mockSpawn = vi.fn(() => ({ pid: 4242, unref: vi.fn(), on: vi.fn() }));
 vi.mock('node:child_process', async (importOriginal) => ({ ...(await importOriginal<typeof ChildProcess>()), spawn: (...a: unknown[]) => mockSpawn(...a) }));
 
 const NOTHING = { status: 'no-context', confidence: 0, relevant_decisions: [], conflicts: [] };

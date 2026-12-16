@@ -153,6 +153,25 @@ describe('earlierVerdictNote', () => {
     expect(out?.text).not.toContain('Wide 0');
   });
 
+  it('one verdict wider than the cap still makes progress: five listed, the rest counted, and it is reported as shown', () => {
+    const wider = verdict({ contentHash: 'wider', conflicts: Array.from({ length: 7 }, (_, i) => ({ decision_id: `x-${i}`, title: `Wider ${i}`, reason: 'r', severity: 'warning' as const })) });
+    const out = earlierVerdictNoteFull('src/db.ts', [wider, many[0]!]);
+    expect(out?.text.match(/^- /gm)).toHaveLength(5);
+    expect(out?.text).toContain('Wider 4');
+    expect(out?.text).not.toContain('Wider 5');
+    expect(out?.text).toContain('2 more conflicts from that check are not listed');
+    // Marked shown, so the next call reaches the verdict behind it instead of holding this one back forever.
+    expect(out?.hashes).toEqual(['wider']);
+  });
+
+  it('a wide verdict behind a listed one waits for the next call, where it is listed first', () => {
+    const wider = verdict({ contentHash: 'wider', conflicts: Array.from({ length: 6 }, (_, i) => ({ decision_id: `x-${i}`, title: `Wider ${i}`, reason: 'r', severity: 'warning' as const })) });
+    expect(earlierVerdictNoteFull('src/db.ts', [many[0]!, wider])?.hashes).toEqual(['h0']);
+    const next = earlierVerdictNoteFull('src/db.ts', [wider]);
+    expect(next?.hashes).toEqual(['wider']);
+    expect(next?.text).toContain('1 more conflict from that check is not listed');
+  });
+
   it('clean verdicts are always counted and reported as shown, beside a full list', () => {
     const out = earlierVerdictNoteFull('src/db.ts', [...many.slice(0, 5), verdict({ contentHash: 'clean', conflicts: [] })]);
     expect(out?.hashes).toContain('clean');

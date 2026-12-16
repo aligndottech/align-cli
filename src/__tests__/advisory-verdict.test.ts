@@ -16,6 +16,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
   adjudicationExistsFor,
   blockableVerdictFor,
@@ -488,5 +490,76 @@ describe('pickup of a deferred verdict (unseenVerdictsFor)', () => {
   it('returns nothing, and does not throw, when there is no store at all', () => {
     expect(unseenVerdictsFor(freshCwd(), ENV, FILE, T0)).toEqual([]);
     expect(() => markVerdictsPickedUp(freshCwd(), ENV, [HASH], T0)).not.toThrow();
+  });
+});
+
+/**
+ * Three writers share the store - the detached adjudicator (`recordVerdict`), the hook that starts one
+ * (`markAdjudicationPending`) and the hook that shows one (`markVerdictsPickedUp`) - and each reads the whole store
+ * and writes it back. An atomic rename makes the file swap safe, not the read-modify-write: a writer that read
+ * before another wrote replaced the store with its stale copy, and the other writer's verdict was gone.
+ *
+ * So a real second process, because the race is between processes: the test holds the store lock, the child
+ * records a verdict, and while the child waits the test writes a different one as a competing writer would. Both
+ * must be there at the end. A child that does not wait writes from the store it read before the competing write,
+ * and that write then replaces it.
+ */
+describe('concurrent writers', () => {
+  const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const TSX = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const MODULE = path.join(ROOT, 'src', 'lib', 'advisory-verdict.ts');
+
+  it('a writer waits for the lock and merges into what is there, so a verdict written meanwhile survives', async () => {
+    const cwd = track(freshCwd());
+    const now = Date.now();
+    const a = verdict({ ts: now, contentHash: contentHashOf('a') });
+    recordVerdict(cwd, ENV, a, now);
+    const lock = `${storeFileFor(cwd)}.lock`;
+    fs.writeFileSync(lock, '', { flag: 'wx' });
+    try {
+      const b = verdict({ ts: now, contentHash: contentHashOf('b') });
+      const code = `import { recordVerdict } from ${JSON.stringify(MODULE)};\nrecordVerdict(${JSON.stringify(cwd)}, ${JSON.stringify(ENV)}, ${JSON.stringify(b)});`;
+      const child = spawn(process.execPath, [TSX, '--eval', code], { env: process.env, stdio: 'ignore' });
+      const exited = new Promise<number | null>((resolve) => child.on('exit', resolve));
+      // Long enough for a child that ignores the lock to have read and written; short of the lock's wait budget.
+      await new Promise((r) => setTimeout(r, 400));
+      const c = verdict({ ts: now, contentHash: contentHashOf('c') });
+      fs.writeFileSync(storeFileFor(cwd), JSON.stringify({ pending: [], verdicts: [c, a] }));
+      fs.unlinkSync(lock);
+      expect(await exited).toBe(0);
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+    const hashes = (rawStore(cwd).verdicts as StoredVerdict[]).map((v) => v.contentHash).sort();
+    expect(hashes).toEqual([contentHashOf('a'), contentHashOf('b'), contentHashOf('c')].sort());
+  }, 20_000);
+
+  it('a lock left behind by a writer that died is broken, so the store is never wedged', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict({ contentHash: contentHashOf('first') }), T0);
+    const lock = `${storeFileFor(cwd)}.lock`;
+    fs.writeFileSync(lock, '', { flag: 'wx' });
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(lock, old, old);
+    const started = Date.now();
+    recordVerdict(cwd, ENV, verdict({ contentHash: contentHashOf('second') }), T0);
+    expect(Date.now() - started).toBeLessThan(400); // broken at once, not waited out
+    expect((rawStore(cwd).verdicts as StoredVerdict[]).map((v) => v.contentHash)).toContain(contentHashOf('second'));
+    expect(fs.existsSync(lock)).toBe(false); // and released afterwards
+  });
+
+  it('a live lock that is never released costs a bounded wait, then the write goes ahead: an edit is never held', () => {
+    const cwd = track(freshCwd());
+    const lock = `${storeFileFor(cwd)}.lock`;
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    fs.writeFileSync(lock, '', { flag: 'wx' });
+    try {
+      const started = Date.now();
+      recordVerdict(cwd, ENV, verdict(), T0);
+      expect(Date.now() - started).toBeLessThan(2_000);
+      expect((rawStore(cwd).verdicts as StoredVerdict[]).map((v) => v.contentHash)).toEqual([HASH]);
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
   });
 });

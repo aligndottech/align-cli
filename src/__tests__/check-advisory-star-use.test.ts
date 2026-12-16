@@ -60,7 +60,7 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   adjudicationPayloadPath: () => '/tmp/align-test/adjudicate-abc.json',
 }));
 
-const mockSpawn = vi.fn(() => ({ unref: vi.fn(), on: vi.fn() }));
+const mockSpawn = vi.fn(() => ({ pid: 4242, unref: vi.fn(), on: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: (...a: unknown[]) => mockSpawn(...a) }));
 
 vi.mock('node:fs', () => ({

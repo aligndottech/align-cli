@@ -333,9 +333,11 @@ depend on a model are under "Blocking is opt-in, everywhere" below.) Here is wha
    with nothing printed, which is worse than UNVERIFIED.
 
 The background check and the pickup are one switch. `ALIGN_HOOK_DEFERRED=off` (also `0`, `false`,
-`no`) turns both off and brings back the old behaviour: titles and UNVERIFIED, no verdict. Unset or
-`on` leaves them on. Any other value is treated as off, with one line on stderr, because this setting
-guards a model call per edit and a typo should not leave it running.
+`no`) turns both off and brings back the old behaviour: a verdict that fits the window is still shown
+inline, and one that does not leaves the titles and UNVERIFIED, with nothing checked afterwards. Unset,
+empty, `on`, `1`, `true` or `yes` leaves them on. Case and surrounding spaces do not matter. Any other
+value is treated as off, with one line on stderr, because this setting guards a model call per edit and
+a typo should not leave it running.
 
 What this costs and where it goes:
 

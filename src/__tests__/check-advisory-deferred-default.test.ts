@@ -81,7 +81,8 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   markVerdictsPickedUp: (...a: unknown[]) => mockMarkPickedUp(...a),
 }));
 
-const mockSpawn = vi.fn(() => ({ unref: vi.fn(), on: vi.fn() }));
+// A real spawn that started has a pid. One that failed has none and reports the failure later, on 'error'.
+const mockSpawn = vi.fn<(...a: unknown[]) => { pid?: number; unref: () => void; on: () => void }>(() => ({ pid: 4242, unref: vi.fn(), on: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: (...a: unknown[]) => mockSpawn(...a) }));
 
 const mockWriteFileSync = vi.fn();
@@ -253,6 +254,18 @@ describe('starting the background check by default', () => {
     expect(stdout).toContain('UNVERIFIED');
     expect(stdout).not.toContain('keeps running');
   });
+
+  it('a spawn that did not start (no pid: EMFILE, EAGAIN, ENOENT arrive later as an event) is not a started check', async () => {
+    const { stdout } = await runTimedOut(['--advisory']);
+    expect(stdout).toContain('keeps running'); // control: with a pid the same edit says it started
+    vi.clearAllMocks();
+    gateway(never);
+    mockSpawn.mockReturnValueOnce({ pid: undefined, unref: vi.fn(), on: vi.fn() });
+    const failed = await runTimedOut(['--advisory']);
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+    expect(failed.stdout).toContain('UNVERIFIED');
+    expect(failed.stdout).not.toContain('keeps running');
+  });
 });
 
 describe('the opt-out', () => {
@@ -303,11 +316,24 @@ describe('--block-on-critical is unchanged', () => {
     expect(mockSpawn).toHaveBeenCalledTimes(1);
   });
 
-  it('stores an inline verdict as already shown, so the next call does not repeat it as an earlier one', async () => {
-    gateway(() => Promise.resolve({ status: 'conflicting', confidence: 0.9, relevant_decisions: [], conflicts: [{ decision_id: 'd-1', title: 'Use Postgres for persistence', reason: 'r', severity: 'critical' }] }));
-    await runCheck(['--advisory', '--block-on-critical']);
+  const INLINE_CONFLICT = () => Promise.resolve({ status: 'conflicting', confidence: 0.9, relevant_decisions: [], conflicts: [{ decision_id: 'd-1', title: 'Use Postgres for persistence', reason: 'r', severity: 'critical' }] });
+
+  it('an inline verdict that was printed is marked shown, so the next call does not repeat it as an earlier one', async () => {
+    gateway(INLINE_CONFLICT);
+    const { stdout } = await runCheck(['--advisory', '--block-on-critical']);
+    expect(stdout).toContain('Use Postgres for persistence'); // control: it reached the agent
     expect(mockRecordVerdict).toHaveBeenCalledTimes(1);
-    expect((mockRecordVerdict.mock.calls[0] as unknown[])[2]).toMatchObject({ contentHash: PRE_HASH, pickedUp: true });
+    expect((mockRecordVerdict.mock.calls[0] as unknown[])[2]).toMatchObject({ contentHash: PRE_HASH });
+    expect(mockMarkPickedUp).toHaveBeenCalledWith(process.cwd(), 'prod', [PRE_HASH]);
+  });
+
+  it.each([['gemini'], ['cursor'], ['copilot']])('an inline verdict a %s pre-edit hook cannot print stays unseen, for the PostToolUse to show', async (format) => {
+    gateway(INLINE_CONFLICT);
+    const { stdout } = await runCheck(['--advisory', '--block-on-critical', '--format', format]);
+    expect(stdout).toBe(''); // this host has no pre-edit channel for advice
+    expect(mockRecordVerdict).toHaveBeenCalledTimes(1); // control: the verdict was stored for the retry
+    expect((mockRecordVerdict.mock.calls[0] as unknown[])[2]).not.toHaveProperty('pickedUp');
+    expect(mockMarkPickedUp).not.toHaveBeenCalled();
   });
 });
 

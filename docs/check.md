@@ -59,8 +59,9 @@ decisions and a line saying the change is UNVERIFIED. When that happens, and the
 new to judge, it starts the full check in the background. On the next edit to the same file, the
 result is shown once, labelled as about the **earlier** change. It is advice and denies nothing.
 
-- Turn it off with `ALIGN_HOOK_DEFERRED=off`. That also turns off the pickup. Any value other than
-  `on` or `off` counts as off, with a line on stderr.
+- Turn it off with `ALIGN_HOOK_DEFERRED=off` (or `0`, `false`, `no`). That also turns off the pickup.
+  Unset, empty, `on`, `1`, `true` and `yes` leave it on. Case and surrounding spaces do not matter. Any
+  other value counts as off, with a line on stderr.
 - Cost: one background check per edit whose verdict did not fit, at most 3 at once per project. With the
   hosted gateway it is one more check request, under the gateway's per-tenant rate limit.
 - A local graph never sends the edit to a hosted provider this way. The check starts only with no hosted

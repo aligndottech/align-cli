@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { tightenFile } from './private-files.js';
@@ -259,6 +259,64 @@ function writeStore(cwd: string, envName: string, store: Store): void {
   }
 }
 
+/**
+ * How long a writer waits for another one. A writer holds the lock for one small read and one small write, so a real
+ * wait is milliseconds; this bounds only a holder that is stuck. Past it the write goes ahead without the lock, as
+ * every write did before there was one: at worst a verdict is lost, never an edit held.
+ */
+const LOCK_WAIT_MS = 500;
+/** A lock older than this was left by a writer that died between taking and releasing it. */
+const LOCK_STALE_MS = 5_000;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** `wx` takes the lock only when no one holds it. False when it could not be taken in time. */
+function takeLock(lock: string): boolean {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, 'wx', 0o600));
+      return true;
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'EEXIST') return false;
+    }
+    if (Date.now() >= deadline) return false;
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
+      else sleepSync(10);
+    } catch {
+      // Released, or broken by another writer, between the open and here: try again.
+    }
+  }
+}
+
+/**
+ * The one way to change the store. Every writer reads the whole store and writes it back, so two at once lose
+ * whichever wrote first: the detached adjudicator recording a verdict while the hook marks another one shown is the
+ * normal case, not an edge. The rename makes the file swap atomic; this lock makes read-change-write one step.
+ */
+function updateStore(cwd: string, envName: string, change: (store: Store) => void): void {
+  const file = storePath(cwd, envName);
+  if (!file) return;
+  const lock = `${file}.lock`;
+  const held = takeLock(lock);
+  try {
+    const store = readStore(cwd, envName);
+    change(store);
+    writeStore(cwd, envName, store);
+  } finally {
+    if (held) {
+      try {
+        unlinkSync(lock);
+      } catch {
+        // Broken as stale by another writer: nothing left to release.
+      }
+    }
+  }
+}
+
 function fresh(ts: number, now: number, ttl: number): boolean {
   return now - ts >= 0 ? now - ts <= ttl : false;
 }
@@ -298,16 +356,16 @@ export function recordVerdict(
   verdict: StoredVerdict,
   now: number = Date.now(),
 ): void {
-  const store = readStore(cwd, envName);
-  store.verdicts = [
-    verdict,
-    ...store.verdicts.filter(v => v.contentHash !== verdict.contentHash && fresh(v.ts, now, ttlFor(v))),
-  ].slice(0, MAX_STORED_VERDICTS);
-  // A landed verdict supersedes the pending marker that announced it was coming.
-  store.pending = store.pending.filter(
-    m => m.contentHash !== verdict.contentHash && fresh(m.ts, now, PENDING_TTL_MS),
-  );
-  writeStore(cwd, envName, store);
+  updateStore(cwd, envName, store => {
+    store.verdicts = [
+      verdict,
+      ...store.verdicts.filter(v => v.contentHash !== verdict.contentHash && fresh(v.ts, now, ttlFor(v))),
+    ].slice(0, MAX_STORED_VERDICTS);
+    // A landed verdict supersedes the pending marker that announced it was coming.
+    store.pending = store.pending.filter(
+      m => m.contentHash !== verdict.contentHash && fresh(m.ts, now, PENDING_TTL_MS),
+    );
+  });
 }
 
 /** True when a fresh adjudication of this exact change is already in flight or decided. */
@@ -340,12 +398,12 @@ export function markAdjudicationPending(
   contentHash: string,
   now: number = Date.now(),
 ): void {
-  const store = readStore(cwd, envName);
-  store.pending = [
-    { ts: now, contentHash },
-    ...store.pending.filter(m => m.contentHash !== contentHash && fresh(m.ts, now, PENDING_TTL_MS)),
-  ].slice(0, MAX_STORED_VERDICTS);
-  writeStore(cwd, envName, store);
+  updateStore(cwd, envName, store => {
+    store.pending = [
+      { ts: now, contentHash },
+      ...store.pending.filter(m => m.contentHash !== contentHash && fresh(m.ts, now, PENDING_TTL_MS)),
+    ].slice(0, MAX_STORED_VERDICTS);
+  });
 }
 
 /**
@@ -374,10 +432,10 @@ export function markVerdictsPickedUp(
   now: number = Date.now(),
 ): void {
   if (!contentHashes.length) return;
-  const store = readStore(cwd, envName);
   const named = new Set(contentHashes);
-  store.verdicts = store.verdicts
-    .filter(v => fresh(v.ts, now, ttlFor(v)))
-    .map(v => (named.has(v.contentHash) ? { ...v, pickedUp: true } : v));
-  writeStore(cwd, envName, store);
+  updateStore(cwd, envName, store => {
+    store.verdicts = store.verdicts
+      .filter(v => fresh(v.ts, now, ttlFor(v)))
+      .map(v => (named.has(v.contentHash) ? { ...v, pickedUp: true } : v));
+  });
 }

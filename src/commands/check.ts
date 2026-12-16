@@ -583,12 +583,15 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // Verdicts that finished after an earlier edit's window, picked up below and carried in the output of whichever
     // answer goes out. Empty until then, so a deny that comes first (secret, rule, a retry's verdict) consumes none.
     let earlierShown: string[] = [];
-    // A host with no channel for this event (Gemini's BeforeTool) gets nothing, and then nothing is spent: an earlier
-    // verdict is marked shown only once it was written out, so the next call still has it.
+    // An inline verdict stored for a --block-on-critical retry, once it is in the output of this call.
+    let inlineShown: string | null = null;
+    // A host with no channel for this event (Gemini's BeforeTool, Cursor's and Copilot's pre-edit hooks) gets nothing,
+    // and then nothing is spent: a verdict is marked shown only once it was written out, so the next call still has it.
     const emit = (output: unknown | null): void => {
       if (output !== null) {
         process.stdout.write(`${format === 'text' ? output : JSON.stringify(output)}\n`);
-        if (renderOpts.earlierVerdict && earlierShown.length) markVerdictsPickedUp(process.cwd(), envName, earlierShown);
+        const shown = [...(renderOpts.earlierVerdict ? earlierShown : []), ...(inlineShown ? [inlineShown] : [])];
+        if (shown.length) markVerdictsPickedUp(process.cwd(), envName, shown);
       }
     };
 
@@ -798,9 +801,10 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
         contentHash,
         adjudicated: true,
         conflicts: verdict.kind === 'conflicting' ? verdict.conflicts : [],
-        // Shown inline a moment ago: the next call must not repeat it as an "earlier" verdict. The retry still reads it.
-        pickedUp: true,
       });
+      // Marked shown by `emit` once it is in the output, so the next call does not repeat it as an "earlier" verdict.
+      // A host whose pre-edit hook prints nothing leaves it unseen, and its PostToolUse shows it. The retry reads it either way.
+      inlineShown = contentHash;
     }
 
     // When the verdict did not fit the window, the proposed content is still worth the slow
@@ -1069,7 +1073,9 @@ function spawnDeferredAdjudication(payload: AdjudicationPayload, envName: EnvNam
       }
     });
     child.unref();
-    return true;
+    // No pid: the launch failed, and the reason arrives later on 'error'. Not a started check, so the hook does not
+    // say one is running.
+    return child.pid !== undefined;
   } catch {
     // Best-effort: the pending marker (if written) expires on its own.
     return false;

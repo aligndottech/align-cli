@@ -75,6 +75,8 @@ export function conflictBullet(c: VerdictConflict): string {
 
 const MAX_NOTE_CONFLICTS = 5;
 
+const unlistedLine = (n: number): string => `${n} more conflict${n > 1 ? 's' : ''} from that check ${n > 1 ? 'are' : 'is'} not listed.`;
+
 // The path came from the agent's own tool call and goes into the agent's context: one line, no control bytes
 // (C0, DEL, C1) and no line or paragraph separators, capped.
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
@@ -89,6 +91,8 @@ export interface EarlierNote {
 interface Tally {
   conflicts: VerdictConflict[];
   clean: number;
+  /** Conflicts of a verdict wider than the cap that were not listed. */
+  unlisted: number;
 }
 
 /**
@@ -100,15 +104,17 @@ interface Tally {
  * PostToolUse of the edit that was just checked) says so instead, because "earlier" would be wrong there.
  *
  * At most five conflicts are listed across both. A verdict that would cross the cap is held back whole and not
- * reported as shown, so it appears on the next call instead of being dropped.
+ * reported as shown, so it appears on the next call instead of being dropped. A verdict wider than the cap on its own
+ * can never fit, so when it comes first it is listed up to the cap, the rest are counted, and it is reported as shown:
+ * held back, it would hold back every verdict behind it until it expired.
  */
 export function earlierVerdictNote(filePath: string, verdicts: StoredVerdict[], currentHash?: string): EarlierNote | null {
   if (!verdicts.length) return null;
   const file = flatPath(filePath);
   const seen = new Set<string>();
   const hashes: string[] = [];
-  const same: Tally = { conflicts: [], clean: 0 };
-  const earlier: Tally = { conflicts: [], clean: 0 };
+  const same: Tally = { conflicts: [], clean: 0, unlisted: 0 };
+  const earlier: Tally = { conflicts: [], clean: 0, unlisted: 0 };
   let listed = 0;
   let full = false;
   const ordered = [...verdicts.filter((v) => currentHash !== undefined && v.contentHash === currentHash), ...verdicts.filter((v) => currentHash === undefined || v.contentHash !== currentHash)];
@@ -121,23 +127,27 @@ export function earlierVerdictNote(filePath: string, verdicts: StoredVerdict[], 
       continue;
     }
     const fresh = v.conflicts.filter((c) => !seen.has(c.decision_id || c.title));
-    if (listed + fresh.length > MAX_NOTE_CONFLICTS) {
+    if (listed + fresh.length > MAX_NOTE_CONFLICTS && listed > 0) {
       full = true;
       continue;
     }
-    for (const c of fresh) seen.add(c.decision_id || c.title);
-    tally.conflicts.push(...fresh);
-    listed += fresh.length;
+    const shown = fresh.slice(0, MAX_NOTE_CONFLICTS);
+    for (const c of shown) seen.add(c.decision_id || c.title);
+    tally.conflicts.push(...shown);
+    tally.unlisted += fresh.length - shown.length;
+    listed += shown.length;
     hashes.push(v.contentHash);
   }
   const lines: string[] = [];
   if (same.conflicts.length) {
     lines.push(`Align decision graph: the background check of this same change to ${file} has finished:`, ...same.conflicts.map(conflictBullet));
+    if (same.unlisted) lines.push(unlistedLine(same.unlisted));
   } else if (same.clean) {
     lines.push(`Align decision graph: the background check of this same change to ${file} has finished and found no conflict.`);
   }
   if (earlier.conflicts.length) {
     lines.push(`Align decision graph: a check that did not fit the hook window for an EARLIER change to ${file} has finished. This is about that earlier change, not the change you are making now:`, ...earlier.conflicts.map(conflictBullet));
+    if (earlier.unlisted) lines.push(unlistedLine(earlier.unlisted));
     if (earlier.clean) lines.push(`${earlier.clean} other earlier check${earlier.clean > 1 ? 's' : ''} of this file found no conflict.`);
   } else if (earlier.clean) {
     lines.push(`Align decision graph: the check that did not fit the hook window for an EARLIER change to ${file} has finished and found no conflict. That is about the earlier change, not the change you are making now.`);

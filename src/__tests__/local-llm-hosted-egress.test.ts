@@ -84,10 +84,30 @@ describe('hostedProviderConfigured', () => {
 });
 
 describe('localModelReachable', () => {
-  it('a custom endpoint on this machine is a local model, with no probe', async () => {
-    vi.stubEnv('ALIGN_LLM_BASE_URL', 'http://localhost:1234/v1');
+  it('a custom endpoint on this machine that answers is a local model: any HTTP reply means a server is there', async () => {
+    vi.stubEnv('ALIGN_LLM_BASE_URL', 'http://localhost:1234/v1/');
+    mockFetch.mockResolvedValueOnce(new Response('not found', { status: 404 }));
     expect(await localModelReachable()).toBe(true);
-    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockFetch.mock.calls[0] as [string, { signal?: AbortSignal }];
+    expect(url).toBe('http://localhost:1234/v1/models');
+    expect(init.signal).toBeInstanceOf(AbortSignal); // bounded: the hook is waiting on this
+  });
+
+  it('a stopped custom endpoint on this machine, and no Ollama, is no local model', async () => {
+    vi.stubEnv('ALIGN_LLM_BASE_URL', 'http://localhost:1234/v1');
+    mockFetch.mockRejectedValue(new TypeError('fetch failed: ECONNREFUSED'));
+    expect(await localModelReachable()).toBe(false);
+    // Both were asked: the custom endpoint, then the Ollama it would fall through to.
+    expect(mockFetch.mock.calls.map((c) => String(c[0]))).toEqual(['http://localhost:1234/v1/models', 'http://localhost:11434/api/tags']);
+  });
+
+  it('a stopped custom endpoint with a local Ollama that has a model is still a local model', async () => {
+    vi.stubEnv('ALIGN_LLM_BASE_URL', 'http://localhost:1234/v1');
+    mockFetch
+      .mockRejectedValueOnce(new TypeError('fetch failed: ECONNREFUSED'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ models: [{ name: 'qwen2.5:7b' }] }), { status: 200 }));
+    expect(await localModelReachable()).toBe(true);
   });
 
   it('a local custom endpoint does not excuse a remote OLLAMA_HOST: a stopped local server falls through to Ollama', async () => {

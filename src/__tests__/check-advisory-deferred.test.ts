@@ -72,7 +72,7 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
 
 const mockUnref = vi.fn();
 const mockOn = vi.fn();
-const mockSpawn = vi.fn(() => ({ unref: mockUnref, on: mockOn }));
+const mockSpawn = vi.fn(() => ({ pid: 4242, unref: mockUnref, on: mockOn }));
 vi.mock('node:child_process', () => ({ spawn: (...a: unknown[]) => mockSpawn(...a) }));
 
 const mockWriteFileSync = vi.fn();

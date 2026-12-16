@@ -1130,12 +1130,28 @@ export function hostedProviderConfigured(): boolean {
   return credentials(resolution()).some((c) => c.usable && !(c.id === 'custom' && customHere));
 }
 
-/** Whether a model on this machine exists to answer: a custom endpoint here, or a running local Ollama with a model. */
+/**
+ * Is a server listening at this OpenAI-compatible base URL? Any HTTP reply counts, a 401 or a 404 included: the
+ * question is whether the call would reach a server, not whether this unauthenticated request is allowed. Only a
+ * refused connection or the 2s cap says no. Same cap as the Ollama probe, because the edit hook waits on it.
+ */
+async function endpointAnswers(baseUrl: string): Promise<boolean> {
+  try {
+    await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, { signal: AbortSignal.timeout(2000) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a model on this machine exists to answer: a running custom endpoint here, or a running local Ollama with a model. */
 export async function localModelReachable(): Promise<boolean> {
   // Ollama is last in the chain and takes over when anything before it is unavailable, so a custom endpoint here
   // does not excuse an OLLAMA_HOST that names another machine: a stopped local server would fall through to it.
   if (!isThisMachine(ollamaHost())) return false;
-  if (isThisMachine(process.env['ALIGN_LLM_BASE_URL'] ?? '')) return true;
+  // A custom endpoint here counts only when it answers: a stopped one falls through to Ollama, as the chain does.
+  const custom = process.env['ALIGN_LLM_BASE_URL'] ?? '';
+  if (isThisMachine(custom) && (await endpointAnswers(custom))) return true;
   return (await probeOllama()) !== null;
 }
 
