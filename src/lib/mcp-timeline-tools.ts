@@ -1,4 +1,5 @@
 import { citationFor, isSyntheticSource, navigableSourceUrl, repositoryOf } from './decision-links.js';
+import { boundText, MAX_DETAIL_TEXT_CHARS, safeSliceEnd } from './mcp-payload-cap.js';
 
 /**
  * The "timeline trio", ported from the hosted connector so a customer's
@@ -136,7 +137,7 @@ function boundedText(
   const found = candidates.find((v): v is string => typeof v === 'string' && v.trim().length > 0);
   if (found === undefined) return undefined;
   const text = found.trim();
-  return { text: text.slice(0, max), truncated: text.length > max };
+  return { text: text.slice(0, safeSliceEnd(text, max)), truncated: text.length > max };
 }
 
 /** The brain writes actions as `{text, owner?, due?}`; older rows carry plain strings. */
@@ -150,7 +151,10 @@ function actionTexts(value: unknown): string[] {
 function boundedActions(...candidates: unknown[]): { actions: string[]; truncated: boolean } {
   const texts = candidates.map(actionTexts).find((t) => t.length > 0) ?? [];
   return {
-    actions: texts.slice(0, MAX_ACTIONS).map((t) => t.trim().slice(0, MAX_ACTION_CHARS)),
+    actions: texts.slice(0, MAX_ACTIONS).map((t) => {
+      const trimmed = t.trim();
+      return trimmed.slice(0, safeSliceEnd(trimmed, MAX_ACTION_CHARS));
+    }),
     truncated: texts.length > MAX_ACTIONS || texts.some((t) => t.trim().length > MAX_ACTION_CHARS),
   };
 }
@@ -182,10 +186,16 @@ export function shapeDecisionRationale(
   );
   const actions = boundedActions(dj['actions'], aiSub['actions']);
 
+  const summary =
+    typeof row['summary'] === 'string' ? boundText(row['summary'], MAX_DETAIL_TEXT_CHARS) : row['summary'];
+  const rationale = realRationale ? boundText(realRationale, MAX_DETAIL_TEXT_CHARS) : undefined;
+  const context =
+    typeof dj['context'] === 'string' ? boundText(dj['context'], MAX_DETAIL_TEXT_CHARS) : '';
+
   return {
     decision_id: decisionId,
     title: row['title'],
-    summary: row['summary'],
+    summary,
     status: row['status'],
     platform: row['platform'],
     created_at: row['created_at'],
@@ -201,8 +211,8 @@ export function shapeDecisionRationale(
     // The hosted connector carried the identical defect (align-stack#2454). This is the same
     // projection written twice in two repos; deployment-mode parity is a hard rule here, so
     // the CLI and local-only users get the same guarantee rather than the weaker one.
-    ...(realRationale
-      ? { rationale: realRationale }
+    ...(rationale
+      ? { rationale }
       : {
           rationale_unavailable: true,
           rationale_note:
@@ -214,7 +224,7 @@ export function shapeDecisionRationale(
     // longer hides a populated ai list.
     goals: firstNonEmptyArray(dj['goals'], aiSub['goals']),
     risks: firstNonEmptyArray(dj['risks'], aiSub['risks']),
-    context: (dj['context'] as string | undefined) ?? '',
+    context,
     alternatives_considered: firstNonEmptyArray(
       dj['alternatives_considered'],
       aiSub['alternatives_considered'],
@@ -262,7 +272,7 @@ function truncate(text: string, max = MAX_SUMMARY_CHARS): string {
   // max - 3, not max - 1: the hosted original appends a one-character ellipsis and this repo
   // stays ASCII, so the marker costs three. The first port kept the hosted arithmetic with the
   // longer marker and returned max + 2 - inside a cap whose whole job is to bound context.
-  return `${text.slice(0, max - 3).trimEnd()}...`;
+  return `${text.slice(0, safeSliceEnd(text, max - 3)).trimEnd()}...`;
 }
 
 /**
