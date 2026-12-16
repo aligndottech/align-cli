@@ -124,6 +124,22 @@ export async function importedHead(cwd: string, o: Opts = {}): Promise<ImportedH
   return behind === null ? null : { key, sha: rec.sha, behind };
 }
 
+/** Whether `import-heads.json` holds a valid record for this repository's shared git folder. */
+export async function hasImportedHead(cwd: string, o: Opts & { key?: string | null } = {}): Promise<boolean> {
+  const key = o.key ?? (await repoKey(cwd));
+  if (!key) return false;
+  const records = readRecords(storeOf(o));
+  const rec = Object.hasOwn(records, key) ? records[key] : undefined;
+  if (rec && /^[0-9a-f]{40,64}$/.test(rec.sha)) return true;
+  if (process.platform === 'win32') {
+    const lower = key.toLowerCase();
+    for (const [k, v] of Object.entries(records)) {
+      if (k.toLowerCase() === lower && /^[0-9a-f]{40,64}$/.test(v.sha)) return true;
+    }
+  }
+  return false;
+}
+
 /** Commits on HEAD that the last recorded import did not read; null when that cannot be known. */
 export async function commitsBehind(cwd: string, o: Opts = {}): Promise<number | null> {
   return (await importedHead(cwd, o))?.behind ?? null;

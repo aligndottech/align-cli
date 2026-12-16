@@ -133,13 +133,16 @@ beforeEach(async () => {
     fs.mkdirSync(baseEnv['LOCALAPPDATA']!, { recursive: true });
   }
   for (const d of [baseEnv['XDG_CONFIG_HOME']!, baseEnv['XDG_DATA_HOME']!, baseEnv['XDG_STATE_HOME']!, baseEnv['XDG_CACHE_HOME']!]) fs.mkdirSync(d, { recursive: true });
-  // The seed: local mode, the notice already shown (a terminal run would have shown it).
+  // The seed: local mode, the notice already shown (a terminal run would have shown it),
+  // and this repo recorded as imported so the advisory hook checks it rather than skipping an unimported repo.
   fs.writeFileSync(path.join(dir, 'seed.mjs'), `
     const { createConfigStore } = await import(${JSON.stringify(pathToFileURL(path.join(root, 'src/lib/config.ts')).href)});
     const { getLocalDbPath } = await import(${JSON.stringify(pathToFileURL(path.join(root, 'src/lib/local-mode.ts')).href)});
+    const { recordImportedHead } = await import(${JSON.stringify(pathToFileURL(path.join(root, 'src/lib/import-head.ts')).href)});
     const c = createConfigStore();
     c.setLocalMode(getLocalDbPath());
     c.setDefaultEnv('local');
+    await recordImportedHead(${JSON.stringify(root)});
     if (process.env.SEED_NOTICE !== '0') c.markTelemetryNoticeShown();
   `);
 });
