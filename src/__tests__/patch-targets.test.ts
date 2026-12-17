@@ -10,7 +10,7 @@
  *  6. Only non-source files: no intent path.
  */
 import { describe, expect, it } from 'vitest';
-import { intentPathOf, qualifyingPaths } from '../lib/patch-targets.js';
+import { inputTargetPaths, intentPathOf, qualifyingPaths } from '../lib/patch-targets.js';
 
 describe('qualifyingPaths', () => {
   it('skips a scratch file outside the repo that comes first', async () => {
@@ -39,5 +39,52 @@ describe('intentPathOf', () => {
 
   it('has none when every file is non-source', () => {
     expect(intentPathOf(['README.md', 'package-lock.json'])).toBeUndefined();
+  });
+});
+
+describe('inputTargetPaths', () => {
+  it('extracts unique ordered paths from a multi-file apply_patch', () => {
+    const content = [
+      '*** Begin Patch',
+      '*** Update File: README.md',
+      '@@',
+      '-a',
+      '+b',
+      '*** Update File: src/a.ts',
+      '@@',
+      '-c',
+      '+d',
+      '*** Update File: src/a.ts',
+      '@@',
+      '-e',
+      '+f',
+      '*** Add File: src/b.ts',
+      '+g',
+      '*** End Patch',
+    ].join('\n');
+    expect(inputTargetPaths({ file_path: 'README.md', content })).toEqual(['README.md', 'src/a.ts', 'src/b.ts']);
+    expect(inputTargetPaths({ content })).toEqual(['README.md', 'src/a.ts', 'src/b.ts']);
+    // Explicit host-supplied file_path overriding patch[0] stays authoritative.
+    expect(inputTargetPaths({ file_path: 'override.ts', content })).toEqual(['override.ts']);
+  });
+
+  it('extracts unique ordered paths from multi-file edits[] and falls back to top-level file_path', () => {
+    expect(
+      inputTargetPaths({
+        edits: [
+          { file_path: 'README.md', old_string: 'a', new_string: 'b' },
+          { file_path: 'src/a.ts', old_string: 'c', new_string: 'd' },
+          { file_path: 'src/a.ts', old_string: 'e', new_string: 'f' },
+          { file_path: 'src/b.ts', content: 'full' },
+        ],
+      }),
+    ).toEqual(['README.md', 'src/a.ts', 'src/b.ts']);
+
+    expect(
+      inputTargetPaths({
+        file_path: 'src/single.ts',
+        edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd' }],
+      }),
+    ).toEqual(['src/single.ts']);
   });
 });
