@@ -570,7 +570,7 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     const config = createConfigStore();
 
     const format = opts.format ?? 'claude';
-    const renderOpts: AdvisoryRenderOpts = { pre, format, blockOnCritical: opts.blockOnCritical ?? false, localScores: envName === 'local' };
+    const renderOpts: AdvisoryRenderOpts = { pre, format, blockOnCritical: opts.blockOnCritical ?? false, localScores: false };
     // One content-free event per real check (the class of the answer, nothing else), awaited under a
     // short cap right before the exit so the request is not killed by it. Rate-limited per tool inside
     // recordAgentUse, so most runs pay a config read and no network. Never throws.
@@ -645,7 +645,9 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
       repoCommonDir = here === MOCK_COMMON_GIT_DIR ? null : here;
     }
 
-    const client = createGatewayClient(config.getEnvironment(envName));
+    const envConfig = config.getEnvironment(envName);
+    renderOpts.localScores = envConfig.mode === 'local-embedded';
+    const client = createGatewayClient(envConfig);
     openClient = client as { close?: () => void };
 
     // In local mode, a git repository that has never been added to Align (no decisions stamped
