@@ -570,7 +570,7 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     const config = createConfigStore();
 
     const format = opts.format ?? 'claude';
-    const renderOpts: AdvisoryRenderOpts = { pre, format, blockOnCritical: opts.blockOnCritical ?? false, localScores: envName === 'local' };
+    const renderOpts: AdvisoryRenderOpts = { pre, format, blockOnCritical: opts.blockOnCritical ?? false, localScores: false };
     // One content-free event per real check (the class of the answer, nothing else), awaited under a
     // short cap right before the exit so the request is not killed by it. Rate-limited per tool inside
     // recordAgentUse, so most runs pay a config read and no network. Never throws.
@@ -645,7 +645,9 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
       repoCommonDir = here === MOCK_COMMON_GIT_DIR ? null : here;
     }
 
-    const client = createGatewayClient(config.getEnvironment(envName));
+    const envConfig = config.getEnvironment(envName);
+    renderOpts.localScores = envConfig.mode === 'local-embedded';
+    const client = createGatewayClient(envConfig);
     openClient = client as { close?: () => void };
 
     // In local mode, a git repository that has never been added to Align (no decisions stamped
@@ -1402,13 +1404,40 @@ function reviewByNote(d: RelatedDecision, now: number): string {
   return day && ms !== null && now >= ms + 86_400_000 ? ` (review-by date ${day} has passed)` : '';
 }
 
+// One definition of a weak local match, shared by the bullet tag and the closing-line gate so
+// the forced one-line user report is omitted if and only if every bullet says "(weak match)".
+// similarity 0 is no score at all: a row added because it replaces a retrieved rule, not a match (#768 review).
+function isWeakLocalMatch(d: RelatedDecision, localScores: boolean): boolean {
+  return localScores && d.found_by !== 'affects' && d.similarity !== 0 && isWeak(d.similarity);
+}
+
 // Why a row is in the list, when that changes how much it should weigh. A file its `affects:` globs cover is a fact;
 // a local score under the weak-match line `align ask` already uses is a guess the agent should weigh lightly (shared
 // words like "token" land here). A team graph's scores are on another scale, so only local ones are labelled.
 function matchNote(d: RelatedDecision, localScores: boolean): string {
   if (d.found_by === 'affects') return ' (its affects: covers this file)';
-  // similarity 0 is no score at all: a row added because it replaces a retrieved rule, not a match (#768 review).
-  return localScores && d.similarity !== 0 && isWeak(d.similarity) ? ' (weak match)' : '';
+  return isWeakLocalMatch(d, localScores) ? ' (weak match)' : '';
+}
+
+// True when every surfaced hit is a local "(weak match)" guess with no stronger signal (git blame
+// writer, affects: rule, non-weak score, verdict, or retrieval/blame failure). Keeps the bullets
+// and check guidance for the agent without forcing user-facing chatter over shared-word guesses.
+function isWeakOnlyAdvisory(
+  decisions: RelatedDecision[],
+  opts: AdvisoryRenderOpts,
+  wrote: RelatedDecision[],
+  retrievalFailed: boolean,
+  verdict: VerdictOutcome,
+): boolean {
+  const localScores = opts.localScores ?? false;
+  return (
+    wrote.length === 0 &&
+    verdict.kind === 'not_requested' &&
+    !retrievalFailed &&
+    !opts.couldNotAttribute &&
+    decisions.length > 0 &&
+    decisions.every((d) => isWeakLocalMatch(d, localScores))
+  );
 }
 
 // A title reaches the agent too, so it gets the excerpt's redaction and control stripping.
@@ -1479,7 +1508,11 @@ export function buildRelatedOutput(
     ...(opts.couldNotAttribute ? [blameNote(opts.couldNotAttribute)] : []),
     ...(opts.staleGraph ? [opts.staleGraph] : []),
     // The model is the only reader of this text; without this line the user cannot tell the hook ran.
-    'Tell the user in one line which of these you checked against and whether this change agrees with it.',
+    // Skip it when every surfaced hit is a local weak match with no stronger signal so the agent
+    // still checks them quietly instead of interrupting the user over shared-word guesses.
+    ...(isWeakOnlyAdvisory(decisions, opts, wrote, retrievalFailed, verdict)
+      ? []
+      : ['Tell the user in one line which of these you checked against and whether this change agrees with it.']),
   ].join('\n');
   return renderForHost(summary, opts, false);
 }
