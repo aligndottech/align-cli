@@ -59,7 +59,9 @@ let fileLinks = true;
 const startCwd = process.cwd();
 
 beforeAll(() => {
-  root = realpathSync(mkdtempSync(path.join(tmpdir(), 'align-outside-')));
+  // .native expands Windows 8.3 short names (tmpdir() can return C:\Users\RUNNER~1\...);
+  // the JS realpathSync keeps them, so it would never equal the long-form cwd the hook sets.
+  root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'align-outside-')));
   repo = path.join(root, 'repo');
   nested = path.join(repo, 'nested-repo');
   other = path.join(root, 'other');
@@ -191,13 +193,13 @@ describe('the pre-edit hook only checks files in the repository it runs in', () 
     const absTarget = path.join(repo, 'src', 'sessions.ts');
     const absOut = await preEdit(scratch, absTarget);
     expect(mockCheckAlignment).toHaveBeenCalledWith('Store sessions in Postgres.', absTarget, expect.objectContaining({ depth: 'related' }));
-    expect(realpathSync(process.cwd())).toBe(repo);
+    expect(realpathSync.native(process.cwd())).toBe(repo);
     expect(absOut).toContain('Chose Postgres for sessions');
 
     mockCheckAlignment.mockClear();
     const relOut = await preEdit(scratch, path.relative(scratch, absTarget));
     expect(mockCheckAlignment).toHaveBeenCalledWith('Store sessions in Postgres.', path.join('src', 'sessions.ts'), expect.objectContaining({ depth: 'related' }));
-    expect(realpathSync(process.cwd())).toBe(repo);
+    expect(realpathSync.native(process.cwd())).toBe(repo);
     expect(relOut).toContain('Chose Postgres for sessions');
   });
 
