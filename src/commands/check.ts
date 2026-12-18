@@ -9,9 +9,8 @@ import { resolveEnv } from '../lib/resolve-env.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { getBaseDiff, getCurrentBranch, getHeadDiff, getStagedDiff, isGitRepo, listBranchNames, pickBaseRef } from '../lib/git.js';
 import type { AlignmentResult } from '../lib/gateway-client.js';
-import { type HookPayload, patchTargetPaths, readHookPayload } from '../lib/hook-payload.js';
-import { isApplyPatch } from '../lib/blame-attribution.js';
-import { intentPathOf, qualifyingPaths } from '../lib/patch-targets.js';
+import { type HookPayload, readHookPayload } from '../lib/hook-payload.js';
+import { inputTargetPaths, intentPathOf, qualifyingPaths } from '../lib/patch-targets.js';
 import { lineWriterCheck, proposedChangeText, type RelatedDecision } from '../lib/agent/edit-text.js';
 import { stripTrailers } from '../lib/reason-extract.js';
 import { type AgentUse, recordAgentUse } from '../lib/agent-use-telemetry.js';
@@ -545,19 +544,32 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
 
     let text: string;
     let context: string;
-    let patchPaths: string[] = [];
+    let targetPaths: string[] = [];
     let preCwdCommonDir: string | null | undefined;
     if (pre) {
       text = proposedChangeText(payload?.tool_input);
       if (!text.trim()) process.exit(0);
       context = payload?.tool_input?.file_path ?? '';
-      // A multi-file apply_patch: work from the first file inside a qualifying repo and not gitignored,
-      // not simply the first file named (#768 review). None qualifying keeps the old behaviour.
-      const patch = payload?.tool_input?.content;
-      if (typeof patch === 'string' && isApplyPatch(patch) && context === patchTargetPaths(patch)[0]) {
+      // A multi-file apply_patch or edits[] batch: filter every target path to files inside the
+      // qualifying repo and not untracked-gitignored so a leading README, scratch file, or
+      // ignored artifact does not hide source edits that follow (#768 review).
+      const rawTargets = inputTargetPaths(payload?.tool_input);
+      if (!context && rawTargets.length === 1 && payload?.tool_input) {
+        context = payload.tool_input.file_path = rawTargets[0]!;
+      } else if (rawTargets.length > 1) {
         preCwdCommonDir = await commonGitDir(realPathOf(process.cwd()));
-        patchPaths = await qualifyingPaths(patchTargetPaths(patch), async (p) => (await resolveAdvisoryRepo(p, preCwdCommonDir)) !== null && !(await isUntrackedGitignored(p)));
-        if (patchPaths.length && payload?.tool_input) context = payload.tool_input.file_path = patchPaths[0]!;
+        let anchorCommonDir: string | null = preCwdCommonDir === MOCK_COMMON_GIT_DIR ? null : preCwdCommonDir;
+        targetPaths = await qualifyingPaths(rawTargets, async (p) => {
+          const b = await resolveAdvisoryRepo(p, preCwdCommonDir);
+          if (!b) return false;
+          if (anchorCommonDir !== null && b.commonDir !== anchorCommonDir) return false;
+          if (await isUntrackedGitignored(p)) return false;
+          if (anchorCommonDir === null) anchorCommonDir = b.commonDir;
+          return true;
+        });
+        if (targetPaths.length && payload?.tool_input) {
+          context = payload.tool_input.file_path = intentPathOf(targetPaths) ?? targetPaths[0]!;
+        }
       }
     } else {
       if (!(await isGitRepo())) process.exit(0);
@@ -628,7 +640,12 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
       if (!boundary) process.exit(0);
       repoCommonDir = boundary.commonDir;
       if (boundary.anchorDir) {
-        const absTarget = context ? path.resolve(process.cwd(), context) : '';
+        const prevCwd = process.cwd();
+        const absTarget = context ? path.resolve(prevCwd, context) : '';
+        const absTargets = targetPaths.map((p) => (path.isAbsolute(p) ? p : path.resolve(prevCwd, p)));
+        const absEditPaths = Array.isArray(payload?.tool_input?.edits)
+          ? payload.tool_input.edits.map((e) => (e?.file_path && !path.isAbsolute(e.file_path) ? path.resolve(prevCwd, e.file_path) : undefined))
+          : undefined;
         try {
           process.chdir(boundary.anchorDir);
         } catch {
@@ -637,6 +654,12 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
         if (context && !path.isAbsolute(context)) {
           context = path.relative(process.cwd(), absTarget);
           if (payload?.tool_input) payload.tool_input.file_path = context;
+        }
+        targetPaths = targetPaths.map((p, i) => (path.isAbsolute(p) ? p : path.relative(process.cwd(), absTargets[i]!)));
+        if (absEditPaths && Array.isArray(payload?.tool_input?.edits)) {
+          payload.tool_input.edits.forEach((e, i) => {
+            if (absEditPaths[i]) e.file_path = path.relative(process.cwd(), absEditPaths[i]!);
+          });
         }
       }
     } else {
@@ -743,25 +766,31 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // has to call the model, so it often will not fit, and then the titles go out as before.
     // Runs beside retrieval, not before it: blame is local and bounded, so it adds nothing to the
     // hook's wall clock. PRE only - a landed edit has no "lines about to change".
-    const writtenBy = pre ? lineWriterCheck(client, payload?.tool_input, cwd) : Promise.resolve({ wrote: [] as RelatedDecision[], couldNotLook: null });
+    const writtenBy = pre
+      ? lineWriterCheck(client, payload?.tool_input, cwd, targetPaths.length ? { paths: targetPaths } : undefined)
+      : Promise.resolve({ wrote: [] as RelatedDecision[], couldNotLook: null });
     // How far the graph is behind this repo: one git call, beside retrieval, and never more than a note.
     const head = importedHead(cwd).catch(() => null);
     let found: RelatedDecision[] | null = null;
     let markNotes: string[] = [];
     // A dependency the edit adds is a sentence retrieval can match; raw JSON or an import line is not
     // (src/lib/agent/dependency-intent.ts). Asked beside the raw text, in the same retrieval window.
-    const depQuery = dependencyIntentQuery(payload?.tool_input, payload?.cwd ?? cwd);
+    const depQuery = dependencyIntentQuery(payload?.tool_input, payload?.cwd ?? cwd, targetPaths.length ? targetPaths : undefined);
     const related = (query: string, intent?: string): Promise<AlignmentResult | null> =>
       Promise.race([
         // The SAME embedding retrieval `align check` uses, minus the adjudication. Plain
         // `searchDecisions` is keyword-based and returns nothing for a sentence of edit
         // content, which is why this path needed gateway #1415 rather than the search API.
-        client.checkAlignment(query, context, { depth: 'related', ...(intent ? { intent } : {}) }),
+        client.checkAlignment(query, context, {
+          depth: 'related',
+          ...(intent ? { intent } : {}),
+          ...(targetPaths.length > 1 ? { paths: targetPaths } : {}),
+        }),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), RETRIEVAL_TIMEOUT_MS)),
       ]);
     try {
       const [result, depResult] = await Promise.all([
-        related(text, intentLine({ filePath: intentPathOf(patchPaths) ?? filePath, text })),
+        related(text, intentLine({ filePath: intentPathOf(targetPaths) ?? filePath, text })),
         depQuery ? related(depQuery).catch(() => null) : Promise.resolve(null),
       ]);
       const merged = mergeRelated(result?.relevant_decisions, depResult?.relevant_decisions);
@@ -1552,10 +1581,19 @@ interface ChangeIdentity {
 
 function changeIdentityOf(payload: HookPayload | null): ChangeIdentity {
   const input = payload?.tool_input;
+  // Multi-file and MultiEdit batches carry per-edit paths/old_string/content inside edits[], so include
+  // them in oldString to keep distinct batches from colliding on the same deferred verdict hash.
+  const oldString = typeof input?.old_string === 'string'
+    ? input.old_string
+    : Array.isArray(input?.edits)
+      ? input.edits
+          .map((e) => `${e?.file_path ?? ''}\u001f${e?.content !== undefined ? 'w' : 'e'}\u001f${e?.old_string ?? ''}\u001f${(e?.new_string ?? e?.content ?? '').length}`)
+          .join('\u001e')
+      : '';
   return {
     toolName: payload?.tool_name ?? '',
     filePath: input?.file_path ?? '',
-    oldString: typeof input?.old_string === 'string' ? input.old_string : '',
+    oldString,
     text: proposedChangeText(input),
   };
 }

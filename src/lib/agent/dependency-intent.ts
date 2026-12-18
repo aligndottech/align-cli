@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import path from 'node:path';
-import type { HookToolInput } from '../hook-payload.js';
+import type { HookToolEdit, HookToolInput } from '../hook-payload.js';
 
 /**
  * Deterministic dependency intent for the advisory hook.
@@ -154,32 +154,59 @@ function sentence(names: string[], manifestPath: string, cwd: string): string {
   return `Add dependency ${shown} to ${rel && !rel.startsWith('..') ? rel : path.basename(manifestPath)}`;
 }
 
+function singleFileDependencyIntent(input: HookToolInput, cwd: string): string | null {
+  if (!input.file_path) return null;
+  const file = path.resolve(cwd, input.file_path);
+  const disk = readOrNull(file);
+  const change = beforeAfter(disk, input);
+  if (!change) return null;
+
+  if (path.basename(file) === 'package.json') {
+    const before = depNames(change.before.trim() ? change.before : '{}');
+    const after = depNames(change.after);
+    if (!before || !after) return null;
+    const added = [...after].filter((n) => !before.has(n));
+    return added.length ? sentence(added, file, cwd) : null;
+  }
+
+  if (!SOURCE_EXT.has(path.extname(file))) return null;
+  const found = knownPackages(file, cwd);
+  if (!found) return null;
+  const root = path.dirname(found.manifest);
+  // A baseUrl import (`src/foo`, `components/x`) names a project folder, not a package.
+  const isFolder = (n: string): boolean => !n.startsWith('@') && existsSync(path.join(root, n));
+  const already = new Set(importedPackages(change.before));
+  const added = importedPackages(change.after).filter((n) => !found.known.has(n) && !already.has(n) && !isFolder(n));
+  return added.length ? sentence(added, found.manifest, cwd) : null;
+}
+
 /** A sentence describing the dependency this edit adds, or null when it adds none. */
-export function dependencyIntentQuery(input: HookToolInput | undefined, cwd: string): string | null {
+export function dependencyIntentQuery(input: HookToolInput | undefined, cwd: string, allowedPaths?: string[]): string | null {
   try {
-    if (!input?.file_path) return null;
-    const file = path.resolve(cwd, input.file_path);
-    const disk = readOrNull(file);
-    const change = beforeAfter(disk, input);
-    if (!change) return null;
-
-    if (path.basename(file) === 'package.json') {
-      const before = depNames(change.before.trim() ? change.before : '{}');
-      const after = depNames(change.after);
-      if (!before || !after) return null;
-      const added = [...after].filter((n) => !before.has(n));
-      return added.length ? sentence(added, file, cwd) : null;
+    if (!input) return null;
+    if (Array.isArray(input.edits) && input.edits.some((e) => typeof e?.file_path === 'string' && e.file_path)) {
+      const allowed = allowedPaths?.length ? new Set(allowedPaths.map((p) => path.resolve(cwd, p))) : null;
+      const byFile = new Map<string, { target: string; edits: HookToolEdit[] }>();
+      for (const e of input.edits) {
+        const target = typeof e?.file_path === 'string' && e.file_path ? e.file_path : input.file_path;
+        if (!target) continue;
+        const abs = path.resolve(cwd, target);
+        if (allowed && !allowed.has(abs)) continue;
+        const group = byFile.get(abs);
+        if (group) group.edits.push(e);
+        else byFile.set(abs, { target, edits: [e] });
+      }
+      for (const { target, edits } of byFile.values()) {
+        const writeItem = edits.find((e) => typeof e.content === 'string');
+        const sub: HookToolInput = writeItem
+          ? { file_path: target, content: writeItem.content }
+          : { file_path: target, edits };
+        const q = singleFileDependencyIntent(sub, cwd);
+        if (q) return q;
+      }
+      return null;
     }
-
-    if (!SOURCE_EXT.has(path.extname(file))) return null;
-    const found = knownPackages(file, cwd);
-    if (!found) return null;
-    const root = path.dirname(found.manifest);
-    // A baseUrl import (`src/foo`, `components/x`) names a project folder, not a package.
-    const isFolder = (n: string): boolean => !n.startsWith('@') && existsSync(path.join(root, n));
-    const already = new Set(importedPackages(change.before));
-    const added = importedPackages(change.after).filter((n) => !found.known.has(n) && !already.has(n) && !isFolder(n));
-    return added.length ? sentence(added, found.manifest, cwd) : null;
+    return singleFileDependencyIntent(input, cwd);
   } catch {
     return null;
   }

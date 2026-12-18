@@ -2,8 +2,11 @@ import { execa } from 'execa';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isHousekeepingTitle, isNonBehaviouralType } from './commit-shape.js';
-import type { HookToolInput } from './hook-payload.js';
+import type { HookToolEdit, HookToolInput } from './hook-payload.js';
+import { isApplyPatch, patchTargetPaths } from './patch-targets.js';
 import { repoFromRemoteUrl } from './repo-identity.js';
+
+export { isApplyPatch };
 
 /**
  * The decisions that WROTE the lines an agent is about to change.
@@ -31,12 +34,16 @@ export interface LineWriters {
   commitShas: string[];
   /** Lower-cased `https://github.com/<owner>/<repo>/pull/<n>` for squash-merged PRs. */
   prUrls: string[];
+  /** Present on a multi-file edit when earlier files were attributed before a later file timed out or failed. */
+  couldNotLook?: CouldNotLook['couldNotLook'];
 }
 
 /** Inside the hook's 10s timeout and the 2.5s retrieval race it runs beside. */
 export const BLAME_TIMEOUT_MS = 1500;
-/** A rewrite of a huge file would blame thousands of lines for no extra signal. */
-const MAX_BLAME_LINES = 400;
+/** A rewrite of a huge file (or a huge multi-file batch) would blame thousands of lines for no extra signal. */
+export const MAX_BLAME_LINES = 400;
+/** Upper bound on files blamed in a single multi-file edit so subprocess fan-out stays bounded. */
+export const MAX_BLAME_FILES = 8;
 const MAX_OCCURRENCES = 3;
 
 export type Range = [start: number, end: number];
@@ -72,12 +79,29 @@ function rangesChangedBy(current: string, next: string): Range[] {
   return end > head ? [[head + 1, end]] : [];
 }
 
-const PATCH_BEGIN = /^\*\*\* Begin Patch\s*$/m;
 const PATCH_HEADER = /^\*\*\* (Update|Add|Delete) File: (.+?)\s*$/;
+const PATCH_MOVE = /^\*\*\* Move to: (.+?)\s*$/;
 
-/** True when `content` is an apply_patch blob (Codex, OpenCode), not the new text of the file. */
-export function isApplyPatch(content: string): boolean {
-  return PATCH_BEGIN.test(content);
+/** Resolve the on-disk source path for an apply_patch target (maps a `Move to:` destination back to its `Update File:` source). */
+function patchSourcePathFor(patch: string, file: string, cwd: string): string {
+  const target = path.resolve(cwd, file);
+  let pendingUpdate: string | null = null;
+  for (const raw of patch.split(/\r?\n/)) {
+    const header = PATCH_HEADER.exec(raw);
+    if (header) {
+      pendingUpdate = header[1] === 'Update' ? header[2]! : null;
+      if (pendingUpdate && path.resolve(cwd, pendingUpdate) === target) return pendingUpdate;
+      continue;
+    }
+    const move = PATCH_MOVE.exec(raw);
+    if (move && pendingUpdate) {
+      if (path.resolve(cwd, move[1]!) === target) return pendingUpdate;
+      pendingUpdate = null;
+    } else if (raw.startsWith('@@') || raw.startsWith('*** End Patch')) {
+      pendingUpdate = null;
+    }
+  }
+  return file;
 }
 
 /**
@@ -133,16 +157,29 @@ function rangesOfPatch(current: string, patch: string, file: string, cwd: string
   return out;
 }
 
-function capped(ranges: Range[]): Range[] {
-  let budget = MAX_BLAME_LINES;
-  const out: Range[] = [];
-  for (const [s, e] of ranges) {
-    if (budget <= 0) break;
-    const end = Math.min(e, s + budget - 1);
-    out.push([s, end]);
-    budget -= end - s + 1;
+function mergeRanges(ranges: Range[]): Range[] {
+  if (ranges.length <= 1) return ranges;
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const out: Range[] = [[sorted[0]![0], sorted[0]![1]]];
+  for (let i = 1; i < sorted.length; i++) {
+    const [s, e] = sorted[i]!;
+    const prev = out[out.length - 1]!;
+    if (s <= prev[1] + 1) prev[1] = Math.max(prev[1], e);
+    else out.push([s, e]);
   }
   return out;
+}
+
+function capped(ranges: Range[], budget = MAX_BLAME_LINES): { ranges: Range[]; used: number } {
+  let left = budget;
+  const out: Range[] = [];
+  for (const [s, e] of mergeRanges(ranges)) {
+    if (left <= 0) break;
+    const end = Math.min(e, s + left - 1);
+    out.push([s, end]);
+    left -= end - s + 1;
+  }
+  return { ranges: out, used: budget - left };
 }
 
 /** owner/repo from a GitHub remote url, lower-cased; null for anything else. Read as the repo identity is, so the two agree on every remote. */
@@ -180,6 +217,8 @@ export interface BlameOpts {
   timeoutMs?: number;
   /** Test seam: runs one git command. Defaults to the real git; the budget is enforced around it either way. */
   runGit?: (args: string[], cwd: string, timeoutMs: number) => Promise<{ stdout: string }>;
+  /** Explicit qualifying target paths to blame (used by the advisory hook for multi-file edits). */
+  paths?: string[];
 }
 
 export type GitRun = (args: string[]) => Promise<{ stdout: string }>;
@@ -229,42 +268,165 @@ export async function prUrlsFor(commits: BlamedCommit[], run: GitRun): Promise<s
   return repo ? [...prNumbers].map((n) => `https://github.com/${repo}/pull/${n}`) : [];
 }
 
+interface BlamePlanItem {
+  /** Path string relative to cwd or absolute, used for prose filtering and patch matching. */
+  target: string;
+  /** Resolved on-disk path to read and blame. */
+  file: string;
+  mode:
+    | { kind: 'patch'; patch: string }
+    | { kind: 'write'; content: string }
+    | { kind: 'edits'; edits: HookToolEdit[] };
+}
+
+function buildBlamePlan(input: HookToolInput, cwd: string, opts: BlameOpts): BlamePlanItem[] {
+  const allowed = opts.paths?.length ? new Set(opts.paths.map((p) => path.resolve(cwd, p))) : null;
+  const seen = new Set<string>();
+  const out: BlamePlanItem[] = [];
+
+  if (typeof input.content === 'string' && isApplyPatch(input.content)) {
+    const candidates = opts.paths?.length
+      ? opts.paths
+      : typeof input.file_path === 'string' && input.file_path
+        ? [input.file_path]
+        : patchTargetPaths(input.content);
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      const source = patchSourcePathFor(input.content, candidate, cwd);
+      const file = path.resolve(cwd, source);
+      if (seen.has(file)) continue;
+      seen.add(file);
+      out.push({ target: source, file, mode: { kind: 'patch', patch: input.content } });
+    }
+    return out;
+  }
+
+  if (Array.isArray(input.edits)) {
+    const byFile = new Map<string, { target: string; edits: HookToolEdit[] }>();
+    for (const e of input.edits) {
+      const target = typeof e?.file_path === 'string' && e.file_path ? e.file_path : input.file_path;
+      if (typeof target !== 'string' || !target) continue;
+      const file = path.resolve(cwd, target);
+      if (allowed && !allowed.has(file)) continue;
+      const group = byFile.get(file);
+      if (group) group.edits.push(e);
+      else byFile.set(file, { target, edits: [e] });
+    }
+    for (const [file, { target, edits }] of byFile) {
+      out.push({ target, file, mode: { kind: 'edits', edits } });
+    }
+    return out;
+  }
+
+  if (typeof input.file_path !== 'string' || !input.file_path) return out;
+  const file = path.resolve(cwd, input.file_path);
+  if (allowed && !allowed.has(file)) return out;
+  if (typeof input.content === 'string') {
+    out.push({ target: input.file_path, file, mode: { kind: 'write', content: input.content } });
+  } else {
+    out.push({ target: input.file_path, file, mode: { kind: 'edits', edits: [{ old_string: input.old_string, new_string: input.new_string }] } });
+  }
+  return out;
+}
+
+function rangesForPlanItem(item: BlamePlanItem, current: string, cwd: string): Range[] | null {
+  if (item.mode.kind === 'patch') {
+    return rangesOfPatch(current, item.mode.patch, item.target, cwd);
+  }
+  if (item.mode.kind === 'write') {
+    return rangesChangedBy(current, item.mode.content);
+  }
+  const ranges: Range[] = [];
+  for (const e of item.mode.edits) {
+    if (typeof e.old_string === 'string') ranges.push(...rangesOfText(current, e.old_string));
+    else if (typeof e.content === 'string') ranges.push(...rangesChangedBy(current, e.content));
+  }
+  return ranges;
+}
+
 export async function findLineWriters(
   input: HookToolInput | undefined,
   cwd: string,
   opts: BlameOpts = {},
 ): Promise<LineWriters | CouldNotLook | null> {
   try {
-    if (!input || typeof input.file_path !== 'string' || !input.file_path) return null;
-    if (isProseOrGeneratedFile(input.file_path)) return null;
-    const file = path.resolve(cwd, input.file_path);
-    const current = await readFile(file, 'utf8');
+    if (!input) return null;
+    const plan = buildBlamePlan(input, cwd, opts);
+    if (!plan.length) return null;
 
-    let ranges: Range[] = [];
-    if (typeof input.content === 'string' && isApplyPatch(input.content)) {
-      const patched = rangesOfPatch(current, input.content, input.file_path, cwd);
-      if (!patched) return null;
-      ranges = patched;
-    } else if (typeof input.content === 'string') {
-      ranges = rangesChangedBy(current, input.content);
-    } else {
-      const olds = Array.isArray(input.edits) ? input.edits.map((e) => e.old_string) : [input.old_string];
-      for (const old of olds) if (typeof old === 'string') ranges.push(...rangesOfText(current, old));
-    }
-    ranges = capped(ranges);
-    if (!ranges.length) return null;
+    const totalBudgetMs = opts.timeoutMs ?? BLAME_TIMEOUT_MS;
+    const deadline = Date.now() + totalBudgetMs;
+    const remainingMs = (): number => deadline - Date.now();
 
-    const run = makeGitRunner(opts, path.dirname(file));
-    let commits: BlamedCommit[];
-    try {
-      commits = await blameCommits(file, ranges, run);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (NOTHING_TO_BLAME.test(message)) return null;
-      return { couldNotLook: message.includes('blame budget exceeded') ? 'timed out' : 'git failed' };
+    const seenCommits = new Map<string, BlamedCommit>();
+    let firstBlamedDir: string | null = null;
+    let remainingLines = MAX_BLAME_LINES;
+    let blamedFiles = 0;
+    let failure: CouldNotLook['couldNotLook'] | null = null;
+
+    for (const item of plan) {
+      if (blamedFiles >= MAX_BLAME_FILES || remainingLines <= 0) break;
+      if (isProseOrGeneratedFile(item.target)) continue;
+
+      let current: string;
+      try {
+        current = await readFile(item.file, 'utf8');
+      } catch {
+        // Missing/new/unreadable file has nothing on disk to blame; keep checking later files.
+        continue;
+      }
+
+      const rawRanges = rangesForPlanItem(item, current, cwd);
+      if (!rawRanges || !rawRanges.length) continue;
+      const { ranges, used } = capped(rawRanges, remainingLines);
+      if (!ranges.length) break;
+
+      const leftMs = remainingMs();
+      if (leftMs <= 0) {
+        failure = 'timed out';
+        break;
+      }
+
+      blamedFiles++;
+      remainingLines -= used;
+      const run = makeGitRunner({ ...opts, timeoutMs: leftMs }, path.dirname(item.file));
+      let commits: BlamedCommit[];
+      try {
+        commits = await blameCommits(item.file, ranges, run);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (NOTHING_TO_BLAME.test(message)) {
+          // Untracked or outside-repo file: restore the line budget so tracked files after it are still blamed.
+          remainingLines += used;
+          continue;
+        }
+        const kind: CouldNotLook['couldNotLook'] =
+          message.includes('blame budget exceeded') || /timed out/i.test(message) ? 'timed out' : 'git failed';
+        failure = kind;
+        if (kind === 'timed out') break;
+        continue;
+      }
+
+      if (commits.length && firstBlamedDir === null) firstBlamedDir = path.dirname(item.file);
+      for (const c of commits) {
+        if (!seenCommits.has(c.sha)) seenCommits.set(c.sha, c);
+      }
     }
-    if (!commits.length) return null;
-    return { commitShas: commits.map((c) => c.sha), prUrls: await prUrlsFor(commits, run) };
+
+    const allCommits = [...seenCommits.values()];
+    if (!allCommits.length) {
+      return failure ? { couldNotLook: failure } : null;
+    }
+
+    const remoteBudgetMs = remainingMs();
+    const prUrls = firstBlamedDir && remoteBudgetMs > 0
+      ? await prUrlsFor(allCommits, makeGitRunner({ ...opts, timeoutMs: remoteBudgetMs }, firstBlamedDir))
+      : [];
+    return {
+      commitShas: allCommits.map((c) => c.sha),
+      prUrls,
+      ...(failure ? { couldNotLook: failure } : {}),
+    };
   } catch {
     return null;
   }

@@ -199,4 +199,47 @@ describe('the edit hook retrieval: affects: stays inside the current repo (#768 
     expect(shown).not.toContain(ids.get('ADR 002 of other/svc'));
   });
 
+  it('matches affects: across every path in opts.paths, deduplicates rows, and respects MAX_GOVERNING', async () => {
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/app.git'], { cwd: dir });
+    const c = client();
+    const ids = await ingest(c, [
+      {
+        source_url: 'https://github.com/acme/app/blob/main/docs/adr/0010-auth.md',
+        title: 'ADR 0010: Auth invariant',
+        raw_text: '---\naffects:\n  - src/auth/**\n---\n# ADR 0010\n\nAuth tokens require rotation.',
+        platform: 'docs',
+      },
+      {
+        source_url: 'https://github.com/acme/app/blob/main/docs/adr/0011-billing.md',
+        title: 'ADR 0011: Billing invariant',
+        raw_text: '---\naffects:\n  - src/billing/**\n  - src/auth/**\n---\n# ADR 0011\n\nLedger entries stay append-only.',
+        platform: 'docs',
+      },
+      {
+        source_url: 'https://github.com/acme/app/blob/main/docs/adr/0012-extra.md',
+        title: 'ADR 0012: Extra invariant',
+        raw_text: '---\naffects:\n  - src/billing/**\n---\n# ADR 0012\n\nThird governing doc over cap.',
+        platform: 'docs',
+      },
+      {
+        source_url: 'https://github.com/other/svc/blob/main/docs/adr/0099-foreign.md',
+        title: 'ADR 0099: Foreign repo',
+        raw_text: '---\naffects:\n  - src/billing/**\n---\n# ADR 0099\n\nDifferent repo.',
+        platform: 'docs',
+      },
+      commit(1, ['src/a.ts'], 'schema validation for a'),
+    ]);
+
+    // context is README.md (not covered), while paths covers src/auth/session.ts and src/billing/ledger.ts.
+    const r = await c.checkAlignment('rename the schema field', path.join(dir, 'README.md'), {
+      depth: 'related',
+      paths: [path.join(dir, 'README.md'), path.join(dir, 'src/auth/session.ts'), path.join(dir, 'src/billing/ledger.ts')],
+    });
+    const pinned = r.relevant_decisions.filter((d) => (d as { found_by?: string }).found_by === 'affects');
+    expect(pinned).toHaveLength(2);
+    expect(new Set(pinned.map((d) => d.id)).size).toBe(2);
+    expect(r.relevant_decisions.map((d) => d.id)).not.toContain(ids.get('ADR 0099: Foreign repo'));
+    expect(r.relevant_decisions.map((d) => d.id)).toContain(ids.get('schema validation for a'));
+  });
 });
