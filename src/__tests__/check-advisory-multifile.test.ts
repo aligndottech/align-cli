@@ -133,7 +133,8 @@ async function runAdvisory(payload: unknown, extraArgs: string[] = []): Promise<
 }
 
 beforeAll(async () => {
-  root = realpathSync(mkdtempSync(path.join(tmpdir(), 'align-advisory-multi-')));
+  // .native expands Windows 8.3 short names (RUNNER~1); see check-advisory-outside-repo.test.ts.
+  root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'align-advisory-multi-')));
   repo = path.join(root, 'repo');
   scratch = path.join(root, 'scratch');
   dbPath = path.join(root, 'local.db');
@@ -304,7 +305,7 @@ describe('align check --advisory on multi-file edits', () => {
         ],
       },
     });
-    expect(realpathSync(process.cwd())).toBe(repo);
+    expect(realpathSync.native(process.cwd())).toBe(repo);
     expect(out).toContain('feat: cap session token TTL at 300s (#77)');
     expect(out).toContain('ADR 0004: Billing ledger invariants (its affects: covers this file)');
   });
