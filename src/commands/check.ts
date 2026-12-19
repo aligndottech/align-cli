@@ -876,8 +876,12 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     }
 
     if (fresh.length || wrote.length) {
-      markSurfaced(dedupScope(cwd, payload?.session_id), [...wrote, ...fresh].map((d) => d.id));
-      emit(buildRelatedOutput(fresh, renderOpts, wrote, false, verdict, text));
+      const related = buildRelatedOutput(fresh, renderOpts, wrote, false, verdict, text);
+      // A null render means this host has no channel for it at this event (Gemini, Cursor and Copilot
+      // CLI on a pre-edit). Marking it surfaced would make the sibling post-edit hook, the only place
+      // they can hear it, skip it as already shown.
+      if (related !== null) markSurfaced(dedupScope(cwd, payload?.session_id), [...wrote, ...fresh].map((d) => d.id));
+      emit(related);
     }
     // Decisions found. Only a verdict that actually came back says aligned or conflicting; a failed
     // one is unknown, and "not asked" or "did not fit the window" is just related.

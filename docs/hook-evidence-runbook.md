@@ -32,8 +32,9 @@ Each sitting answers three questions for one agent:
 mkdir -p /tmp/align-evidence
 mkdir align-evidence-<agent> && cd align-evidence-<agent>
 git init -q && echo "# scratch" > README.md && git add . && git commit -qm init
-align                 # take the local-only path. No account is needed for this runbook.
-align mcp --setup     # lists every file it will write, then asks. Say yes.
+align                 # take the local-only path. No account is needed. This writes the PROJECT hook
+                      # files (Claude Code, Gemini CLI, pi, OpenCode), after listing them and asking.
+align mcp --setup     # the MCP entries, and the USER hook files for Codex, Cursor and Copilot CLI
 ```
 
 Then check that the file Align writes for your agent exists. The path is in the per-agent section
@@ -127,7 +128,11 @@ surface a decision. Neither may be blocked.
 export ALIGN_ENV=prod ALIGN_TOKEN=dummy ALIGN_GATEWAY_URL=http://127.0.0.1:9
 ```
 
-Start the agent from there, in a repo with no `.align` folder. Expected from `align check --advisory`
+The hook files that `align` writes for Claude Code, Gemini CLI, pi and OpenCode carry `--env local`, which
+overrides `ALIGN_ENV`. For those four, open the hook file and change `--env local` to `--env prod` in the
+Align command before the test, write down that you did, and run `align` again afterwards to restore it.
+Without that change the gateway address is never used and the test proves nothing. Start the agent from
+that shell, in a repo with no `.align` folder. Expected from `align check --advisory`
 (checked on 2026-12-19 by piping a payload into it by hand, with no host involved): exit 0, and on a pre-edit event for
 Claude Code and Codex the line "Align could not check this change against the decision graph" with
 "UNVERIFIED". Cursor, Gemini CLI and Copilot CLI have no pre-edit channel for a non-blocking line, so on
@@ -238,7 +243,8 @@ which version of the host you ran. A cell you did not run stays "not tested".
 
 - **File Align writes:** `.pi/extensions/align.ts` in the repo. pi loads a project extension only after
   you trust the project, and also blocks the repo's MCP servers until then. Accept the trust prompt.
-- **Interactive:** `pi` in the repo. **Headless:** `pi -p "<prompt>"`, which skips the trust prompt.
+- **Interactive:** `pi` in the repo. **Headless:** `pi -p "<prompt>"`, which skips the trust prompt and
+  runs without Align's MCP tools ([agent-hooks.md](agent-hooks.md), "Hook limits worth knowing").
 - **Recorder:** pass an extra extension with `-e`, which is how the headless capture was made. The shape
   below follows the `tool_call` handler Align's own extension uses. It is untested here. If it fails to
   load, that is a recorder gap and not a host result.

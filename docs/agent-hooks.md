@@ -33,7 +33,7 @@ out the agent entries and the user hook files, and does not touch project files.
 | Host | File `align` writes | Pre-edit check | Non-blocking context to the model | Can block | Payload fixture |
 |---|---|---|---|---|---|
 | **Claude Code** | project `.claude/settings.json` | yes (`PreToolUse`) | yes, on both Pre and Post | opt-in, critical retry only | real, headless runs only (2026-11-18, Claude Code 2.1.326); no interactive capture |
-| **pi** | project `.pi/extensions/align.ts` | yes (`tool_call`) | yes, via the `tool_result` content patch | opt-in, critical retry only | real: a 2026-11-12 session (pi 1.5.2, run mode not recorded) and a 2026-11-18 headless run (pi 1.2.0); no interactive capture |
+| **pi** | project `.pi/extensions/align.ts` | yes (`tool_call`) | yes, via the `tool_result` content patch | opt-in, critical retry only | real: a 2026-11-12 session driven by a scripted model (pi 1.5.2, run mode not recorded) and a 2026-11-18 headless run (pi 1.2.0); no interactive capture |
 | **Gemini CLI** | project `.gemini/settings.json` | yes (`BeforeTool`) | yes, on `AfterTool` only | opt-in, critical retry only | from Gemini's docs |
 | **OpenCode** | project `.opencode/plugins/align.js` | yes (`tool.execute.before`) | yes, by mutating the result in `tool.execute.after` | opt-in, critical retry only | real, headless runs only (2026-11-18, OpenCode 1.18.27); no interactive capture |
 | **Codex** | user `~/.codex/hooks.json` ([docs](https://developers.openai.com/codex/hooks)) | yes (`PreToolUse` on `apply_patch`) | yes, `PreToolUse` has `additionalContext` | opt-in, critical retry only | one real payload (`codex-pre.json`), run mode not recorded; no interactive capture |
