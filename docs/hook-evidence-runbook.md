@@ -21,7 +21,7 @@ Each sitting answers three questions for one agent:
   Do not use a key or login you did not set up for that tool.
 - Node 22.19 or newer, and `npm install -g @aligndottech/cli`. Write down `align --version`.
 - Gemini CLI only: the version must include the fix that maps Gemini's `BeforeTool` event to the pre-edit
-  check (ALI-2570). Gemini's documented payload names its event `BeforeTool`, and before the fix Align did not
+  check. Gemini's documented payload names its event `BeforeTool`, and before the fix Align did not
   treat that name as a pre-edit event, so the deny could not fire. That is the documented shape and not a
   live capture. Check that the release notes for your version mention the fix.
 - About 20 minutes per agent.
