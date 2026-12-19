@@ -238,6 +238,24 @@ describe('align check --advisory --format <host> (wiring)', () => {
     expect(stdout).toBe('');
   });
 
+  // A host with no pre-edit channel prints nothing at BeforeTool. Marking the decisions surfaced anyway makes
+  // the sibling AfterTool hook, the only place that host can hear them, skip them as already shown.
+  it.each(['gemini', 'cursor', 'copilot'])('does not mark decisions surfaced when %s has no pre-edit channel to show them on', async (format) => {
+    mockReadHookPayload.mockResolvedValue({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: 'db.ts', content: 'use mongo' } });
+    mockCheckAlignment.mockResolvedValue({ status: 'retrieved', confidence: 0, relevant_decisions: [{ id: 'd-1', title: 'Use PostgreSQL', summary: 's', status: 'active', similarity: 0.7 }] });
+    const { stdout } = await runCheck(['--advisory', '--format', format]);
+    expect(stdout).toBe('');
+    expect(mockMarkSurfaced).not.toHaveBeenCalled();
+  });
+
+  it('still marks decisions surfaced when the host has a pre-edit channel to show them on', async () => {
+    mockReadHookPayload.mockResolvedValue({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: 'db.ts', content: 'use mongo' } });
+    mockCheckAlignment.mockResolvedValue({ status: 'retrieved', confidence: 0, relevant_decisions: [{ id: 'd-1', title: 'Use PostgreSQL', summary: 's', status: 'active', similarity: 0.7 }] });
+    const { stdout } = await runCheck(['--advisory', '--format', 'claude']);
+    expect(stdout).toContain('Use PostgreSQL');
+    expect(mockMarkSurfaced).toHaveBeenCalledWith(expect.anything(), ['d-1']);
+  });
+
   it('emits Gemini additionalContext on an AfterTool', async () => {
     mockReadHookPayload.mockResolvedValue({ hook_event_name: 'PostToolUse', tool_name: 'write_file', tool_input: { content: 'x' } });
     const { stdout } = await runCheck(['--advisory', '--format', 'gemini']);
