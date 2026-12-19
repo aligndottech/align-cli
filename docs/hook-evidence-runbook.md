@@ -130,7 +130,8 @@ export ALIGN_ENV=prod ALIGN_TOKEN=dummy ALIGN_GATEWAY_URL=http://127.0.0.1:9
 
 The hook files that `align` writes for Claude Code, Gemini CLI, pi and OpenCode carry `--env local`, which
 overrides `ALIGN_ENV`. For those four, open the hook file and change `--env local` to `--env prod` in the
-Align command before the test, write down that you did, and run `align` again afterwards to restore it.
+Align command before the test, and write down that you did. Copy each hook file before you edit it, and copy
+the backup back afterwards. Running `align` again does not restore it: it keeps any hook that lacks `--env local`.
 Without that change the gateway address is never used and the test proves nothing. Start the agent from
 that shell, in a repo with no `.align` folder. Expected from `align check --advisory`
 (checked on 2026-12-19 by piping a payload into it by hand, with no host involved): exit 0, and on a pre-edit event for

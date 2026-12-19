@@ -813,8 +813,10 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
 
     if (found === null) {
       // Never silent on a non-answer. The writers are a deterministic answer in their own right.
-      if (wrote.length) markSurfaced(dedupScope(cwd, payload?.session_id), wrote.map((d) => d.id));
-      emit(wrote.length ? buildRelatedOutput([], renderOpts, wrote, true) : buildUnknownOutput(renderOpts));
+      const answer = wrote.length ? buildRelatedOutput([], renderOpts, wrote, true) : buildUnknownOutput(renderOpts);
+      // Mark only what a host with a pre-edit channel was actually shown: a null render must stay eligible for the post-edit hook.
+      if (wrote.length && answer !== null) markSurfaced(dedupScope(cwd, payload?.session_id), wrote.map((d) => d.id));
+      emit(answer);
       await countUse('unknown');
       process.exit(0);
     }
