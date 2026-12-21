@@ -154,13 +154,15 @@ function fromCodexInput(toolName: string | undefined, input: Raw): HookToolInput
 }
 
 // The host event names that mean "before the tool runs" / "after it ran". Claude Code and
-// Codex use PascalCase; Cursor uses camelCase for the same two events. Passed through
-// verbatim, 'preToolUse' would never equal 'PreToolUse' and the proposed edit would be
-// checked as though it had already landed - silently.
+// Codex use PascalCase; Cursor uses camelCase for the same two events; Gemini CLI calls them
+// BeforeTool and AfterTool. Passed through verbatim, 'preToolUse' would never equal
+// 'PreToolUse' and the proposed edit would be checked as though it had already landed - silently.
 function canonicalEvent(name: string): string {
   const lower = name.toLowerCase();
   if (lower === 'pretooluse') return 'PreToolUse';
   if (lower === 'posttooluse') return 'PostToolUse';
+  if (lower === 'beforetool') return 'PreToolUse';
+  if (lower === 'aftertool') return 'PostToolUse';
   return name;
 }
 

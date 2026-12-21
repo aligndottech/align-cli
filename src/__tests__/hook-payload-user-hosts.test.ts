@@ -63,6 +63,26 @@ describe('normalizeHookPayload - Cursor (documented shape; real capture pending)
   });
 });
 
+describe('normalizeHookPayload - Gemini CLI (documented shape; real capture pending)', () => {
+  // Gemini's reference gives hook_event_name as the firing event and names BeforeTool as an example
+  // value. Passed through verbatim, 'BeforeTool' never equals 'PreToolUse', so the pre-edit branch
+  // (the secret deny included) never ran and the proposed edit was handled as a landed one - silently.
+  it('maps BeforeTool to PreToolUse and keeps tool_name/tool_input', () => {
+    const got = normalizeHookPayload({
+      session_id: 's', cwd: '/repo', hook_event_name: 'BeforeTool', timestamp: '2026-01-01T00:00:00Z',
+      tool_name: 'write_file', tool_input: { file_path: 'src/a.ts', content: 'const x = 1' },
+    });
+    expect(got?.hook_event_name).toBe('PreToolUse');
+    expect(got?.tool_name).toBe('write_file');
+    expect(got?.tool_input?.content).toBe('const x = 1');
+  });
+
+  it('maps AfterTool to PostToolUse, a different value from BeforeTool', () => {
+    const got = normalizeHookPayload({ hook_event_name: 'AfterTool', tool_name: 'write_file', tool_input: {}, tool_response: { llmContent: 'ok' } });
+    expect(got?.hook_event_name).toBe('PostToolUse');
+  });
+});
+
 describe('normalizeHookPayload - Copilot CLI (documented shape; real capture pending)', () => {
   // Copilot's camelCase payload has no event name at all: {sessionId, timestamp, cwd,
   // toolName, toolArgs}. postToolUse is the one carrying toolResult - that is the

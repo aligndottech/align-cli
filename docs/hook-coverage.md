@@ -16,7 +16,7 @@ Read "not tested" as "unknown". It does not mean "fires", and it does not mean "
 
 ## The table
 
-Last checked 2026-11-18. Rows are hosts. The three columns are who made the edit and how the
+Last checked 2026-11-18 (Copilot CLI row added 2026-12-19, no new evidence). Rows are hosts. The three columns are who made the edit and how the
 agent was run.
 
 | Host | Main agent, interactive session | Subagent | Headless or SDK run |
@@ -25,6 +25,7 @@ agent was run.
 | **Codex** | not tested. `codex-pre.json` is a real payload, but it did not record whether the session was interactive. | not tested | not tested, because no payload from a headless run is saved. Seen on 18 Nov 2026 with Codex CLI 0.153.0: in `codex exec` runs, after the hook was approved once in an interactive session, Codex called it before and after 9 `apply_patch` edits, and the check answered. Only the payload's field names were logged, not the payload, and they match `codex-pre.json`. Whether the hook's text reached the model was not checked. |
 | **Cursor** | not tested. Cursor was not installed where this was written. | not tested | not tested |
 | **Gemini CLI** | not tested. No model credentials were available to run a session. | not tested | not tested |
+| **Copilot CLI** | not tested. Copilot CLI was not installed on the machine checked on 2026-12-19, and no payload from it is saved. | not tested | not tested |
 | **pi** | not tested. `pi-pre.json` is a real payload, but it did not record the run mode. | not tested. pi has no subagents in core. | fires: `by-cell/pi-headless-main-pre.json` |
 | **OpenCode** | not tested. No interactive session was captured. | fires, headless only: `by-cell/opencode-headless-subagent-task-pre.json` and `by-cell/opencode-headless-subagent-edit-pre.json` | fires: `by-cell/opencode-headless-main-pre.json` |
 
@@ -76,6 +77,7 @@ the build if this page says "fires" without a capture, cites a capture under the
 | Codex | [hooks](https://learn.chatgpt.com/docs/hooks) (moved from developers.openai.com/codex/hooks) | `PreToolUse` covers `apply_patch`. Hooks must be reviewed and trusted before they run. It lists `SubagentStart` and `SubagentStop` but does not say whether `PreToolUse` runs for a subagent's tool calls, and does not address `codex exec`. |
 | Cursor | [hooks](https://cursor.com/docs/agent/hooks) | `preToolUse` fires for all tool types, including `Task`. There are `subagentStart` and `subagentStop` events. It does not say whether `preToolUse` fires for a subagent's own edits, or in `cursor-agent -p`. |
 | Gemini CLI | [hooks](https://geminicli.com/docs/hooks/) and [reference](https://geminicli.com/docs/hooks/reference/) | Silent on subagents and on `-p` mode for `BeforeTool`. |
+| Copilot CLI | [hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference) | Documents `preToolUse` and `postToolUse`. Its `toolArgs` field names for the edit tools are not documented, so how the pre-edit check reads them is unknown until a payload is captured. Nothing here says whether the hook runs for a subagent's edits or in a non-interactive run. |
 | pi | [README](https://github.com/earendil-works/pi) and [extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) | pi "skips features like sub-agents and plan mode". Extensions see `ctx.mode` as `tui`, `rpc`, `json` or `print`. The docs imply extensions run in print mode and do not say so outright. The capture records `ctx.mode` as `print`, noted beside the event by whoever captured it. |
 | OpenCode | [plugins](https://opencode.ai/docs/plugins/), [build a plugin](https://opencode.ai/docs/build/plugins) and [server plugins](https://opencode.ai/docs/build/plugins/server) | Silent on child sessions and on `opencode run`. Only the capture shows the hook ran for the child session's edit. |
 
@@ -95,6 +97,8 @@ The tests check only the part align controls: whether the matcher accepts the to
 the payload turns into proposed text. They do not run the model-backed check.
 
 ## Filling in a "not tested" cell
+
+[hook-evidence-runbook.md](hook-evidence-runbook.md) is the step-by-step sitting for each agent: install, the deny to trigger, what to capture, what to record when Align is down, and when a cell may change. The numbered list below is the rule for changing a cell.
 
 1. Read the host's current hook documentation first.
 2. Run exactly that cell: that actor, in that run mode. Record what the host sends with the
