@@ -71,6 +71,8 @@ export const CHILD_ENV_NOT_PINNED: Record<string, string> = {
   GIT_CONFIG_COUNT: 'git reads it whether or not align does; align only appends core.fsmonitor=false after what is there, and the later entry wins',
   Path: 'Windows spelling of PATH; always set',
   PATHEXT: 'always set on Windows',
+  GITHUB_TOKEN: 'read by `align look-back` alone, which a person runs; the MCP server never reads it',
+  GH_TOKEN: 'read by `align look-back` alone, which a person runs; the MCP server never reads it',
   NO_COLOR: 'output colour only',
   COLORTERM: 'output colour only',
   COLORFGBG: 'output colour only',

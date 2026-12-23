@@ -80,4 +80,20 @@ describe('align look-back', () => {
     writeCase.mockReturnValueOnce({ none: 'No finding is marked real' });
     expect(await align(['look-back', '--case', 'list.md'])).toContain('No finding is marked real');
   });
+
+  it('prints the estimate with the price it counts at, and warns when the limit will stop the run', async () => {
+    runLookBack.mockImplementationOnce(async (...args: unknown[]) => {
+      (args[1] as { onEstimate: (e: object) => void }).onEstimate({ calls: 443, likelyUsd: 4.4, upToUsd: 6.9 });
+      return { file: '/made/up/report.md', result: { outcomes: [], spentUsd: 0 } };
+    });
+    const said = await align(['look-back', '--repo', 'acme/shop', '--token', 't', '--max-spend', '3', '--model-price-in', '1', '--model-price-out', '5']);
+    expect(said).toContain('443 model calls, about $4.40, at most $6.90');
+    expect(said).toContain('$1 in and $5 out per million tokens');
+    expect(said).toMatch(/will stop part way/);
+  });
+
+  it('asks a local model smaller questions, to fit a small window', async () => {
+    await align(['look-back', '--repo', 'acme/shop', '--token', 't', '--local-model']);
+    expect(runLookBack.mock.calls[0]![0]).toMatchObject({ pieceChars: 6000 });
+  });
 });

@@ -8,13 +8,14 @@ import { anyJudgements } from '../curation/guardrail.js';
 import { notADecisionMarks } from '../curation/judgements-db.js';
 import { defaultJudge } from '../curation/judge.js';
 import { createLocalDb } from '../local-db.js';
+import { EMBEDDING_MODEL_ID } from '../local-embeddings.js';
 import type { callChatDetailed } from '../local-llm.js';
 import { ensurePrivateDir, writePrivateFile } from '../private-files.js';
 import { type CaseData, type CaseFields, casePage, parseMarks } from './case-page.js';
 import { type PastDecision, type PastPr, prUrlKey, sourceKey } from './as-of-decisions.js';
 import { createPrReader, type PrReader } from './github-prs.js';
 import { renderLookBack, toCaseData } from './report.js';
-import { lookBack, type LookBackResult, MAX_PRS } from './run.js';
+import { type Estimate, lookBack, type LookBackResult, MAX_PRS } from './run.js';
 
 /** The counts and titles the one-page case is built from, kept beside the working list. */
 export const caseDataPath = (report: string) => `${report}.json`;
@@ -30,9 +31,16 @@ export interface LookBackOptions {
   out?: string;
   /** What the spend limit counts a million tokens at. */
   price?: { in: number; out: number };
+  /** Print the estimate and stop: no model is asked and nothing is written. */
+  estimateOnly?: boolean;
+  /** Characters of diff in one question, for a model with a small window. */
+  pieceChars?: number;
 }
 
 export interface LookBackDeps {
+  /** The on-device model that made the graph's vectors. Without it, decisions are chosen by words alone. */
+  embed?: (text: string) => Promise<Float32Array>;
+  onEstimate?: (estimate: Estimate) => void;
   call: typeof callChatDetailed;
   fetchImpl?: typeof fetch;
   onProgress?: (done: number, total: number) => void;
@@ -52,7 +60,8 @@ async function readGraph(dbPath: string, repo: string) {
     // A decision from another repo is no candidate, but can have replaced one that is.
     const sources = new Set(supersessions.map((l) => l.sourceId));
     const superseders = db.listDecisions().filter((d) => sources.has(d.id) && !marks.has(d.id));
-    return { decisions, supersessions, superseders };
+    const vectors = new Map(db.getAllEmbeddings({ model: EMBEDDING_MODEL_ID }).map((e) => [e.decisionId, e.embedding]));
+    return { decisions, supersessions, superseders, vectors };
   } finally {
     db.close();
   }
@@ -105,7 +114,7 @@ export async function runLookBack(opts: LookBackOptions, deps: LookBackDeps): Pr
   const prs: PastPr[] = [];
   for (const p of await github.listMerged(opts.prs)) {
     // A failure here stops the run: without a PR's commits its own work could count against it.
-    prs.push({ number: p.number, title: p.title, url: p.url, mergedAt: p.mergedAt, commitShas: await github.commitShas(p) });
+    prs.push({ number: p.number, title: p.title, body: p.body, url: p.url, mergedAt: p.mergedAt, commitShas: await github.commitShas(p) });
   }
   const landed = await landedDates(github, [...graph.decisions, ...graph.superseders], prs);
 
@@ -118,7 +127,12 @@ export async function runLookBack(opts: LookBackOptions, deps: LookBackDeps): Pr
     call: deps.call,
     maxSpendUsd: opts.maxSpendUsd,
     onProgress: deps.onProgress,
+    embed: deps.embed,
+    onEstimate: deps.onEstimate,
+    estimateOnly: opts.estimateOnly,
+    pieceChars: opts.pieceChars,
   });
+  if (opts.estimateOnly) return { file: '', result };
 
   const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
   const file = path.resolve(opts.out ?? path.join(opts.reportDir, `look-back-${opts.repo.replace('/', '-')}-${stamp}.md`));

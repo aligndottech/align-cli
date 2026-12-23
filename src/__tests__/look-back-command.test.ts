@@ -53,8 +53,8 @@ describe('align look-back', () => {
   it('writes a private report of what may go against the decisions of the day, and changes nothing', async () => {
     const [oldId] = seed([
       { title: 'Use Postgres, never a MongoClient store', decidedAt: '2026-01-01T00:00:01.000Z', url: 'https://acme.atlassian.net/browse/A-1' },
-      { title: 'MongoClient store is banned for orders', decidedAt: '2026-06-01T00:00:01.000Z', url: 'https://acme.atlassian.net/browse/A-2' },
-      { title: 'MongoClient store is fine in the lib repo', decidedAt: '2026-01-01T00:00:01.000Z', url: 'https://acme.atlassian.net/browse/A-3', repo: 'github.com/acme/lib' },
+      { title: 'Never a MongoClient store for orders', decidedAt: '2026-06-01T00:00:01.000Z', url: 'https://acme.atlassian.net/browse/A-2' },
+      { title: 'Always use a MongoClient store in the lib repo', decidedAt: '2026-01-01T00:00:01.000Z', url: 'https://acme.atlassian.net/browse/A-3', repo: 'github.com/acme/lib' },
     ]);
     const count = () => { const db = createLocalDb(dbPath); const n = [db.listDecisions().length, db.listLinks().length]; db.close(); return n; };
     const was = count();
@@ -63,7 +63,7 @@ describe('align look-back', () => {
 
     const report = readFileSync(file, 'utf8');
     expect(report).toContain('May go against: Use Postgres');
-    expect(report).not.toContain('banned for orders');
+    expect(report).not.toContain('for orders');
     expect(report).not.toContain('fine in the lib repo');
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(count()).toEqual(was);
@@ -74,7 +74,7 @@ describe('align look-back', () => {
   it('leaves out a decision the graph says was replaced before the merge', async () => {
     const [oldId, newId] = seed([
       { title: 'Never a MongoClient store', decidedAt: '2026-01-01T00:00:01.000Z', url: 'https://acme.atlassian.net/browse/A-1' },
-      { title: 'A MongoClient store is allowed again', decidedAt: '2026-02-01T00:00:01.000Z', url: 'https://acme.atlassian.net/browse/A-2' },
+      { title: 'Always a MongoClient store from now', decidedAt: '2026-02-01T00:00:01.000Z', url: 'https://acme.atlassian.net/browse/A-2' },
     ]);
     const db = createLocalDb(dbPath);
     db.insertLink({ sourceId: newId!, targetId: oldId!, relation: 'supersedes', confidence: 1 });
@@ -82,7 +82,7 @@ describe('align look-back', () => {
 
     const report = readFileSync((await run()).file, 'utf8');
     expect(report).not.toContain('Never a MongoClient store');
-    expect(report).toContain('A MongoClient store is allowed again');
+    expect(report).toContain('Always a MongoClient store from now');
   });
 
   it.each([

@@ -21,6 +21,10 @@ const violatesAll = vi.fn(async (_s: string, user: string | ((w: number) => stri
   const rules = [...text.matchAll(/^Rule (\d+):/gm)].map((m) => ({ rule: Number(m[1]), verdict: 'violates', line: MONGO, reason: 'this broke it', confidence: 0.9 }));
   return { ok: true as const, text: JSON.stringify({ rules }) };
 });
+const answers8 = (verdict: string) => async (_s: string, user: string | ((w: number) => string)) => ({
+  ok: true as const,
+  text: JSON.stringify({ rules: [...(user as (w: number) => string)(1_000_000).matchAll(/^Rule (\d+):/gm)].map((m) => ({ rule: Number(m[1]), verdict })) }),
+});
 const answers = (verdict: string) => async () => ({ ok: true as const, text: JSON.stringify({ rules: [{ rule: 1, verdict }] }) });
 
 const input = (over: Partial<LookBackInput> = {}): LookBackInput => ({
@@ -109,24 +113,13 @@ describe('what is not a catch and not a pass', () => {
     ['the model gives no usable answer', { call: answers('maybe') }],
     ['the model quotes no changed line', { call: answers('violates') }],
     ['the diff cannot be read', { diffOf: async () => { throw new Error('GitHub answered 406'); } }],
-    ['the diff has no readable line', { diffOf: async () => 'diff --git a/a.png b/a.png\nBinary files differ\n' }],
-    ['the diff is too large to judge whole', { diffOf: async () => diff(`${MONGO}\n+`.repeat(3000)) }],
+    ['the diff has no readable line', { diffOf: async () => 'diff --git a/a.db b/a.db\nBinary files differ\n' }],
+    ['one changed line is longer than a piece', { diffOf: async () => diff(`${MONGO}${'x'.repeat(30_000)}`) }],
   ])('could not check when %s', async (_name, over) => {
     const got = await only(over as Partial<LookBackInput>);
     expect(got.status).toBe('could_not_check');
     expect(got.unchecked).toBeTruthy();
     expect(got.findings).toEqual([]);
-  });
-
-  it('could not check, not no finding, when matching decisions were left unasked', async () => {
-    const many = Array.from({ length: 30 }, (_, i) => rule(`R-${i}`, `MongoClient store rule number ${i}`));
-    const notApplicable = async (_s: string, user: string | ((w: number) => string)) => {
-      const text = (user as (w: number) => string)(1_000_000);
-      return { ok: true as const, text: JSON.stringify({ rules: [...text.matchAll(/^Rule (\d+):/gm)].map((m) => ({ rule: Number(m[1]), verdict: 'not_applicable' })) }) };
-    };
-    const got = await only({ decisions: many, call: notApplicable });
-    expect(got.status).toBe('could_not_check');
-    expect(got.unchecked).toContain('6');
   });
 
   it('shows each count separately in the report', async () => {
@@ -161,11 +154,10 @@ describe('the spend limit', () => {
   });
 
   it('keeps a finding from before the limit and marks that PR as only partly checked', async () => {
-    const many = Array.from({ length: 12 }, (_, i) => rule(`R-${i}`, `MongoClient store rule number ${i}`));
-    const whole = await lookBack(input({ decisions: many }));
-    const got = await lookBack(input({ decisions: many, maxSpendUsd: whole.spentUsd * 0.75 }));
+    const two = async () => `${diff(MONGO)}${diff(`${MONGO}\n+${'// pad\n+'.repeat(3500)}`).replace(/db\.ts/g, 'other.ts')}`;
+    const whole = await lookBack(input({ diffOf: two }));
+    const got = await lookBack(input({ diffOf: two, maxSpendUsd: whole.spentUsd * 0.95 }));
     expect(got.outcomes[0]!.status).toBe('flagged');
-    expect(got.outcomes[0]!.findings).toHaveLength(8);
     expect(got.outcomes[0]!.unchecked).toMatch(/spend limit/);
   });
 
@@ -174,5 +166,93 @@ describe('the spend limit', () => {
     const got = await lookBack(input({ prs: [pr(1), pr(2), pr(3), pr(4), pr(5)], call }));
     expect(call).toHaveBeenCalledTimes(3);
     expect(got.outcomes.map((o) => o.status)).toEqual(['could_not_check', 'could_not_check', 'could_not_check', 'not_reached', 'not_reached']);
+  });
+});
+
+describe('choosing, large changes and replacements', () => {
+  const file = (path: string, lines: string[]) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}\n`;
+
+  it('says how many decisions each change was compared with, and calls the rest nothing', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => rule(`R-${i}`, `Never a MongoClient store, rule number ${i}`));
+    const got = await lookBack(input({ decisions: many, call: answers8('not_applicable') }));
+    expect(got.outcomes[0]!.status).toBe('no_finding');
+    expect(got.outcomes[0]!.compared).toBe(8);
+    expect(renderLookBack(got, { repo: 'acme/shop' })).toContain('compared with the 8 closest decisions');
+  });
+
+  it('judges a large change in pieces and reports a finding once', async () => {
+    const call = vi.fn(async (s: string, u: string | ((w: number) => string)) =>
+      (u as (w: number) => string)(1_000_000).includes(MONGO) ? violatesAll(s, u) : answers8('complies')(s, u));
+    const got = await lookBack(input({ diffOf: async () => file('src/a.ts', [MONGO, ...Array.from({ length: 3000 }, (_, i) => `const a${i} = ${i};`)]) + file('src/b.ts', [MONGO]), call }));
+    expect(call.mock.calls.length).toBeGreaterThan(1);
+    expect(got.outcomes[0]).toMatchObject({ status: 'flagged' });
+    expect(got.outcomes[0]!.unchecked).toBeUndefined();
+    expect(got.outcomes[0]!.findings).toHaveLength(1);
+  });
+
+  it('skips a dependency bump, says so, and asks nothing', async () => {
+    const call = vi.fn(violatesAll);
+    const got = await lookBack(input({ prs: [{ ...pr(1), title: 'chore(deps): bump mongodb' }], diffOf: async () => file('package.json', ['"mongodb": "7"']), call }));
+    expect(got.outcomes[0]!.status).toBe('dependency_bump');
+    expect(call).not.toHaveBeenCalled();
+    expect(renderLookBack(got, { repo: 'acme/shop' })).toContain('Dependency bumps, not compared: 1');
+  });
+
+  it('shows a change that replaced the decision apart, and does not count it', async () => {
+    const got = await lookBack(input({ prs: [{ ...pr(1), title: 'Replace the Postgres store with the decided MongoClient one' }] }));
+    expect(got.outcomes[0]!.status).toBe('no_finding');
+    expect(got.outcomes[0]!.findings).toEqual([]);
+    const report = renderLookBack(got, { repo: 'acme/shop' });
+    expect(report).toContain('This change replaced an older decision');
+    expect(report).toContain('Findings to judge: 0');
+    expect(report).not.toContain('Mark F1:');
+  });
+});
+
+describe('spend is what the model says it used', () => {
+  const used = async () => ({ ok: true as const, text: JSON.stringify({ rules: [{ rule: 1, verdict: 'complies' }] }), usage: { input: 1_000_000, output: 100_000 } });
+
+  it('counts the reported tokens', async () => {
+    const got = await lookBack(input({ call: used, price: { in: 1, out: 5 }, maxSpendUsd: 100 }));
+    expect(got.spentUsd).toBeCloseTo(1.5, 10);
+  });
+
+  it('gives an estimate from the real diffs before the first call', async () => {
+    const said: string[] = [];
+    const call = vi.fn(async (s: string, u: string | ((w: number) => string)) => { said.push('call'); return violatesAll(s, u); });
+    const got = await lookBack(input({ prs: [pr(1), pr(2)], call, onEstimate: (e) => said.push(`estimate ${e.calls} ${e.upToUsd > e.likelyUsd && e.likelyUsd > 0}`) }));
+    expect(said[0]).toBe('estimate 2 true');
+    expect(got.estimate.calls).toBe(2);
+  });
+
+  it('asks nothing when only an estimate is wanted', async () => {
+    const call = vi.fn(violatesAll);
+    const got = await lookBack(input({ call, estimateOnly: true }));
+    expect(call).not.toHaveBeenCalled();
+    expect(got.estimate.calls).toBe(1);
+    expect(got.outcomes).toEqual([]);
+  });
+});
+
+describe('nothing left out in silence', () => {
+  const big = async () => diff([MONGO, ...Array.from({ length: 4000 }, (_, i) => `const a${i} = ${i};`)].join('\n+'));
+
+  it('names the files it did not read', async () => {
+    const got = await lookBack(input({ diffOf: async () => `${diff(MONGO)}${diff('x').replace(/src\/db\.ts/g, 'pnpm-lock.yaml')}` }));
+    expect(renderLookBack(got, { repo: 'acme/shop' })).toContain('pnpm-lock.yaml');
+  });
+
+  it('stops asking about a change once a call fails and none has answered', async () => {
+    const call = vi.fn(async () => ({ ok: false as const, failure: { kind: 'no_provider' as const } }));
+    await lookBack(input({ diffOf: big, call }));
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count a change with one failed piece towards stopping the run', async () => {
+    let n = 0;
+    const flaky = async (s: string, u: string | ((w: number) => string)) =>
+      ++n % 2 === 0 ? { ok: false as const, failure: { kind: 'no_provider' as const } } : violatesAll(s, u);
+    const got = await lookBack(input({ prs: [pr(1), pr(2), pr(3), pr(4)], diffOf: big, call: flaky }));
+    expect(got.outcomes.map((o) => o.status)).not.toContain('not_reached');
   });
 });

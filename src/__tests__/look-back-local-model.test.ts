@@ -50,3 +50,16 @@ describe('a local model only', () => {
     expect(urls.some((u) => u.endsWith('/api/chat'))).toBe(false);
   });
 });
+
+describe('what a call used', () => {
+  it.each([
+    ['ANTHROPIC_API_KEY', { content: [{ text: 'ok' }], usage: { input_tokens: 120, output_tokens: 7 } }],
+    ['OPENAI_API_KEY', { choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 120, completion_tokens: 7 } }],
+    ['GEMINI_API_KEY', { candidates: [{ content: { parts: [{ text: 'ok' }] } }], usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 4, thoughtsTokenCount: 3 } }],
+  ])('is passed on from the provider (%s)', async (key, body) => {
+    for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'ALIGN_LLM_BASE_URL', 'ALIGN_LLM_API_KEY']) vi.stubEnv(k, undefined);
+    vi.stubEnv(key, 'made-up');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body))));
+    expect(await callChatDetailed('s', 'u')).toEqual({ ok: true, text: 'ok', usage: { input: 120, output: 7 } });
+  });
+});

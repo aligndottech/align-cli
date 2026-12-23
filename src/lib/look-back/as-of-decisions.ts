@@ -17,6 +17,8 @@ import { docStanding } from '../doc-status.js';
 export interface PastPr {
   number: number;
   title: string;
+  /** The description: read on this machine, never sent to the model. */
+  body?: string;
   url: string;
   mergedAt: string;
   /** The PR's own commits and its merge commit. */

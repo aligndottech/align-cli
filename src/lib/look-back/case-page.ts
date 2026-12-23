@@ -16,6 +16,8 @@ export interface CaseData {
   to: string;
   couldNotCheck: number;
   nothingToCompare: number;
+  /** Changes holding only dependency, generated or lock files. */
+  skipped?: number;
   findings: Array<{ id: string; pr: number; prTitle: string; mergedAt: string; decisionTitle: string; decisionDate: string; platform: string }>;
 }
 
@@ -84,6 +86,7 @@ ${li([
     `Flagged and not yet checked by a person: ${marked(undefined).length}`,
     `Could not be checked: ${data.couldNotCheck} change(s), fully or partly`,
     `Had no earlier or related decision to compare with: ${data.nothingToCompare} change(s)`,
+    `Only dependency or generated files, not compared: ${data.skipped ?? 0} change(s)`,
   ])}
 <h2>One example</h2>
 <p>On ${day(example.decisionDate)} we recorded this decision, in ${text(PLATFORM_NAMES[example.platform] ?? example.platform)}: <strong>${text(example.decisionTitle)}</strong>.<br>

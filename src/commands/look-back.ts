@@ -4,6 +4,7 @@ import type { Command } from 'commander';
 import { createConfigStore } from '../lib/config.js';
 import { resolveGitHubRepoScope } from '../lib/fetchers/github.js';
 import { callChatDetailed } from '../lib/local-llm.js';
+import { getEmbedding } from '../lib/local-embeddings.js';
 import { getLocalDbPath } from '../lib/local-mode.js';
 import { runLookBack, writeCase } from '../lib/look-back/command.js';
 import { DEFAULT_PRICE } from '../lib/look-back/run.js';
@@ -15,6 +16,7 @@ interface Opts {
   token?: string;
   out?: string;
   localModel?: boolean;
+  estimate?: boolean;
   modelPriceIn?: string;
   modelPriceOut?: string;
   case?: string;
@@ -35,6 +37,7 @@ export function registerLookBackCommand(program: Command): void {
     .option('--prs <n>', 'How many of the most recently merged pull requests (up to 100)', '50')
     .option('--max-spend <usd>', 'Stop before the model spend could pass this many dollars', '10')
     .option('--local-model', 'Use only Ollama on this machine, so no code leaves it except the reads from GitHub')
+    .option('--estimate', 'Say what the model calls would cost, from the real diffs, and stop. No model is asked')
     .option('--model-price-in <usd>', `Dollars per million input tokens the limit counts at (default ${DEFAULT_PRICE.in})`)
     .option('--model-price-out <usd>', `Dollars per million output tokens (default ${DEFAULT_PRICE.out})`)
     .option('--token <token>', 'Read-only GitHub token (default: GITHUB_TOKEN or GH_TOKEN)')
@@ -77,9 +80,24 @@ export function registerLookBackCommand(program: Command): void {
             reportDir: path.join(os.homedir(), '.align', 'reports'),
             out: opts.out,
             price,
+            estimateOnly: opts.estimate,
+            // A local model's window is small, so it is asked about less at a time.
+            pieceChars: opts.localModel ? 6000 : undefined,
           },
-          { call, onProgress: (done, total) => process.stderr.write(`\r${done}/${total} pull requests`) },
+          {
+            call,
+            embed: getEmbedding,
+            onEstimate: (e) => {
+              console.log(
+                `Estimate from the real diffs: ${e.calls} model calls, about $${e.likelyUsd.toFixed(2)}, at most $${e.upToUsd.toFixed(2)}, ` +
+                  `counted at $${price.in} in and $${price.out} out per million tokens. Limit: $${Number(opts.maxSpend).toFixed(2)}.`,
+              );
+              if (e.likelyUsd > Number(opts.maxSpend)) console.log("The run will stop part way at this limit. Raise --max-spend, or set your model's price.");
+            },
+            onProgress: (done, total) => process.stderr.write(`\r${done}/${total} pull requests`),
+          },
         );
+        if (opts.estimate) return;
         console.log(`\nWorking list written to ${file}\nMark each finding in it, then run: align look-back --case ${file}`);
       } catch (err) {
         console.error((err as Error).message);

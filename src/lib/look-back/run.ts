@@ -2,24 +2,42 @@
  * Judge merged pull requests against the decisions of their own day. Reports only: nothing is written anywhere
  * but the returned result.
  *
- * A PR ends in exactly one status, and only `flagged` holds findings, each waiting for a person. Anything the
+ * Everything that costs nothing happens first: the decisions of the day, the diffs, the pieces and the choice of
+ * decisions. So the cost is known before the first paid call. Each change is compared with its closest few
+ * decisions, piece by piece. A PR ends in exactly one status, only `flagged` holds findings, and anything the
  * judge did not fully answer is named in `unchecked`, so it is never counted as a pass.
  */
-import { pickRules } from '../check-rules.js';
 import type { callChatDetailed } from '../local-llm.js';
-import { judgeRules } from '../rule-judge.js';
-import { changedLines, ruleBody } from '../rule-subject.js';
+import { judgeRules, type RuleVerdict } from '../rule-judge.js';
+import { changedLines, ruleBody, touchedPaths } from '../rule-subject.js';
 import { redactSecrets } from '../share/secret-scan.js';
 import { estimateTokens } from '../token-estimate.js';
 import { type DatedDecision, decisionsAsOf, type PastDecision, type PastPr } from './as-of-decisions.js';
+import { chooser, type DocCache } from './choose.js';
+import { isDependencyBump, piecesOf } from './pieces.js';
+import { saysItReplaces } from './replaced.js';
 
 export const MAX_PRS = 100;
 /** Dollars per million tokens the spend limit counts at unless told otherwise: high, so most models cost less than counted. */
 export const DEFAULT_PRICE = { in: 5, out: 25 };
-/** A diff longer than this is not sent: it is reported as not checked, never cut. */
-const MAX_DIFF_CHARS = 60_000;
+/** Characters of diff in one question. */
+export const PIECE_CHARS = 24_000;
+/** Characters of one decision's text the judge reads. */
+const DECISION_CHARS = 1_200;
+/** Pieces whose meaning is compared when choosing. */
+const EMBEDDED_PIECES = 12;
+/** For the likely cost: what a token usually is here, and how long an answer usually is. */
+const LIKELY_CHARS_PER_TOKEN = 3.4;
+const LIKELY_OUTPUT_TOKENS = 250;
 /** Model failures in a row after which the run stops: a bad key would otherwise be tried on every PR. */
 const MAX_FAILURES_IN_A_ROW = 3;
+
+export interface Estimate {
+  calls: number;
+  likelyUsd: number;
+  /** Every call at the most it could cost. */
+  upToUsd: number;
+}
 
 export interface LookBackInput {
   /** Merged PRs, newest first. */
@@ -32,6 +50,13 @@ export interface LookBackInput {
   diffOf: (pr: PastPr) => Promise<string>;
   call: typeof callChatDetailed;
   maxSpendUsd: number;
+  pieceChars?: number;
+  /** Stored vectors by decision id, and the model that made them, to choose by meaning as well as words. */
+  vectors?: ReadonlyMap<string, Float32Array>;
+  embed?: (text: string) => Promise<Float32Array>;
+  onEstimate?: (estimate: Estimate) => void;
+  /** Stop after the estimate: no model is asked and no outcome is returned. */
+  estimateOnly?: boolean;
   onProgress?: (done: number, total: number) => void;
 }
 
@@ -41,12 +66,19 @@ export interface Finding {
   line: string;
 }
 
-export type PrStatus = 'flagged' | 'no_finding' | 'no_match' | 'nothing_before' | 'could_not_check' | 'not_reached';
+export type PrStatus =
+  | 'flagged' | 'no_finding' | 'no_match' | 'nothing_before' | 'dependency_bump' | 'generated_only' | 'could_not_check' | 'not_reached';
 
 export interface PrOutcome {
   pr: PastPr;
   status: PrStatus;
   findings: Finding[];
+  /** Decisions this change says it replaces: shown, never counted. */
+  replaced?: Finding[];
+  /** How many decisions it was compared with. */
+  compared?: number;
+  /** Lockfiles, generated, vendored and fixture files in it, which were not read. */
+  skipped?: string[];
   /** Why part or all of this PR was not checked. */
   unchecked?: string;
 }
@@ -56,14 +88,80 @@ export interface LookBackResult {
   spentUsd: number;
   /** What a million tokens was counted at. */
   price: { in: number; out: number };
+  estimate: Estimate;
 }
 
+interface Question {
+  pr: PastPr;
+  chosen: DatedDecision[];
+  rules: Array<{ title: string; text: string }>;
+  pieces: string[];
+  unreadable: string[];
+  skipped: string[];
+}
+type Prepared = PrOutcome | Question;
+const isQuestion = (p: Prepared): p is Question => 'pieces' in p;
+
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+async function prepare(input: LookBackInput, prs: readonly PastPr[], pr: PastPr, cache: DocCache): Promise<Prepared> {
+  const out = (status: PrStatus, unchecked?: string): PrOutcome => ({ pr, status, findings: [], ...(unchecked ? { unchecked } : {}) });
+  const before = decisionsAsOf(pr, { ...input, prs });
+  if (!before.length) return out('nothing_before');
+  let diff: string;
+  try {
+    diff = redactSecrets(await input.diffOf(pr)).text;
+  } catch (err) {
+    return out('could_not_check', `the diff could not be read: ${(err as Error).message}`);
+  }
+  const paths = touchedPaths(diff);
+  if (!paths.length) return out('could_not_check', 'the diff has no readable changed line');
+  if (isDependencyBump(pr.title, paths)) return out('dependency_bump');
+  const { pieces, unreadable, skipped } = piecesOf(diff, input.pieceChars ?? PIECE_CHARS);
+  if (!pieces.some((p) => changedLines(p).length)) {
+    if (!unreadable.length && skipped.length === paths.length) return out('generated_only');
+    return out('could_not_check', unreadable.length ? `could not read ${unreadable.join(', ')}` : 'the diff has no readable changed line');
+  }
+  const body = pr.body ?? '';
+  const queries: Float32Array[] = [];
+  if (input.embed) {
+    const texts = [`${pr.title}\n${body.slice(0, 1000)}`, ...pieces.slice(0, EMBEDDED_PIECES).map((p) => p.slice(0, 1500))];
+    for (const text of texts) queries.push(await input.embed(text));
+  }
+  const chosen = chooser(before, input.vectors, cache).pick({ title: pr.title, body, pieces, queries });
+  if (!chosen.length) return out('no_match');
+  const rules = chosen.map((d) => ({
+    title: redactSecrets(d.title).text,
+    text: redactSecrets(ruleBody(d.summary)).text.slice(0, DECISION_CHARS),
+  }));
+  return { pr, chosen, rules, pieces: pieces.filter((p) => changedLines(p).length), unreadable, skipped };
+}
+
+/** Builds every prompt the run would send, without sending one. */
+async function estimateOf(questions: readonly Question[], price: { in: number; out: number }): Promise<Estimate> {
+  const estimate: Estimate = { calls: 0, likelyUsd: 0, upToUsd: 0 };
+  const record: typeof callChatDetailed = async (system, user, opts) => {
+    const text = system + (typeof user === 'function' ? user(Number.MAX_SAFE_INTEGER) : user);
+    estimate.calls++;
+    estimate.upToUsd += (estimateTokens(text) * price.in + (opts?.maxTokens ?? 0) * price.out) / 1_000_000;
+    estimate.likelyUsd += ((text.length / LIKELY_CHARS_PER_TOKEN) * price.in + Math.min(LIKELY_OUTPUT_TOKENS, opts?.maxTokens ?? 0) * price.out) / 1_000_000;
+    return { ok: true, text: '{"rules":[]}' };
+  };
+  for (const q of questions) for (const piece of q.pieces) await judgeRules(piece, q.pr.title, q.rules, { call: record });
+  return estimate;
+}
 
 export async function lookBack(input: LookBackInput): Promise<LookBackResult> {
   const price = input.price ?? DEFAULT_PRICE;
   // A title goes to the model and into the report, so it is redacted once, here.
   const prs = [...new Map(input.prs.map((p) => [p.number, { ...p, title: redactSecrets(p.title).text }])).values()].slice(0, MAX_PRS);
+  const cache: DocCache = new Map();
+  const prepared: Prepared[] = [];
+  for (const pr of prs) prepared.push(await prepare(input, prs, pr, cache));
+  const estimate = await estimateOf(prepared.filter(isQuestion), price);
+  input.onEstimate?.(estimate);
+  if (input.estimateOnly) return { outcomes: [], spentUsd: 0, price, estimate };
+
   let spent = 0;
   let limitHit = false;
   let failures = 0;
@@ -72,69 +170,70 @@ export async function lookBack(input: LookBackInput): Promise<LookBackResult> {
 
   const call: typeof callChatDetailed = async (system, user, opts) => {
     const text = typeof user === 'function' ? user(Number.MAX_SAFE_INTEGER) : user;
-    const cost = (estimateTokens(system + text) * price.in + (opts?.maxTokens ?? 0) * price.out) / 1_000_000;
-    if (spent + cost > input.maxSpendUsd) {
+    const atMost = (estimateTokens(system + text) * price.in + (opts?.maxTokens ?? 0) * price.out) / 1_000_000;
+    if (spent + atMost > input.maxSpendUsd) {
       limitHit = true;
       return { ok: false, failure: { kind: 'provider_stopped', provider: 'look-back', model: 'none', detail: 'spend limit' } };
     }
-    // Counted before the call: a request that fails may still be billed.
-    spent += cost;
     asked++;
     const result = await input.call(system, user, opts);
+    // What the model says it used. With no report, or a failed call that may still be billed, the most it could be.
+    spent += result.ok && result.usage ? (result.usage.input * price.in + result.usage.output * price.out) / 1_000_000 : atMost;
     if (result.ok) answered++;
     return result;
   };
 
-  async function judge(pr: PastPr): Promise<PrOutcome> {
-    const out = (status: PrStatus, unchecked?: string, findings: Finding[] = []): PrOutcome =>
-      ({ pr, status, findings, ...(unchecked ? { unchecked } : {}) });
-    const before = decisionsAsOf(pr, { ...input, prs });
-    if (!before.length) return out('nothing_before');
-    let diff: string;
-    try {
-      diff = redactSecrets(await input.diffOf(pr)).text;
-    } catch (err) {
-      return out('could_not_check', `the diff could not be read: ${(err as Error).message}`);
+  async function judge(q: Question): Promise<PrOutcome> {
+    const found = new Map<string, Finding>();
+    const kinds = new Set<RuleVerdict['kind']>();
+    let unattributed = 0;
+    for (const piece of q.pieces) {
+      const judged = await judgeRules(piece, q.pr.title, q.rules, { call });
+      unattributed += judged.unattributed;
+      const lines = changedLines(piece);
+      for (const [i, v] of judged.verdicts.entries()) {
+        kinds.add(v.kind);
+        const decision = q.chosen[i]!;
+        if (v.kind !== 'violates' || found.has(decision.id)) continue;
+        const quoted = squash(v.line.replace(/^\s*[+-]\s/, ''));
+        found.set(decision.id, { decision, file: lines.find((l) => squash(l.text).includes(quoted))?.path ?? '', line: v.line });
+      }
+      // A model that has answered nothing is not asked about the rest of this change.
+      if (limitHit || answered === 0) break;
     }
-    const lines = changedLines(diff);
-    if (!lines.length) return out('could_not_check', 'the diff has no readable changed line');
-    if (diff.length > MAX_DIFF_CHARS) return out('could_not_check', 'the diff is too large to judge whole');
-
-    const safe = before.map((d) => ({ ...d, title: redactSecrets(d.title).text, summary: redactSecrets(d.summary).text }));
-    const pick = pickRules(diff, safe, () => 0);
-    if (!pick.picked.length) return out('no_match');
-
-    const judged = await judgeRules(diff, pr.title, pick.picked.map((p) => ({ title: p.rule.title, text: ruleBody(p.rule.summary) })), { call });
-    if (limitHit && answered === 0) return out('not_reached');
-
-    const findings = pick.picked.flatMap((p, i): Finding[] => {
-      const v = judged.verdicts[i];
-      if (v?.kind !== 'violates') return [];
-      const quoted = squash(v.line.replace(/^\s*[+-]\s/, ''));
-      return [{ decision: p.rule, file: lines.find((l) => squash(l.text).includes(quoted))?.path ?? '', line: v.line }];
-    });
-    const kinds = new Set(judged.verdicts.map((v) => v.kind));
+    if (limitHit && answered === 0) return { pr: q.pr, status: 'not_reached', findings: [] };
+    const all = [...found.values()];
+    const replaced = all.filter((f) => saysItReplaces(q.pr, f.decision));
+    const findings = all.filter((f) => !replaced.includes(f));
     const unchecked = [
       limitHit ? 'the spend limit was reached part way' : kinds.has('failed') ? 'the model call failed or its answer could not be read' : '',
       kinds.has('cut') ? 'the change did not fit the model window' : '',
-      kinds.has('discarded') || kinds.has('missing') || judged.unattributed ? 'part of the model answer could not be used' : '',
-      pick.overflow ? `${pick.overflow} more matching decision(s) were not asked` : '',
+      kinds.has('discarded') || kinds.has('missing') || unattributed ? 'part of the model answer could not be used' : '',
+      q.unreadable.length ? `could not read ${q.unreadable.join(', ')}` : '',
     ].filter(Boolean).join('; ');
-    return out(findings.length ? 'flagged' : unchecked ? 'could_not_check' : 'no_finding', unchecked, findings);
+    return {
+      pr: q.pr,
+      status: findings.length ? 'flagged' : unchecked ? 'could_not_check' : 'no_finding',
+      findings,
+      compared: q.chosen.length,
+      ...(replaced.length ? { replaced } : {}),
+      ...(q.skipped.length ? { skipped: q.skipped } : {}),
+      ...(unchecked ? { unchecked } : {}),
+    };
   }
 
   const outcomes: PrOutcome[] = [];
-  for (const pr of prs) {
-    if (limitHit || failures >= MAX_FAILURES_IN_A_ROW) {
-      outcomes.push({ pr, status: 'not_reached', findings: [] });
-      continue;
+  for (const p of prepared) {
+    if (!isQuestion(p)) outcomes.push(p);
+    else if (limitHit || failures >= MAX_FAILURES_IN_A_ROW) outcomes.push({ pr: p.pr, status: 'not_reached', findings: [] });
+    else {
+      asked = 0;
+      answered = 0;
+      outcomes.push(await judge(p));
+      // Only a PR that asked the model says anything about whether the model works.
+      if (asked > 0) failures = answered === 0 ? failures + 1 : 0;
     }
-    asked = 0;
-    answered = 0;
-    outcomes.push(await judge(pr));
-    // Only a PR that asked the model says anything about whether the model works.
-    if (asked > 0) failures = answered < asked ? failures + 1 : 0;
     input.onProgress?.(outcomes.length, prs.length);
   }
-  return { outcomes, spentUsd: spent, price };
+  return { outcomes, spentUsd: spent, price, estimate };
 }

@@ -9,6 +9,7 @@ const MAX_COMMIT_PAGES = 50;
 export interface ListedPr {
   number: number;
   title: string;
+  body: string;
   url: string;
   mergedAt: string;
   mergeCommitSha: string | null;
@@ -17,6 +18,7 @@ export interface ListedPr {
 interface PullRow {
   number: number;
   title: string;
+  body?: string | null;
   html_url: string;
   merged_at: string | null;
   updated_at: string;
@@ -92,7 +94,7 @@ export function createPrReader(opts: { repo: string; token: string; fetchImpl?: 
         );
         for (const r of rows) {
           if (!r.merged_at || r.base.ref !== base) continue;
-          found.set(r.number, { number: r.number, title: r.title, url: r.html_url, mergedAt: r.merged_at, mergeCommitSha: r.merge_commit_sha });
+          found.set(r.number, { number: r.number, title: r.title, body: r.body ?? '', url: r.html_url, mergedAt: r.merged_at, mergeCommitSha: r.merge_commit_sha });
         }
         if (rows.length < 100) break;
         // The list is by last update, and a PR is updated no earlier than it merged: once a page's oldest

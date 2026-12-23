@@ -227,8 +227,18 @@ export function buildUserPrompt(
 //   failed      - the chosen provider DID respond and the response is unusable
 //                 (or a non-availability status like 429/5xx); the chain must STOP,
 //                 or a weaker model silently answers in the chosen one's place
+/** Tokens the provider says the call used. Absent when it does not say. */
+export interface TokenUsage {
+  input: number;
+  output: number;
+}
+
+/** Both counts, or nothing: half a report would price the other half at zero. */
+const usageFrom = (input: unknown, output: unknown): TokenUsage | undefined =>
+  typeof input === 'number' && typeof output === 'number' ? { input, output } : undefined;
+
 type AdapterOutcome =
-  | { kind: 'answer'; text: string }
+  | { kind: 'answer'; text: string; usage?: TokenUsage }
   | { kind: 'unavailable'; detail: string; unrecognisedModels?: string[] }
   | { kind: 'failed'; model: string; detail: string };
 
@@ -393,6 +403,7 @@ async function parseAdapterResponse<T>(
   res: Response,
   model: string,
   extract: (data: T) => string | undefined,
+  usageOf: (data: T) => TokenUsage | undefined = () => undefined,
 ): Promise<AdapterOutcome> {
   let data: T;
   try {
@@ -401,7 +412,9 @@ async function parseAdapterResponse<T>(
     return { kind: 'failed', model, detail: 'malformed response body' };
   }
   const text = stripReasoningBlock(extract(data)?.trim() ?? '');
-  return text ? { kind: 'answer', text } : { kind: 'failed', model, detail: 'empty response' };
+  if (!text) return { kind: 'failed', model, detail: 'empty response' };
+  const usage = usageOf(data);
+  return { kind: 'answer', text, ...(usage ? { usage } : {}) };
 }
 
 // OpenAI-compatible Chat Completions API (OpenAI, Groq, Mistral, xAI/Grok, and any
@@ -442,8 +455,8 @@ async function tryOpenAiCompatible(
     return classifyThrownFetch(err, model, limitMs);
   }
   if (!res.ok) return classifyHttpFailure(res, model);
-  return parseAdapterResponse<{ choices?: Array<{ message?: { content?: string } }> }>(
-    res, model, d => d.choices?.[0]?.message?.content);
+  return parseAdapterResponse<{ choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } }>(
+    res, model, d => d.choices?.[0]?.message?.content, d => usageFrom(d.usage?.prompt_tokens, d.usage?.completion_tokens));
 }
 
 async function tryAnthropic(
@@ -484,8 +497,8 @@ async function tryAnthropic(
   // First block with text, not content[0]: a thinking or tool-use block can lead, and
   // reading index 0 blindly calls a correct answer an empty response - which now STOPS
   // the chain rather than merely falling through it.
-  return parseAdapterResponse<{ content?: Array<{ text?: string }> }>(
-    res, model, d => d.content?.find(b => b.text?.trim())?.text);
+  return parseAdapterResponse<{ content?: Array<{ text?: string }>; usage?: { input_tokens?: number; output_tokens?: number } }>(
+    res, model, d => d.content?.find(b => b.text?.trim())?.text, d => usageFrom(d.usage?.input_tokens, d.usage?.output_tokens));
 }
 
 async function tryGemini(
@@ -520,8 +533,13 @@ async function tryGemini(
   }
   if (!res.ok) return classifyHttpFailure(res, geminiModel);
   // First part with text, for the same reason as Anthropic's blocks above.
-  return parseAdapterResponse<{ candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }>(
-    res, geminiModel, d => d.candidates?.[0]?.content?.parts?.find(p => p.text?.trim())?.text);
+  return parseAdapterResponse<{
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
+  }>(res, geminiModel, d => d.candidates?.[0]?.content?.parts?.find(p => p.text?.trim())?.text,
+    // Thinking is billed as output and reported apart from the answer.
+    d => usageFrom(d.usageMetadata?.promptTokenCount,
+      d.usageMetadata?.candidatesTokenCount === undefined ? undefined : d.usageMetadata.candidatesTokenCount + (d.usageMetadata.thoughtsTokenCount ?? 0)));
 }
 
 /**
@@ -660,7 +678,7 @@ export type LlmFailure =
   | { kind: 'providers_unavailable'; tried: Array<{ provider: string; detail: string }> };
 
 export type ChatResult =
-  | { ok: true; text: string }
+  | { ok: true; text: string; usage?: TokenUsage }
   | { ok: false; failure: LlmFailure };
 
 /**
@@ -919,8 +937,8 @@ async function tryOllama(
     return { kind: 'failed', model, detail: name === 'TimeoutError' || name === 'AbortError' ? 'timed out' : 'unreachable' };
   }
   if (!res.ok) return { kind: 'failed', model, detail: `HTTP ${res.status}` };
-  return parseAdapterResponse<{ message?: { content?: string } }>(
-    res, model, d => d.message?.content);
+  return parseAdapterResponse<{ message?: { content?: string }; prompt_eval_count?: number; eval_count?: number }>(
+    res, model, d => d.message?.content, d => usageFrom(d.prompt_eval_count, d.eval_count));
 }
 
 /** Normalize a base URL into a full Chat Completions endpoint. */
@@ -1211,7 +1229,7 @@ async function runChat(
   // runs on every machine, so counting its absence as a failed attempt would mean "set a
   // key" - the correct advice for someone who has configured nothing - is never shown again.
   const settle = (outcome: AdapterOutcome, provider: string, configured: boolean): ChatResult | undefined => {
-    if (outcome.kind === 'answer') return { ok: true, text: outcome.text };
+    if (outcome.kind === 'answer') return { ok: true, text: outcome.text, ...(outcome.usage ? { usage: outcome.usage } : {}) };
     if (outcome.kind === 'failed') {
       return { ok: false, failure: { kind: 'provider_stopped', provider, model: outcome.model, detail: outcome.detail } };
     }
