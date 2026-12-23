@@ -96,6 +96,11 @@ align env get                 Show the current default environment
 align demo                    See the edit hook catch a decision in a throwaway repo (no account, no AI key, nothing touches your files)
                               flags: --keep
 
+# Which past pull requests may go against decisions of their day
+
+align look-back               List merged pull requests that may go against decisions dated before they merged. Reads GitHub and your local graph, asks your own model, and writes a private report. It never comments, sets a check, or records a decision
+                              flags: --repo --prs --max-spend --local-model --model-price-in --model-price-out --token --out --case --cost --next --price --example
+
 # Usage telemetry on, off, status
 
 align telemetry               Manage anonymous telemetry in local-only mode (on after a one-time notice; off in CI)

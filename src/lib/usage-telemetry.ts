@@ -804,6 +804,8 @@ export async function recordInvocationUsage(
   if (command === 'up') return;
   // `align adr` has no count on the gateway yet (an unknown command is a silent 400): nothing is sent until it does.
   if (command === 'adr') return;
+  // `align look-back` is run on a buyer's code before they have agreed to anything: nothing is sent.
+  if (command === 'look-back') return;
   const { createConfigStore } = await import('./config.js');
   const { resolveEnv } = await import('./resolve-env.js');
   const config = createConfigStore();

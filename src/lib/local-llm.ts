@@ -25,6 +25,8 @@ export interface CallChatOptions {
    * way every run).
    */
   temperature?: number;
+  /** Ask only Ollama on this machine: no hosted provider, even if one is configured, and no fallback. */
+  only?: 'ollama';
 }
 
 /**
@@ -867,6 +869,7 @@ async function tryOllama(
   user: string | ((windowTokens: number) => string),
   temperature?: number,
   maxTokens = 256,
+  refuses?: (model: string) => boolean,
 ): Promise<AdapterOutcome> {
   // ollamaHost: OLLAMA_HOST='' must not make every probe a relative URL, or a healthy local
   // Ollama is never asked and the user is told to configure a key.
@@ -875,6 +878,7 @@ async function tryOllama(
   const discovered = await discoverOllamaModel(host);
   if (!discovered.ok) return discovered.outcome;
   const model = discovered.model;
+  if (refuses?.(model)) return { kind: 'failed', model, detail: 'this model does not run on this machine' };
 
   // Only the CHOSEN model's window matters, and it is not known until here - this is the
   // "code that knows the window" from the design decision: `user` is resolved with the real
@@ -1231,6 +1235,19 @@ async function runChat(
   // the front and is otherwise walked exactly like every other slot - same settle, same
   // advance rules - so a preference changes only WHICH provider is asked first, never what a
   // failure means.
+  if (opts?.only === 'ollama') {
+    const host = ollamaHost();
+    if (!isLocalEndpoint(host)) {
+      return { ok: false, failure: { kind: 'providers_unavailable', tried: [{ provider: 'ollama', detail: 'OLLAMA_HOST is not this machine' }] } };
+    }
+    // Ollama runs a `-cloud` model on its own servers, so the text would leave the machine.
+    const settled = settle(await tryOllama(system, user, temperature, maxTokens, (model) => /[:-]cloud$/i.test(model)), 'ollama', true);
+    if (settled) return settled;
+    return unrecognised
+      ? { ok: false, failure: { kind: 'unrecognised_local_models', models: unrecognised } }
+      : { ok: false, failure: { kind: 'providers_unavailable', tried } };
+  }
+
   const r = resolution();
   const preferred = r.preferred;
   const creds = credentials(r).filter((c) => c.usable);
