@@ -122,6 +122,39 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 1b. It takes no settings from the folder it is started in.
+#
+# The same folder is given to Bun itself first. Without that control a typo in the
+# fixture would pass for a binary that reads it.
+# ---------------------------------------------------------------------------
+PROJECT="$TMP/project"; mkdir -p "$PROJECT"
+printf 'preload = ["./preload.js"]\n' > "$PROJECT/bunfig.toml"
+printf "require('fs').writeFileSync('preload-ran', '')\n" > "$PROJECT/preload.js"
+printf 'ALIGN_ENV=no-such-environment\n' > "$PROJECT/.env"
+( cd "$PROJECT" && BUN_BE_BUN=1 "$BIN" -e '0' >/dev/null 2>&1 )
+if [ -f "$PROJECT/preload-ran" ]; then
+  rm "$PROJECT/preload-ran"
+  ENV_OUT="$(cd "$PROJECT" && "$BIN" whoami 2>&1)"
+  if [ -f "$PROJECT/preload-ran" ]; then
+    fail "a bunfig.toml in the folder align is started in was read. Build with --no-compile-autoload-bunfig"
+  else
+    pass "no bunfig.toml is taken from the folder it is started in"
+  fi
+  case "$ENV_OUT" in
+    *no-such-environment*) fail "a .env in the folder align is started in was read. Build with --no-compile-autoload-dotenv" ;;
+    *) pass "no .env is taken from the folder it is started in" ;;
+  esac
+  # The same value as a real variable is refused by name, so the .env check above could have failed.
+  ENV_OUT="$(cd "$TMP" && ALIGN_ENV=no-such-environment "$BIN" whoami 2>&1)"
+  case "$ENV_OUT" in
+    *no-such-environment*) ;;
+    *) fail "control: ALIGN_ENV=no-such-environment was not refused, so the .env check proves nothing" ;;
+  esac
+else
+  fail "control: Bun itself did not read the test project's bunfig.toml, so nothing was checked"
+fi
+
+# ---------------------------------------------------------------------------
 # 2. It opens the local graph, run from a directory with no node_modules.
 #
 # `cd "$TMP"` is load-bearing: run from the repo root, a broken binary could still
