@@ -98,8 +98,13 @@ for row in $TARGETS; do
   # fact, so the CLI never has to sniff its own runtime to work out how it was shipped.
   # Absent (a plain `bun build`, or tsc for npm) it defaults to "npm", so a forgotten
   # define degrades to the npm message rather than to a crash.
+  #
+  # --no-compile-autoload-*: Bun's default is to read .env and bunfig.toml from the folder the
+  # binary is started in. align runs inside other people's projects, and its settings are its own.
+  # The npm package never read them. smoke-binary.sh checks it.
   # shellcheck disable=SC2086
   bun build --compile --target="$target" $extra \
+    --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
     --define '__ALIGN_DIST__="binary"' \
     "$REPO_ROOT/src/index.bun.ts" --outfile "$outfile"
 
