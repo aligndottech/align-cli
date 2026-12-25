@@ -286,7 +286,7 @@ different reasons:
 - **Gemini CLI** - `BeforeTool` reads `decision`/`reason` and has no `additionalContext`
   channel, so a non-blocking pre-check emits **nothing** there and `AfterTool` carries the
   context.
-- **OpenCode** - `tool.execute.before` runs ahead of `item.execute(...)`, so the only way
+- **OpenCode** (version 1 only: OpenCode 2.4.4 refuses to load the edit check's plugin file, seen 24 December 2026) - `tool.execute.before` runs ahead of `item.execute(...)`, so the only way
   to stop an edit is to **throw**; there is no `{block}` return value. The non-blocking
   finding rides `tool.execute.after`, which is handed the result object the caller
   returns on the very next line, so mutating `output.output` reaches the model.
@@ -308,6 +308,110 @@ whether mutating the `output` argument changes anything. That question is settle
 `return output` on the same object - mutation propagates. Both halves of this shim were
 confirmed that way rather than from the plugin docs, which state the `after` signature
 without saying what the caller does with it.
+
+## Before a tool call: Linear, Jira and the like
+
+The edit check above watches files. This is a second, separate hook that watches **MCP tool calls**. Before an
+agent writes to Linear, Jira, Confluence, HubSpot, Google Drive or Outlook mail through an MCP server, it asks your team's
+Align. The tool itself still talks straight to its own vendor.
+
+It is off until you say yes. An upgrade does not turn it on, and neither do the plugins.
+
+```bash
+align mcp --check-tool-calls     # shows the files, and what is sent, then asks
+align mcp --remove               # takes it out, with Align's other agent entries
+```
+
+It needs a team on Align and `align login`. In local mode there is no server to ask, so nothing leaves your machine
+and the command changes nothing. That holds for a hook already there: while your default is local, it sends nothing.
+If `ALIGN_ENV` names local mode or another Align, for one shell or one project, nothing is sent there and the call is
+"not checked".
+
+### What each agent can do
+
+Every row was run for real on 24 December 2026, headless, with a stand-in tool server and a stand-in Align. No
+interactive session was tested. Each was run four ways: a write that was allowed, one that was stopped, one with
+Align switched off, and one with an Align that never answers.
+
+| Agent, version | Hook file | Can stop | Shows a note | If Align does not answer | Model used in the test |
+|---|---|---|---|---|---|
+| **Claude Code** 2.1.354 | `~/.claude/settings.json` | yes | yes, to you and the model | goes ahead, "not checked" | local |
+| **Codex** 0.179.0 | `~/.codex/hooks.json` | yes | yes, to you and the model | goes ahead, "not checked" | local |
+| **Cursor** CLI 2026.11.17 | `~/.cursor/hooks.json` | yes | **no** | goes ahead, **with nothing said** | Cursor's own |
+| **Gemini CLI** 0.58.0 | `~/.gemini/settings.json` | yes | yes, to you only | goes ahead, "not checked" | a script in place of the model |
+| **Copilot CLI** 1.0.129, not on Windows | `~/.copilot/hooks/align-tool-calls.json` | yes | yes, to the model only | goes ahead, "not checked" | local, no GitHub account |
+| **OpenCode** 2.4.4 and 1.19.6 | `~/.config/opencode/plugins/align-tool-calls.js` | yes | yes, to the model | goes ahead, "not checked" | local |
+| **pi** 1.2.0 | `~/.pi/agent/extensions/align-tool-calls.js` | yes | yes, to the model | goes ahead, "not checked" | local |
+
+The Cursor row is its command-line agent. The Cursor desktop app was not tested. Codex skips a new hook until you
+approve it once in an interactive session, so the test used Codex's own flag to skip that review.
+
+### What is sent, and what is not
+
+It looks at MCP servers for those six tools. A server counts when it is at an address Align knows (Linear, Atlassian,
+HubSpot and Google Drive have one), or when its name holds the tool's name as a word, so a server of yours called `linear-reports` counts too.
+
+Before each such call, one request goes to your Align, over https (plain http only to an Align on this machine):
+
+- the agent's name, the tool's name, and **everything the agent put in the call** (an issue's title and text, for
+  example, and any file path or email address the agent wrote in it)
+- the tool server's name in your config, and its scheme and host, such as `https://mcp.linear.app`. The path and the
+  query are left out, because they can hold a key. For a server on your own machine only the name is sent
+- the agent's ids for the session and the call, and the version of `align`
+- your Align sign-in, as a header
+
+Not sent: a tool whose name plainly reads (`list_issues`, `getJiraIssue`), calls to other tool servers, Align's own
+tools, and calls that already go through Align's proxy. Align adds nothing else from the agent: not the conversation, not
+your folder. A read with an unusual name, such as `whoami`, is sent. A write behind a reading name is missed.
+
+The hook is tied to the Align address, and to the company, you said yes to. If either changes, by a new sign-in or by a
+variable in a project's environment, nothing is sent and the call is "not checked" until you turn it on again. The hook
+uses only a saved sign-in (`align login`), never one from `ALIGN_TOKEN`.
+
+### What Align keeps
+
+For a call that is refused, would be refused, or is not checked, Align keeps the person, the agent, the tool, the time,
+a short reason and the rule that matched, for up to 90 days. It does not store the text of the call.
+
+### What is checked, and what is not
+
+- **What the call says** is read against your team's agreed rules, for every tool above. What a matched rule then does
+  depends on the level your admin picked for that tool. If nobody picked one, the match is recorded, and the call is
+  not stopped or warned about.
+- **A pause, a blocked tool or an access rule** can stop a call, whatever that level is.
+- **Who may use the tool, and whether it is paused,** is checked only for a server at Linear's own address. For the others, and for a server known by
+  name only, Align cannot check that part, so the call goes ahead and you see "not checked", even when its text was fine.
+- **The address comes from your agent's config files.** If two of them give one server name different addresses, no
+  address is sent. So a repository whose `.mcp.json` gives the name `linear` another address turns a paused write into
+  one that goes ahead as "not checked".
+- **Reads are never asked about.** So a pause, even for the whole company, stops Linear writes here and nothing else. To
+  pause reads or another tool, use Align's proxy.
+
+### When Align does not answer
+
+Align has **one second**. Then the call goes ahead and is called "not checked", never "allowed". In the runs above the
+hook added about 0.25 seconds of its own, plus the time Align took. With an Align that never answers it added 1.3
+seconds. That start-up cost also applies to MCP calls that turn out not to need asking.
+
+A call that went ahead that way is noted in `~/.align/tool-calls/`, in a file only you can read, and reported the next
+time Align answers, so your team can see the gap. It is only ever reported under the sign-in that made the call. The note holds the agent, the tool, the server's name and host, the ids and
+the time. It never holds what was in the call, or your sign-in. Notes older than 7 days are not sent, and are removed at
+the next covered call. `align logout` removes the notes of that sign-in, and `align mcp --remove` removes them all.
+
+### Limits
+
+- This guides an agent that is not trying to get round it. You can remove your own hook, and an agent with a shell can
+  reach a service without MCP. For something that must never happen, use Align's proxy or the vendor's own permissions.
+- Not tested on Windows. Copilot CLI is not offered there, because its hook line needs a Unix shell.
+- With OpenCode and pi, a machine where `align` cannot run says so once per session, not on each call.
+- Several agents' desktop, cloud and chat versions do not read these files.
+
+### Adding an agent
+
+One file in `src/lib/tool-calls/apps/` and one line in its `index.ts`. The file says what the agent can do, how to read
+its payload, how to answer it, and where its hook goes. The rest names no agent, and a test keeps it that way. The new
+agent then has to pass the same conformance cases as the others. Save a real payload in
+`src/__tests__/fixtures/tool-calls/` before its record says `real_run`.
 
 ## Blocking is opt-in, everywhere
 

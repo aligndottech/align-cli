@@ -1,0 +1,31 @@
+{
+  "_capture": {
+    "how": "Claude Code 2.1.354, claude -p, local model through ollama",
+    "date": "2026-12-24",
+    "note": "Values replaced with <removed>. Field names and nesting are as the app sent them."
+  },
+  "payload": {
+    "session_id": "<removed>",
+    "transcript_path": "<removed>",
+    "cwd": "/redacted/project",
+    "prompt_id": "<removed>",
+    "permission_mode": "default",
+    "effort": {
+      "level": "<removed>"
+    },
+    "model": "<removed>",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__linear__save_issue",
+    "tool_input": {
+      "title": "<removed>"
+    },
+    "tool_use_id": "<removed>",
+    "mcp_server": {
+      "name": "linear",
+      "source": "dynamic"
+    }
+  }
+}

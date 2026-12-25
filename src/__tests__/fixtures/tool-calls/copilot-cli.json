@@ -1,0 +1,18 @@
+{
+  "_capture": {
+    "how": "GitHub Copilot CLI 1.0.129, copilot -p, offline mode, local model through ollama",
+    "date": "2026-12-24",
+    "note": "Values replaced with <removed>. Field names and nesting are as the app sent them."
+  },
+  "payload": {
+    "sessionId": "<removed>",
+    "timestamp": 1798155715273,
+    "cwd": "/redacted/project",
+    "toolCallId": "<removed>",
+    "toolName": "linear-save_issue",
+    "toolArgs": {
+      "title": "<removed>"
+    },
+    "traceparent": "<removed>"
+  }
+}

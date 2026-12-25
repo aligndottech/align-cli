@@ -137,6 +137,10 @@ export function registerCheckCommand(program: Command): void {
     .option('--hook', 'Pre-commit mode: silent on no context, only fail on critical conflicts')
     .option('--advisory', 'Agent hook mode: always exit 0, emit related (unadjudicated) decisions in the host agent\'s hook output shape. Detects pre vs post from the hook payload on stdin')
     .option('--format <format>', 'Advisory output shape for the host agent: claude (default), codex, cursor, copilot, gemini, pi, opencode, or text', 'claude')
+    .option('--tool-call <app>', 'Agent hook mode for MCP tool calls: ask Align about the call on stdin, and answer in that app\'s hook output shape. Always exits 0. Installed by `align mcp --check-tool-calls`')
+    .addOption(new Option('--tool-call-host <host>', 'internal: the only Align host this hook may ask').hideHelp())
+    .addOption(new Option('--tool-call-company <id>', 'internal: the only company this hook may ask for').hideHelp())
+    .addOption(new Option('--tool-calls-missed', 'internal: tell Align about calls that went ahead while it gave no answer').hideHelp())
     .option('--block-on-critical', 'Advisory hook: adjudicate each proposed change in the background, and deny a RETRY of a change already judged a critical conflict (same tool, file and text - anything else proceeds). Opt-in on purpose - in local mode adjudication calls your own AI provider, once per edit')
     .addOption(
       // The deferred adjudicator's entry point. Hidden: it is spawned by the advisory hook
@@ -154,9 +158,15 @@ export function registerCheckCommand(program: Command): void {
     .option('--decisions-file <file>', 'Judge the change against the decisions in this file (e.g. DECISIONS.md, written by `align up --out`) instead of a graph, with your own provider key (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...). No account, no graph. A file that is unreadable or holds no decisions is exit 2, never a pass')
     .option('--depth <depth>', `How deep an answer to request: ${CHECK_DEPTHS.join(', ')} - related is retrieval only, full (the gateway default) adjudicates behind its similarity cost gate, exhaustive adjudicates whatever was retrieved (for strict CI gates whose fail-on treats unknown as failure). Ignored in --advisory mode, which sets its own: retrieval, then one full check inside the hook's time budget`)
     .option('--resolve <resolution>', 'Record resolution for a conflict: <decision_id>:<type> where type is honored|overridden|context_changed')
-    .action(async (opts: { env: EnvName; all: boolean; hook: boolean; advisory: boolean; blockOnCritical: boolean; adjudicateDeferred?: string; refreshLocal?: boolean; format?: AdvisoryFormat; ci: boolean; json?: boolean; base?: string; title?: string; depth?: string; resolve?: string; decisionsFile?: string }) => {
+    .action(async (opts: { env: EnvName; all: boolean; hook: boolean; advisory: boolean; blockOnCritical: boolean; adjudicateDeferred?: string; refreshLocal?: boolean; toolCall?: string; toolCallHost?: string; toolCallCompany?: string; toolCallsMissed?: boolean; format?: AdvisoryFormat; ci: boolean; json?: boolean; base?: string; title?: string; depth?: string; resolve?: string; decisionsFile?: string }) => {
       // `--json` is the machine contract `--ci` already is - same document, same exit
       // codes (1 conflict, 2 unknown). One flag in the rest of this function, not two.
+      if (opts.toolCall !== undefined || opts.toolCallsMissed) {
+        markHookContext();
+        const { runToolCallHook, sendMissedToolCalls } = await import('./tool-call.js');
+        await (opts.toolCallsMissed ? sendMissedToolCalls(opts.env) : runToolCallHook(opts.toolCall!, opts.env, { ...(opts.toolCallHost ? { host: opts.toolCallHost } : {}), ...(opts.toolCallCompany ? { company: opts.toolCallCompany } : {}) }));
+        return;
+      }
       if (opts.json) opts.ci = true;
       // `--hook`, `--advisory` and `--refresh-local` are the ways this command runs as a hook
       // (or a hook's detached child). Marked once, here, before any work: the funnel emitter

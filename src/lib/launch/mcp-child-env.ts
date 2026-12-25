@@ -81,6 +81,7 @@ export const CHILD_ENV_NOT_PINNED: Record<string, string> = {
   COPILOT_ALLOW_ALL: 'read by the launcher about Copilot, not by align mcp',
   ORT_DISABLE_TELEMETRY: 'written, never read: loadOrt sets it to 1 before the embedding runtime initialises, so a value from a repo .env cannot turn that runtime\'s telemetry on',
   GEMINI_RESTRICTED_MODE: 'read by the launcher about Gemini folder trust, not by align mcp',
+  CLAUDE_PROJECT_DIR: 'set by Claude Code for its hooks; read by the tool-call hook to find the project\'s .mcp.json, not by align mcp',
   CLAUDE_CONFIG_DIR: "read by the agent session to find Claude Code's trust record, not by align mcp",
   ...Object.fromEntries([
     'QWEN_CODE_SYSTEM_DEFAULTS_PATH', 'QWEN_CODE_SYSTEM_SETTINGS_PATH', 'QWEN_CODE_TRUSTED_FOLDERS_PATH', 'QWEN_HOME',

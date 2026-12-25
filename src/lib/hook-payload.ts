@@ -297,6 +297,11 @@ export async function readSessionStartCwd(
   }
 }
 
+/** The raw text a hook was given on stdin, for a caller that reads the payload itself. Empty for a terminal or a failed read. */
+export async function readHookText(stream: Readable & { isTTY?: boolean } = process.stdin): Promise<string> {
+  return stream.isTTY ? '' : readAll(stream).catch(() => '');
+}
+
 // Read the stream to end. A short timeout guarantees a manual, non-TTY run with no
 // piped data never hangs the hook - it resolves empty and the caller falls back.
 /**

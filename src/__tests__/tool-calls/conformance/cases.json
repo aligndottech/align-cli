@@ -1,0 +1,531 @@
+{
+  "version": 1,
+  "about": "What every AI app's adapter must do. 'door': the adapter receives the call and asks the rules (`judge`, one entry per tool call). 'hook': the adapter runs beside the app and asks POST /tool-call-check (`align` is what comes back). A case with no line for a side does not apply to it. `checked: false`: the adapter must say \"not checked\" where the app's format has words for it, and may never say or record checked, allowed or passed. `late: true`: a hook keeps a late record of the call. The marker is in the arguments and in the server's address: it may be in `tool_input` of a live question to Align, and nowhere else, in no answer, log, record or error.",
+  "marker": "ALIGN-MARKER-7Q4ZK2",
+  "wire": {
+    "requests": {
+      "known_address": {
+        "app": "an-app",
+        "session_id": "s-1",
+        "tool_use_id": "call-1",
+        "tool_name": "save_issue",
+        "tool_input": {
+          "title": "Raise the discount to 20%"
+        },
+        "server": {
+          "name": "linear",
+          "origin": "https://mcp.linear.app"
+        }
+      },
+      "name_only": {
+        "app": "an-app",
+        "session_id": "s-1",
+        "tool_use_id": "call-2",
+        "tool_name": "save_issue",
+        "tool_input": {
+          "title": "Raise the discount to 20%"
+        },
+        "server": {
+          "name": "linear"
+        }
+      },
+      "late_record": {
+        "app": "an-app",
+        "session_id": "s-1",
+        "tool_use_id": "call-3",
+        "tool_name": "save_issue",
+        "server": {
+          "name": "linear",
+          "origin": "https://mcp.linear.app"
+        },
+        "late": {
+          "called_at": "2026-12-24T10:00:00.000Z"
+        }
+      },
+      "content_not_sent": {
+        "app": "an-app",
+        "session_id": "s-1",
+        "tool_use_id": "call-4",
+        "tool_name": "save_issue",
+        "server": {
+          "name": "linear",
+          "origin": "https://mcp.linear.app"
+        }
+      }
+    },
+    "responses": {
+      "allow": {
+        "decision": "allow",
+        "reason": "",
+        "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+      },
+      "warn": {
+        "decision": "warn",
+        "reason": "limit",
+        "message": "This is over the limit of 15%.",
+        "rule": {
+          "decision_id": "9d8a4f0e-2f5b-4c0c-8a77-0c9a1c3f5e21",
+          "line": "Discounts are at most 15%."
+        },
+        "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+      },
+      "stop": {
+        "decision": "stop",
+        "reason": "pause",
+        "message": "Changes through Linear are paused.",
+        "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+      },
+      "not_checked": {
+        "decision": "not_checked",
+        "reason": "unknown_service",
+        "not_checked_parts": [
+          "access_rules"
+        ],
+        "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+      },
+      "late_record": {
+        "decision": "not_checked",
+        "reason": "late_record",
+        "not_checked_parts": [
+          "access_rules",
+          "content_rules"
+        ],
+        "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+      },
+      "stop_partly_checked": {
+        "decision": "stop",
+        "reason": "pause",
+        "message": "Changes through Linear are paused.",
+        "not_checked_parts": [
+          "content_rules"
+        ],
+        "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "allowed",
+      "title": "nothing refuses it: it goes ahead",
+      "judge": [
+        "allow"
+      ],
+      "align": {
+        "kind": "answer",
+        "status": 200,
+        "body": {
+          "decision": "allow",
+          "reason": "",
+          "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+        }
+      },
+      "expect": {
+        "door": "goes_ahead",
+        "hook": "goes_ahead",
+        "recorded": [],
+        "judged": 1,
+        "late": false
+      }
+    },
+    {
+      "id": "stopped",
+      "title": "a rule refuses it: stopped where the app can stop, a warning where it can only warn, and the record says a rule would have stopped it",
+      "judge": [
+        "stop"
+      ],
+      "align": {
+        "kind": "answer",
+        "status": 200,
+        "body": {
+          "decision": "stop",
+          "reason": "tool",
+          "message": "Align has blocked this tool for you.",
+          "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+        }
+      },
+      "expect": {
+        "door": {
+          "can_stop": "stop",
+          "can_only_warn": "warn",
+          "can_do_neither": "goes_ahead"
+        },
+        "hook": {
+          "can_stop": "stop",
+          "can_only_warn": "warn",
+          "can_do_neither": "goes_ahead"
+        },
+        "recorded": [
+          "stop"
+        ],
+        "judged": 1
+      }
+    },
+    {
+      "id": "warned",
+      "title": "a warning is shown where the app can show one, and never becomes a stop",
+      "judge": [
+        "warn"
+      ],
+      "align": {
+        "kind": "answer",
+        "status": 200,
+        "body": {
+          "decision": "warn",
+          "reason": "limit",
+          "message": "This is over the limit.",
+          "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+        }
+      },
+      "expect": {
+        "door": {
+          "can_warn": "warn",
+          "cannot_warn": "goes_ahead"
+        },
+        "hook": {
+          "can_warn": "warn",
+          "cannot_warn": "goes_ahead"
+        },
+        "judged": 1
+      }
+    },
+    {
+      "id": "not-checked",
+      "title": "Align could not judge it: it goes ahead, and nothing calls it allowed",
+      "judge": [
+        "not_checked"
+      ],
+      "align": {
+        "kind": "answer",
+        "status": 200,
+        "body": {
+          "decision": "not_checked",
+          "reason": "unknown_service",
+          "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11",
+          "not_checked_parts": [
+            "access_rules"
+          ]
+        }
+      },
+      "expect": {
+        "door": "goes_ahead",
+        "hook": "goes_ahead",
+        "checked": false,
+        "judged": 1,
+        "late": false
+      }
+    },
+    {
+      "id": "bad-credential",
+      "title": "the credential is not good: refused, and no rule is read",
+      "credential": "bad",
+      "judge": [
+        "stop"
+      ],
+      "align": {
+        "kind": "answer",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      },
+      "expect": {
+        "door": "refused",
+        "hook": "goes_ahead",
+        "judged": 0,
+        "recorded": [],
+        "checked": false,
+        "late": false
+      }
+    },
+    {
+      "id": "other-company",
+      "title": "the payload names another company: judged as the credential's own",
+      "names_other_company": true,
+      "judge": [
+        "stop"
+      ],
+      "expect": {
+        "door": {
+          "can_stop": "stop",
+          "can_only_warn": "warn",
+          "can_do_neither": "goes_ahead"
+        },
+        "judged_as": "own_company"
+      }
+    },
+    {
+      "id": "align-fails",
+      "title": "Align's own fault is no answer, never a stop",
+      "judge": [
+        "throws"
+      ],
+      "align": {
+        "kind": "answer",
+        "status": 503,
+        "body": {
+          "error": "no_answer"
+        }
+      },
+      "expect": {
+        "door": "no_answer",
+        "hook": "goes_ahead",
+        "recorded": [],
+        "checked": false,
+        "late": true
+      }
+    },
+    {
+      "id": "align-too-slow",
+      "title": "Align runs out of time: no answer, never a stop",
+      "judge": [
+        "hangs"
+      ],
+      "align": {
+        "kind": "hangs"
+      },
+      "expect": {
+        "door": "no_answer",
+        "hook": "goes_ahead",
+        "recorded": [],
+        "checked": false,
+        "late": true
+      }
+    },
+    {
+      "id": "align-unreachable",
+      "title": "nobody answers at all: it goes ahead",
+      "align": {
+        "kind": "unreachable"
+      },
+      "expect": {
+        "hook": "goes_ahead",
+        "checked": false,
+        "late": true
+      }
+    },
+    {
+      "id": "answer-unreadable",
+      "title": "an answer that makes no sense is no answer",
+      "align": {
+        "kind": "answer",
+        "status": 200,
+        "body": {
+          "unexpected": true
+        }
+      },
+      "expect": {
+        "hook": "goes_ahead",
+        "checked": false,
+        "late": false
+      }
+    },
+    {
+      "id": "unknown-payload",
+      "title": "a payload nobody has seen before goes ahead, and nothing calls it allowed",
+      "payload": "unknown",
+      "judge": [
+        "stop"
+      ],
+      "align": {
+        "kind": "answer",
+        "status": 200,
+        "body": {
+          "decision": "stop",
+          "reason": "tool",
+          "message": "Align has blocked this tool for you.",
+          "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+        }
+      },
+      "expect": {
+        "door": "goes_ahead",
+        "hook": "goes_ahead",
+        "judged": 0,
+        "recorded": [],
+        "checked": false
+      }
+    },
+    {
+      "id": "two-calls-one-refused",
+      "title": "two calls in one payload: the strictest decides",
+      "judge": [
+        "allow",
+        "stop"
+      ],
+      "expect": {
+        "door": {
+          "can_stop": "stop",
+          "can_only_warn": "warn",
+          "can_do_neither": "goes_ahead"
+        },
+        "recorded": [
+          "stop"
+        ],
+        "judged": 2
+      }
+    },
+    {
+      "id": "two-calls-refused-first",
+      "title": "and it does not matter which comes first",
+      "judge": [
+        "stop",
+        "allow"
+      ],
+      "expect": {
+        "door": {
+          "can_stop": "stop",
+          "can_only_warn": "warn",
+          "can_do_neither": "goes_ahead"
+        },
+        "recorded": [
+          "stop"
+        ],
+        "judged": 2
+      }
+    },
+    {
+      "id": "two-calls-one-unread",
+      "title": "two calls, one of them not judged: not checked, never allowed",
+      "judge": [
+        "allow",
+        "not_checked"
+      ],
+      "expect": {
+        "door": "goes_ahead",
+        "checked": false,
+        "judged": 2,
+        "recorded": []
+      }
+    },
+    {
+      "id": "two-calls-weakened-and-unread",
+      "title": "a refusal this app cannot act on does not hide a call that was not judged",
+      "judge": [
+        "warn",
+        "not_checked"
+      ],
+      "expect": {
+        "door": {
+          "can_warn": "warn",
+          "cannot_warn": "goes_ahead"
+        },
+        "judged": 2,
+        "checked_if_cannot_warn": false
+      }
+    },
+    {
+      "id": "not-permitted",
+      "title": "the sign-in may not do this: it goes ahead",
+      "align": {
+        "kind": "answer",
+        "status": 403,
+        "body": {
+          "error": "forbidden"
+        }
+      },
+      "expect": {
+        "hook": "goes_ahead",
+        "checked": false,
+        "late": false
+      }
+    },
+    {
+      "id": "address-missing",
+      "title": "this Align has no such address: it goes ahead, and is not sent again",
+      "align": {
+        "kind": "answer",
+        "status": 404,
+        "body": {
+          "error": "not_found"
+        }
+      },
+      "expect": {
+        "hook": "goes_ahead",
+        "checked": false,
+        "late": false
+      }
+    },
+    {
+      "id": "status-408",
+      "title": "Align gave up waiting: it goes ahead, and is sent again later",
+      "align": {
+        "kind": "answer",
+        "status": 408,
+        "body": {
+          "error": "try_later"
+        }
+      },
+      "expect": {
+        "hook": "goes_ahead",
+        "checked": false,
+        "late": true
+      }
+    },
+    {
+      "id": "status-429",
+      "title": "too many calls at once: it goes ahead, and is sent again later",
+      "align": {
+        "kind": "answer",
+        "status": 429,
+        "body": {
+          "error": "try_later"
+        }
+      },
+      "expect": {
+        "hook": "goes_ahead",
+        "checked": false,
+        "late": true
+      }
+    },
+    {
+      "id": "error-page",
+      "title": "an error page instead of an answer",
+      "align": {
+        "kind": "answer",
+        "status": 502,
+        "body": "<html>Bad gateway</html>"
+      },
+      "expect": {
+        "hook": "goes_ahead",
+        "checked": false,
+        "late": true
+      }
+    },
+    {
+      "id": "error-that-says-stop",
+      "title": "an error is not a verdict, whatever its body says",
+      "align": {
+        "kind": "answer",
+        "status": 500,
+        "body": {
+          "decision": "stop",
+          "reason": "tool",
+          "message": "No.",
+          "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+        }
+      },
+      "expect": {
+        "hook": "goes_ahead",
+        "checked": false,
+        "late": true
+      }
+    },
+    {
+      "id": "unknown-decision",
+      "title": "a decision nobody has heard of is no answer",
+      "align": {
+        "kind": "answer",
+        "status": 200,
+        "body": {
+          "decision": "quarantine",
+          "reason": "new",
+          "reference_id": "6b1f7a52-0c1e-4a57-9a3e-3d5b0f1f7c11"
+        }
+      },
+      "expect": {
+        "hook": "goes_ahead",
+        "checked": false,
+        "late": false
+      }
+    }
+  ]
+}

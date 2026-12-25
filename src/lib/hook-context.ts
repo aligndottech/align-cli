@@ -45,10 +45,12 @@ export function resetHookContextForTests(): void {
  *   - `check --hook`           the pre-commit hook
  *   - `check --advisory`       every agent's tool hook (agent-rules.ts, user-hooks.ts)
  *   - `check --refresh-local`  the detached local-graph refresh child started by the edit hook
+ *   - `check --tool-call`      every agent's MCP tool-call hook (tool-calls/apps)
+ *   - `check --tool-calls-missed`  the detached child that hook starts to report missed calls
  *   - `context inject`         the Claude Code SessionStart hook (agent-rules.ts SESSION_INJECT_COMMAND)
  * A new hook command must be added here; telemetry-notice.test.ts pins each one.
  */
 export function isHookInvocation(commandPath: string, opts: Record<string, unknown>): boolean {
   if (commandPath === 'context inject') return true;
-  return commandPath === 'check' && (opts['hook'] === true || opts['advisory'] === true || opts['refreshLocal'] === true);
+  return commandPath === 'check' && (opts['hook'] === true || opts['advisory'] === true || opts['refreshLocal'] === true || opts['toolCall'] !== undefined || opts['toolCallsMissed'] === true);
 }

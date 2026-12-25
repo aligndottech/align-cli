@@ -12,6 +12,7 @@ import chalk from 'chalk';
 import { createConfigStore, type EnvironmentConfig, type EnvName } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { alignEntryTargetsElsewhere, alignServerEntry, detectEditors, removeMcpConfig, writeMcpConfig } from '../lib/mcp-setup.js';
+import { offerToolCallChecksFor, removeToolCallChecks } from './tool-call-offer.js';
 import { codexHookTrustNotice, editedHookNotice } from '../lib/user-hooks.js';
 import { commandIntro } from '../lib/brand.js';
 import { type AgentUse, mcpVerdictClass, recordAgentUse } from '../lib/agent-use-telemetry.js';
@@ -793,7 +794,9 @@ export function registerMcpCommand(program: Command): void {
     .option('--env <env>', 'Environment')
     .option('--setup', 'Interactively configure your MCP-capable agents to use Align as an MCP server')
     .option('--install', 'Configure agents - alias for --setup')
-    .option('--remove', 'Remove Align from your agents\' MCP config')
+    .option('--remove', 'Remove Align from your agents\' MCP config, and the tool-call check with it')
+    .option('--check-tool-calls', 'Ask Align before your agents write to tools such as Linear or Jira. Shows what is sent and asks first')
+    .option('--approve', 'With --check-tool-calls: turn it on without a question (for a script)')
     .option('--created-before <iso>', 'Hide decisions captured at or after this ISO-8601 instant (benchmark/audit use)')
     // Rendered, not spelled: help text is copied by hand, and on Windows the bare
     // `align` is the align.cmd shim a client cannot spawn.
@@ -805,9 +808,17 @@ Claude Code config (~/.claude.json or workspace .mcp.json):
     }
   }
 `)
-    .action(async (opts: { env: EnvName; setup?: boolean; install?: boolean; remove?: boolean; createdBefore?: string }) => {
+    .action(async (opts: { env: EnvName; setup?: boolean; install?: boolean; remove?: boolean; checkToolCalls?: boolean; approve?: boolean; createdBefore?: string }) => {
       if (opts.remove) {
         await runMcpRemove();
+        return;
+      }
+      if (opts.checkToolCalls) {
+        p.intro(commandIntro('align mcp --check-tool-calls'));
+        const env = resolveEnv(opts.env);
+        const refused = await offerToolCallChecksFor({ env, approve: opts.approve });
+        p.outro(refused ?? 'Done.');
+        if (refused) process.exitCode = 1;
         return;
       }
       if (opts.setup || opts.install) {
@@ -877,7 +888,12 @@ Claude Code config (~/.claude.json or workspace .mcp.json):
 async function runMcpRemove(): Promise<void> {
   p.intro(commandIntro('align mcp --remove'));
 
+  const toolCallHooks = removeToolCallChecks();
   const editors = detectEditors();
+  if (!editors.length && toolCallHooks > 0) {
+    p.outro('Done. Restart your agent.');
+    return;
+  }
   if (!editors.length) {
     p.log.info('No MCP agent detected on this machine, so there is nothing to remove here. Files align wrote into a project (.mcp.json, CLAUDE.md, AGENTS.md, hooks) are taken out by `align use --undo`.');
     p.outro('Done.');
@@ -955,6 +971,8 @@ async function runMcpSetup(env?: EnvName): Promise<void> {
       spinner.stop(`${name}: failed - ${(err as Error).message}`);
     }
   }
+
+  await offerToolCallChecksFor({ env: resolveEnv(env), agents: selected as string[], quiet: true });
 
   const outroText = `${chalk.green('Done.\n\n')}Restart your editor, then ask:\n${chalk.dim('  "What has my team decided about authentication?"\n\n')}${chalk.dim(inviteNudgeLine('value'))}`;
   p.outro(outroText);

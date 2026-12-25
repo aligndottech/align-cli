@@ -418,7 +418,10 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     clearShareDestination() { store.delete('shareDestination'); },
     setAuthToken(env: EnvName, token: string) {
       const envs = getEnvs();
-      store.set('environments', { ...envs, [env]: { ...(envs[env] ?? {}), authToken: token } });
+      const next: Partial<EnvironmentConfig> = { ...(envs[env] ?? {}), authToken: token };
+      // The company belongs to the token it was read with. Another token can be another company's, so whoever saves one sets it again.
+      if (heldEnvironment(env).authToken !== token) delete next.tenantId;
+      store.set('environments', { ...envs, [env]: next });
     },
     setTenantId(env: EnvName, tenantId: string) {
       const envs = getEnvs();

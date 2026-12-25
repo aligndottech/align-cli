@@ -1,7 +1,9 @@
+import { dropUnsendable, lateFile } from '../lib/tool-calls/late-records.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import type { Command } from 'commander';
 import * as p from '@clack/prompts';
 import chalk from 'chalk';
+import { verifyBounded } from '../lib/agent-connect/agent-token.js';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { agentDestinationChange, agentsCommand, loginRefusalForAgentName } from '../lib/agent-connect/agent-destination.js';
@@ -45,6 +47,9 @@ export function registerLoginCommands(program: Command): void {
       }
       if (opts.token) {
         config.setAuthToken(envName, opts.token);
+        // Best effort: a server that does not answer now leaves the company unknown, never the old one.
+        const who = await verifyBounded(env.gatewayUrl, opts.token, 3_000).catch(() => 'did not answer');
+        if (typeof who !== 'string') config.setTenantId(envName, who.tenantId);
         p.log.success(`Token saved for ${envName}`);
         return;
       }
@@ -72,6 +77,8 @@ export function registerLoginCommands(program: Command): void {
       // A team destination keeps its entry (gateway, web app) and loses only the token, so `align login --env <name>` renews it.
       if (config.hasTeamDestination(envName)) config.clearTeamToken(envName);
       else config.clear(envName);
+      const saved: EnvName[] = ['prod', 'preview', ...(config.listTeamDestinationNames() as EnvName[])];
+      dropUnsendable(saved.map((name) => { try { return lateFile(config.getHeldEnvironment(name)); } catch { return null; } }));
       console.log(chalk.green(`Logged out of ${envName}`));
     });
 

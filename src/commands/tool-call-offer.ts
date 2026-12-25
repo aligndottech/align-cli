@@ -1,0 +1,83 @@
+import os from 'node:os';
+import * as p from '@clack/prompts';
+import { createConfigStore, type EnvName } from '../lib/config.js';
+import { verifyBounded } from '../lib/agent-connect/agent-token.js';
+import { onlySavedSignIn, worksElsewhere } from './tool-call.js';
+import { dropAll } from '../lib/tool-calls/late-records.js';
+import { CLIENT_IDENTITY_HEADERS } from '../lib/gateway-client.js';
+import { mayCarrySecrets } from '../lib/tool-calls/check.js';
+import { appsHere, removeHook } from '../lib/tool-calls/install.js';
+import { notYetOn, offerToolCallChecks } from '../lib/tool-calls/offer.js';
+import type { Machine } from '../lib/tool-calls/types.js';
+
+const thisMachine = (): Machine => ({ home: os.homedir(), env: process.env });
+
+/**
+ * Offer the tool-call check for the agents on this machine. Returns why it could not be offered, or null.
+ * `quiet` is the end of a setup run: it says nothing when there is nothing to offer, and does not ask about an agent that has it.
+ */
+export async function offerToolCallChecksFor(o: { env: EnvName; agents?: string[]; approve?: boolean; quiet?: boolean; interactive?: boolean }): Promise<string | null> {
+  onlySavedSignIn();
+  const config = createConfigStore();
+  const env = config.getEnvironment(o.env);
+  if (env.mode !== 'auth') return 'This needs a team on Align. Local mode has no server to ask, so nothing was changed.';
+  if (config.getDefaultEnv() === 'local') return `Your default is local mode, so nothing would be sent. To turn this on, first run: align env set ${o.env}`;
+  if (worksElsewhere(config, o.env, { host: new URL(env.gatewayUrl).host, ...(env.tenantId ? { company: env.tenantId } : {}) })) return `ALIGN_ENV names another Align here, so nothing would be sent. Unset it, or set it to ${o.env}, and run this again.`;
+  if (!env.authToken) return `Sign in first: align login${o.env === 'prod' ? '' : ` --env ${o.env}`}`;
+  if (!mayCarrySecrets(env.gatewayUrl)) return 'This needs an https address for Align, because it sends what a tool call says.';
+  if (o.approve) {
+    // --approve means nobody reads the address first, so it has to be one a person already saved.
+    if (process.env['ALIGN_GATEWAY_URL']) return 'Align\'s address comes from ALIGN_GATEWAY_URL here. Run this in a terminal without --approve, so a person sees where calls will go.';
+    if (process.env['ALIGN_WRAPPED']) return 'This has to be turned on by a person, not from inside an agent.';
+  }
+  const machine = thisMachine();
+  let apps = appsHere(machine);
+  if (o.agents) apps = apps.filter((a) => o.agents!.some((n) => a.capabilities.name.endsWith(n)));
+  if (o.quiet) apps = notYetOn(apps, machine);
+  if (apps.length === 0) return 'No agent this works with was found on this machine.';
+  const interactive = o.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  if (o.quiet && !interactive) return null;
+  // Setup offers only what works: an Align without the check would leave every call "not checked".
+  if (o.quiet && (await lacksTheCheck(env.gatewayUrl, env.authToken))) return null;
+  // Asked now, because the hook is tied to the company this sign-in belongs to.
+  const who = await verifyBounded(env.gatewayUrl, env.authToken, 5_000);
+  if (typeof who === 'string') return `Nothing was turned on, because Align could not say which company this sign-in belongs to. It ${who}`;
+  config.setTenantId(o.env, who.tenantId);
+  await offerToolCallChecks(apps, {
+    machine, interactive, target: { env: o.env, host: new URL(env.gatewayUrl).host, company: who.tenantId }, companyName: who.tenantName, ...(o.approve ? { approve: true } : {}),
+    print: (text) => p.log.info(text),
+    ask: async (message) => {
+      const answer = await p.confirm({ message, initialValue: false });
+      return p.isCancel(answer) ? undefined : answer;
+    },
+  });
+  return null;
+}
+
+/** Only a plain "no such thing" counts. Anything else leaves the offer as it was. */
+async function lacksTheCheck(gatewayUrl: string, token: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${gatewayUrl.replace(/\/+$/, '')}/tool-call-check/apps`, { redirect: 'error', signal: AbortSignal.timeout(5_000), headers: { authorization: `Bearer ${token}`, ...CLIENT_IDENTITY_HEADERS } });
+    await res.body?.cancel();
+    return res.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+/** Take the hook out of every agent, whichever one put it there. Returns how many had it. */
+export function removeToolCallChecks(): number {
+  const machine = thisMachine();
+  dropAll();
+  let removed = 0;
+  for (const app of appsHere(machine)) {
+    try {
+      if (!removeHook(app, machine)) continue;
+      removed += 1;
+      p.log.success(`${app.capabilities.name}: tool-call check removed from ${app.hook.path(machine)}`);
+    } catch (err) {
+      p.log.warn(`${app.capabilities.name}: ${(err as Error).message}`);
+    }
+  }
+  return removed;
+}
