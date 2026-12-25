@@ -63,10 +63,12 @@ describe.each(apps)('%s', (id, app) => {
     expect(lstatSync(file).isSymbolicLink()).toBe(true);
   });
 
-  it('is found by its own folder', () => {
-    expect(appsHere(m)).toEqual([]);
+  it('is found by its own folder, and on Windows only where its hook can run', () => {
+    const found = (platform: string) => appsHere(m, platform).map((a) => a.capabilities.id);
+    expect([found('linux'), found('win32')]).toEqual([[], []]);
     mkdirSync(app.homeDir(m), { recursive: true });
-    expect(appsHere(m).map((a) => a.capabilities.id)).toContain(id);
+    expect(found('linux')).toContain(id);
+    expect(found('win32').includes(id)).toBe(id !== 'copilot-cli');
   });
 });
 
