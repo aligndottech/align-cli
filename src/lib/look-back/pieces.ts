@@ -10,7 +10,7 @@ const GENERATED = /(\.snap|\.min\.(js|css)|\.map|\.lock|_pb2(_grpc)?\.py|\.pb\.g
 
 export const skippedFile = (path: string): boolean => LOCKFILE.test(path) || SKIPPED_DIR.test(path) || GENERATED.test(path);
 
-const MANIFEST = /(^|\/)(package\.json|pyproject\.toml|requirements[\w.-]*\.txt|go\.mod|Cargo\.toml|Gemfile|Dockerfile[\w.-]*|docker-compose[\w.-]*\.ya?ml)$|(^|\/)\.github\//;
+const MANIFEST = /(^|\/)(package\.json|pyproject\.toml|requirements[\w.-]*\.txt|go\.mod|Cargo\.toml|Gemfile|Dockerfile[\w.-]*|docker-compose[\w.-]*\.ya?ml)$|(^|\/)\.github\/(dependabot\.ya?ml|workflows\/[^/]+\.ya?ml|actions\/.+\/action\.ya?ml)$/;
 /** A dependency scope, or a bump from one version to another: "bump the pool size" is a change, not a dependency. */
 const BUMP_TITLE = /^(chore|build|fix)\(deps[^)]*\)!?:|\bbump .+ from v?\d\S* to v?\d/i;
 

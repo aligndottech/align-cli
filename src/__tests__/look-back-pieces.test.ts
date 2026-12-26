@@ -25,6 +25,12 @@ describe('a dependency bump', () => {
     expect(isDependencyBump('Bump zod from 4.1.0 to 4.2.0', ['services/gateway/package.json'])).toBe(true);
   });
 
+  it('is one for the GitHub Actions a workflow uses, but not for code kept under .github', () => {
+    expect(isDependencyBump('chore(deps): bump actions/checkout', ['.github/workflows/ci.yml', '.github/actions/check/action.yml', '.github/dependabot.yml'])).toBe(true);
+    expect(isDependencyBump('chore(deps): bump action dependencies', ['package.json', '.github/actions/check/index.js'])).toBe(false);
+    expect(isDependencyBump('chore(deps): bump action dependencies', ['.github/scripts/release.sh'])).toBe(false);
+  });
+
   it('is not one when code changes too, or the title does not say so', () => {
     expect(isDependencyBump('chore(deps): bump zod', ['package.json', 'src/parse.ts'])).toBe(false);
     expect(isDependencyBump('feat: use zod for parsing', ['package.json'])).toBe(false);

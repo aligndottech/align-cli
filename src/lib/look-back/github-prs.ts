@@ -34,7 +34,13 @@ class GitHubError extends Error {
 
 interface CommitRow {
   sha: string;
-  commit: { committer: { date: string } };
+  parents?: Array<{ sha: string }>;
+}
+
+/** A pull request's merge: at `at`, everything this commit is built on was on the default branch. */
+export interface MergePoint {
+  sha: string;
+  at: string;
 }
 
 export function createPrReader(opts: { repo: string; token: string; fetchImpl?: typeof fetch }) {
@@ -51,36 +57,86 @@ export function createPrReader(opts: { repo: string; token: string; fetchImpl?: 
     return res;
   };
   const json = async <T>(path: string): Promise<T> => (await get(path)).json() as Promise<T>;
+  /** Undefined when GitHub says there is no such thing, or this token cannot see it. Any other failure throws. */
+  const maybe = async <T>(path: string): Promise<T | undefined> => {
+    try {
+      return await json<T>(path);
+    } catch (err) {
+      if (err instanceof GitHubError && err.status === 404) return undefined;
+      throw err;
+    }
+  };
 
   let branchName: Promise<string> | undefined;
   const branch = () => (branchName ??= json<{ default_branch: string }>(`/repos/${opts.repo}`).then((r) => r.default_branch));
   const commitsPage = async (query: string, page: number) =>
     json<CommitRow[]>(`/repos/${opts.repo}/commits?sha=${encodeURIComponent(await branch())}&per_page=100&page=${page}${query}`);
 
+  const branches = new Map<string, Promise<boolean>>();
+  const isBranch = (name: string) => {
+    if (!branches.has(name)) {
+      branches.set(name, maybe(`/repos/${opts.repo}/git/ref/heads/${name.split('/').map(encodeURIComponent).join('/')}`).then((r) => r !== undefined));
+    }
+    return branches.get(name)!;
+  };
+
   return {
     repo: opts.repo,
-    defaultBranch: branch,
 
-    /** The committer date of each wanted sha that is on the default branch. A sha not returned is not shown to be. */
-    async landed(wanted: ReadonlySet<string>): Promise<Map<string, string>> {
-      const found = new Map<string, string>();
-      for (let page = 1; page <= MAX_COMMIT_PAGES && found.size < wanted.size; page++) {
+    /**
+     * A time by which each wanted commit was on the default branch: the earliest of `merges` built on it. A commit
+     * carries no date for that itself (its own dates say when it was written, which can be months before a direct
+     * push or a merge). A sha not returned is not shown to have been there.
+     */
+    async landedBy(wanted: ReadonlySet<string>, merges: readonly MergePoint[]): Promise<Map<string, string>> {
+      const parents = new Map<string, string[]>();
+      let missing = wanted.size;
+      for (let page = 1; page <= MAX_COMMIT_PAGES && missing > 0; page++) {
         const rows = await commitsPage('', page);
-        for (const r of rows) if (wanted.has(r.sha)) found.set(r.sha, r.commit.committer.date);
+        for (const r of rows) {
+          if (wanted.has(r.sha) && !parents.has(r.sha)) missing--;
+          parents.set(r.sha, (r.parents ?? []).map((p) => p.sha));
+        }
         if (rows.length < 100) break;
+      }
+      const found = new Map<string, string>();
+      const seen = new Set<string>();
+      for (const merge of [...merges].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+        // Only a merge that is still in the default branch's history says anything about it.
+        const next = parents.has(merge.sha) ? [merge.sha] : [];
+        for (let sha = next.pop(); sha !== undefined; sha = next.pop()) {
+          if (seen.has(sha)) continue;
+          seen.add(sha);
+          if (wanted.has(sha)) found.set(sha, merge.at);
+          next.push(...(parents.get(sha) ?? []));
+        }
       }
       return found;
     },
 
-    /** The oldest commit on the default branch that touched `path`, or null if none did. */
-    async firstCommitOf(path: string): Promise<{ sha: string; date: string } | null> {
-      let oldest: CommitRow | undefined;
+    /** The oldest commit on the default branch that touched `path`. Null: none did. Undefined: too many to read them all. */
+    async firstCommitOf(path: string): Promise<string | null | undefined> {
+      let oldest: string | null = null;
       for (let page = 1; page <= MAX_PAGES; page++) {
         const rows = await commitsPage(`&path=${encodeURIComponent(path)}`, page);
-        oldest = rows[rows.length - 1] ?? oldest;
-        if (rows.length < 100) break;
+        oldest = rows[rows.length - 1]?.sha ?? oldest;
+        if (rows.length < 100) return oldest;
       }
-      return oldest ? { sha: oldest.sha, date: oldest.commit.committer.date } : null;
+      return undefined;
+    },
+
+    /**
+     * Splits `<branch>/<path>` from a file's URL. A branch name can hold slashes, so GitHub is asked which one
+     * exists (git never has both `a` and `a/b`). `sure` is false when none does: the branch is gone, and the
+     * path is what follows its first part, which is only a guess.
+     */
+    async fileIn(rest: string): Promise<{ path: string; sure: boolean }> {
+      const parts = rest.split('/');
+      const names = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'));
+      const base = await branch();
+      const name = names.includes(base) ? base : await names.reduce<Promise<string | undefined>>(
+        async (known, n) => (await known) ?? ((await isBranch(n)) ? n : undefined), Promise.resolve(undefined));
+      return { path: rest.slice((name ?? parts[0]!).length + 1), sure: name !== undefined };
     },
 
     /** The `limit` most recently merged PRs into the default branch, newest first. */
@@ -121,18 +177,17 @@ export function createPrReader(opts: { repo: string; token: string; fetchImpl?: 
     },
 
     /**
-     * When the PR at this URL merged; null if it did not; undefined if this token cannot see it. Any other
-     * failure throws: a rate limit read as "never merged" would change which decisions count.
+     * When the PR at this URL merged into its repo's default branch; null if it was never merged; undefined if this
+     * token cannot see it or it merged into another branch, which does not say when it reached the default one. Any
+     * other failure throws: a rate limit read as "never merged" would change which decisions count.
      */
     async mergedAt(prUrl: string): Promise<string | null | undefined> {
       const m = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/i.exec(prUrl);
       if (!m) return undefined;
-      try {
-        return (await json<{ merged_at?: string | null }>(`/repos/${m[1]}/${m[2]}/pulls/${m[3]}`)).merged_at ?? null;
-      } catch (err) {
-        if (err instanceof GitHubError && err.status === 404) return undefined;
-        throw err;
-      }
+      const pr = await maybe<{ merged_at?: string | null; base?: { ref: string; repo?: { default_branch?: string } } }>(`/repos/${m[1]}/${m[2]}/pulls/${m[3]}`);
+      if (!pr) return undefined;
+      if (!pr.merged_at) return null;
+      return pr.base && pr.base.ref === pr.base.repo?.default_branch ? pr.merged_at : undefined;
     },
   };
 }

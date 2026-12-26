@@ -35,4 +35,12 @@ describe('a change that replaces the decision', () => {
   it('is not one when it says it does not replace it', () => {
     expect(saysItReplaces({ title: 'pricing', body: 'This does not replace SHOP-15.' }, PRICE)).toBe(false);
   });
+
+  it.each([
+    "This doesn't replace SHOP-15.", 'This doesn\u2019t replace SHOP-15.', "The new bands won't supersede SHOP-15.", "This isn't meant to replace SHOP-15.",
+    'We add bands rather than replacing SHOP-15.', 'There are no plans to replace SHOP-15.', 'SHOP-15 is never actually superseded.',
+  ])('is not one when it says so another way: %s', (body) => expect(saysItReplaces({ title: 'pricing', body }, PRICE)).toBe(false));
+
+  it.each(['This replaces SHOP-15.', "It wasn't clear before, so this replaces SHOP-15.", 'SHOP-15 is superseded by this.'])(
+    'is still one for: %s', (body) => expect(saysItReplaces({ title: 'pricing', body }, PRICE)).toBe(true));
 });

@@ -3,7 +3,7 @@
  * A decision from later reaching the judge is a false accusation, so every way one could is pinned here.
  */
 import { describe, expect, it } from 'vitest';
-import { decisionsAsOf, type PastDecision, type PastPr } from '../lib/look-back/as-of-decisions.js';
+import { decisionsAsOf, type PastDecision, type PastPr, undatedCount } from '../lib/look-back/as-of-decisions.js';
 
 const pr = (number: number, mergedAt: string, commitShas: string[] = []): PastPr => ({
   number, title: `PR ${number}`, url: `https://github.com/acme/shop/pull/${number}`, mergedAt, commitShas,
@@ -103,10 +103,33 @@ describe('a decision taken from a pull request is dated when it merged, not when
 
   it('dates a repo document by when its file reached the default branch', () => {
     const url = 'https://github.com/acme/shop/blob/main/docs/adr/7.md';
-    const adr = decision('adr', '2026-03-01T00:00:01Z', { sourceUrl: `${url}#decision`, platform: 'docs' });
+    const adr = decision('adr', '2026-03-01T00:00:01Z', { sourceUrl: url, platform: 'docs' });
     expect(idsFor([adr], { landed: new Map([[`doc:${url}`, '2026-03-20T00:00:00Z']]) })).toEqual([]);
     expect(idsFor([adr], { landed: new Map([[`doc:${url}`, '2026-03-02T00:00:00Z']]) })).toEqual(['adr']);
     expect(idsFor([adr])).toEqual([]);
+  });
+
+  it('drops one section of a document: when the file arrived says nothing about when the section was added', () => {
+    const url = 'https://github.com/acme/shop/blob/main/DECISIONS.md';
+    const entry = decision('entry', '2026-01-01T00:00:01Z', { sourceUrl: `${url}#queues`, platform: 'docs' });
+    expect(idsFor([entry], { landed: new Map([[`doc:${url}`, '2025-01-01T00:00:00Z']]) })).toEqual([]);
+  });
+
+  it.each([
+    ['a document of a repo with no remote', 'git://blob/scope/main/docs/adr/7.md', 'docs'],
+    ['a document on another host', 'https://gitlab.com/acme/shop/-/blob/main/docs/adr/7.md', 'docs'],
+    ['a merge request', 'https://gitlab.com/acme/shop/-/merge_requests/4', 'gitlab'],
+    ['a pull request on another host', 'https://git.example.com/acme/shop/pull/4', 'github'],
+    ['a commit with a short name', 'https://github.com/acme/shop/commit/abc1234', 'git'],
+    ['a document with no link', null, 'docs'],
+  ])('drops %s: its written date is not the day it reached the default branch', (_name, sourceUrl, platform) => {
+    const d = decision('d', '2026-01-01T00:00:01Z', { sourceUrl, platform });
+    expect(idsFor([d])).toEqual([]);
+    expect(undatedCount({ decisions: [d, decision('1', '2026-01-01T09:00:00Z')], prs: [TARGET], supersessions: [], landed: new Map() })).toBe(1);
+  });
+
+  it('dates a GitHub issue by its own date: it was never on a branch', () => {
+    expect(idsFor([decision('i', '2026-01-01T09:00:00Z', { sourceUrl: 'https://github.com/acme/shop/issues/4', platform: 'github' })])).toEqual(['i']);
   });
 
   it('reports the date it used', () => {
@@ -143,6 +166,20 @@ describe('a decision as it stood at the merge', () => {
     expect(idsFor([old, by], { supersessions: link })).toEqual([]);
   });
 
+  it('drops one replaced by a commit that may have reached the default branch before the merge', () => {
+    // Known to be there by April, written in February: nobody can say which side of the March merge it was on.
+    const by = decision('new', '2026-02-01T09:00:00Z', { sourceUrl: `https://github.com/acme/shop/commit/${sha('d')}`, platform: 'git' });
+    const landed = new Map([[`commit:${sha('d')}`, '2026-04-01T00:00:00Z']]);
+    expect(idsFor([old, by], { supersessions: link, landed })).toEqual([]);
+    const after = { ...by, decidedAt: '2026-03-20T09:00:00Z' };
+    expect(idsFor([old, after], { supersessions: link, landed })).toEqual(['old']);
+  });
+
+  it('drops one replaced some time on the day of the merge', () => {
+    expect(idsFor([old, decision('new', '2026-03-10')], { supersessions: link })).toEqual([]);
+    expect(idsFor([old, decision('new', '2026-03-11')], { supersessions: link })).toEqual(['old']);
+  });
+
   it('drops one replaced on an unknown date', () => {
     expect(idsFor([old, decision('new', null)], { supersessions: link })).toEqual([]);
   });
@@ -159,9 +196,23 @@ describe('a decision as it stood at the merge', () => {
     expect(idsFor([claim, ratified])).toEqual(['2']);
   });
 
+  it('counts an agent claim from its ratification, not from when the agent said it', () => {
+    const claim = (ratifiedAt: string) => decision('c', '2026-01-05T09:00:00Z', { deciderKind: 'agent', ratifiedAt });
+    expect(idsFor([claim('2026-04-10T09:00:00Z')])).toEqual([]);
+    const [kept] = decisionsAsOf(TARGET, { decisions: [claim('2026-02-10T09:00:00Z')], prs: [TARGET], supersessions: [], landed: new Map() });
+    expect(kept!.at).toBe('2026-02-10T09:00:00Z');
+  });
+
+  it('counts what a person decided from its own date, even if it was marked as ratified later', () => {
+    expect(idsFor([decision('h', '2026-01-05T09:00:00Z', { ratifiedAt: '2026-04-10T09:00:00Z' })])).toEqual(['h']);
+  });
+
   it('drops a draft document', () => {
-    const draft = decision('1', '2026-01-01T09:00:00Z', { platform: 'docs', summary: 'Status: Draft\n\nUse queues.' });
-    expect(idsFor([draft])).toEqual([]);
+    const url = 'https://github.com/acme/shop/blob/main/docs/adr/7.md';
+    const doc = (summary: string) => decision('1', '2026-01-01T09:00:00Z', { platform: 'docs', sourceUrl: url, summary });
+    const landed = new Map([[`doc:${url}`, '2026-01-02T00:00:00Z']]);
+    expect(idsFor([doc('Status: Draft\n\nUse queues.')], { landed })).toEqual([]);
+    expect(idsFor([doc('Status: Accepted\n\nUse queues.')], { landed })).toEqual(['1']);
   });
 
   it('counts a decision imported twice once', () => {

@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runLookBack, writeCase } from '../lib/look-back/command.js';
 import { createLocalDb } from '../lib/local-db.js';
 
+/** Windows has no mode bits: a writable file always reads 0o666 there. */
+const expectPrivate = (file: string) => { if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600); };
+
 const MONGO = 'const store = new MongoClient(url);';
 let dir: string;
 let dbPath: string;
@@ -16,21 +19,26 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function seed(rows: Array<{ title: string; decidedAt: string; url: string; repo?: string }>): string[] {
+function seed(rows: Array<{ title: string; decidedAt: string; url: string; repo?: string; platform?: string }>): string[] {
   const db = createLocalDb(dbPath);
-  const ids = rows.map((r) => db.insertDecision({ title: r.title, summary: r.title, sourceUrl: r.url, platform: 'jira', repo: r.repo ?? null, decidedAt: r.decidedAt }));
+  const ids = rows.map((r) => db.insertDecision({ title: r.title, summary: r.title, sourceUrl: r.url, platform: r.platform ?? 'jira', repo: r.repo ?? null, decidedAt: r.decidedAt }));
   db.close();
   return ids;
 }
 
 const gets: string[] = [];
 const methods = new Set<string>();
+/** What GitHub answers before the defaults below, for the tests that need a history. */
+let github: (url: string) => unknown = () => undefined;
+afterEach(() => { github = () => undefined; });
 const fetchImpl = (async (input: string | URL, init?: Parameters<typeof fetch>[1]) => {
   const url = String(input).replace('https://api.github.com', '');
   gets.push(url);
   methods.add(init?.method ?? 'GET');
   const accept = (init?.headers as Record<string, string>)['Accept'];
-  let body: unknown;
+  let body = github(url);
+  if (body instanceof Response) return body;
+  if (body !== undefined) return new Response(JSON.stringify(body));
   if (url === '/repos/acme/shop') body = { default_branch: 'main' };
   else if (url.startsWith('/repos/acme/shop/pulls?')) {
     body = [{ number: 8, title: 'Add a store', html_url: 'https://github.com/acme/shop/pull/8', merged_at: '2026-03-10T12:00:00Z', updated_at: '2026-03-10T12:00:00Z', base: { ref: 'main' }, merge_commit_sha: 'f'.repeat(40) }];
@@ -64,8 +72,8 @@ describe('align look-back', () => {
     const report = readFileSync(file, 'utf8');
     expect(report).toContain('May go against: Use Postgres');
     expect(report).not.toContain('for orders');
-    expect(report).not.toContain('fine in the lib repo');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(report).not.toContain('in the lib repo');
+    expectPrivate(file);
     expect(count()).toEqual(was);
     expect(oldId).toBeTruthy();
     expect([...methods]).toEqual(['GET']);
@@ -100,6 +108,66 @@ describe('align look-back', () => {
   });
 });
 
+describe('when a commit or a repo document counts', () => {
+  const id = (c: string) => c.repeat(40);
+  const pull = (number: number, merged: string, sha: string) => ({
+    number, title: `Add store ${number}`, html_url: `https://github.com/acme/shop/pull/${number}`, merged_at: merged, updated_at: merged, base: { ref: 'main' }, merge_commit_sha: id(sha),
+  });
+  const commit = (sha: string, parents: string[], date: string) => ({ sha: id(sha), parents: parents.map((p) => ({ sha: id(p) })), commit: { committer: { date } } });
+  // PR 7 merged on 1 March, PR 8 on 10 March, PR 9 on 20 April.
+  const pulls = [pull(9, '2026-04-20T12:00:00Z', '9'), pull(8, '2026-03-10T12:00:00Z', '8'), pull(7, '2026-03-01T12:00:00Z', '7')];
+  const serve = (over: (url: string) => unknown, main: unknown[]) => {
+    github = (url) => over(url) ?? (
+      url.startsWith('/repos/acme/shop/pulls?') ? pulls
+      : /\/pulls\/\d\/commits/.test(url) ? []
+      : url.startsWith('/repos/acme/shop/commits?') ? main
+      : undefined);
+  };
+  /** The pull requests the report raises the decision against. */
+  const against = (report: string) => [...report.matchAll(/^### F\d+ PR #(\d+)/gm)].map((m) => Number(m[1])).sort();
+
+  it('a commit written in February and merged by hand in April is not held against a change merged in March', async () => {
+    seed([{ title: 'Never a MongoClient store', decidedAt: '2026-02-01T00:00:01.000Z', url: `https://github.com/acme/shop/commit/${id('b')}`, platform: 'git' }]);
+    serve(() => undefined, [
+      commit('9', ['c'], '2026-04-20T12:00:00Z'), commit('c', ['8', 'b'], '2026-04-01T00:00:00Z'), commit('8', ['7'], '2026-03-10T12:00:00Z'),
+      commit('7', ['a'], '2026-03-01T12:00:00Z'), commit('b', ['a'], '2026-02-01T00:00:00Z'), commit('a', [], '2026-01-01T00:00:00Z'),
+    ]);
+    expect(against(readFileSync((await run()).file, 'utf8'))).toEqual([]);
+  });
+
+  it('one that was there by an earlier listed merge counts from that merge', async () => {
+    seed([{ title: 'Never a MongoClient store', decidedAt: '2026-02-01T00:00:01.000Z', url: `https://github.com/acme/shop/commit/${id('b')}`, platform: 'git' }]);
+    serve(() => undefined, [commit('9', ['8'], ''), commit('8', ['7'], ''), commit('7', ['b'], ''), commit('b', [], '')]);
+    const report = readFileSync((await run()).file, 'utf8');
+    expect(against(report)).toEqual([8, 9]);
+    expect(report).toContain('On the default branch by: 2026-03-01');
+    // A merge older than the ones asked for still dates it, and is not judged itself.
+    expect(against(readFileSync((await run({ prs: 2 })).file, 'utf8'))).toEqual([8, 9]);
+  });
+
+  const adr = (branch: string) => [{ title: 'Never a MongoClient store', decidedAt: '2026-02-01T00:00:01.000Z', url: `https://github.com/acme/shop/blob/${branch}/docs/adr/7.md`, platform: 'docs' }];
+  const file = encodeURIComponent('docs/adr/7.md');
+  const history = [commit('9', ['8'], ''), commit('8', ['7'], ''), commit('7', ['b'], ''), commit('b', [], '')];
+
+  it('finds a document on the default branch though it was imported from a branch with slashes in its name', async () => {
+    seed(adr('feature/rules'));
+    serve((url) => (url.endsWith('/git/ref/heads/feature/rules') ? { ref: 'x' } : url.includes(`&path=${file}`) ? [commit('b', [], '')] : url.includes('&path=') ? [] : undefined), history);
+    expect(against(readFileSync((await run()).file, 'utf8'))).toEqual([8, 9]);
+  });
+
+  it('leaves out, and counts, a document whose history is too long to read or whose branch is gone', async () => {
+    seed(adr('main'));
+    serve((url) => (url.includes('&path=') ? Array.from({ length: 100 }, () => commit('b', [], '')) : undefined), history);
+    const long = readFileSync((await run()).file, 'utf8');
+    expect(against(long)).toEqual([]);
+    expect(long).toContain('reached the default branch: 1');
+
+    seed(adr('gone/away'));
+    serve((url) => (url.includes(`&path=${file}`) ? [commit('b', [], '')] : url.includes('&path=') ? [] : undefined), history);
+    expect(readFileSync((await run()).file, 'utf8')).toContain('reached the default branch: 1');
+  });
+});
+
 describe('the working list and the one-page case', () => {
   const DECISION = [{ title: 'Never a MongoClient store', decidedAt: '2026-01-01T00:00:01.000Z', url: 'https://acme.atlassian.net/browse/A-1' }];
 
@@ -107,7 +175,7 @@ describe('the working list and the one-page case', () => {
     seed(DECISION);
     const { file } = await run();
     const kept = readFileSync(`${file}.json`, 'utf8');
-    expect(statSync(`${file}.json`).mode & 0o777).toBe(0o600);
+    expectPrivate(`${file}.json`);
     expect(JSON.parse(kept)).toMatchObject({ looked: 1, findings: [{ id: 'F1' }] });
     expect(kept).not.toContain(MONGO);
   });
@@ -119,6 +187,43 @@ describe('the working list and the one-page case', () => {
     call.mockClear();
     await expect(run({ out })).rejects.toThrow(/already exists/);
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it('will not start when only the numbers of an earlier list are still there, or the folder is not', async () => {
+    seed(DECISION);
+    const out = path.join(dir, 'mine.md');
+    writeFileSync(`${out}.json`, 'kept');
+    await expect(run({ out })).rejects.toThrow(/mine\.md\.json already exists/);
+    expect(readFileSync(`${out}.json`, 'utf8')).toBe('kept');
+    await expect(run({ out: path.join(dir, 'nowhere', 'mine.md') })).rejects.toThrow(/no folder/);
+  });
+
+  it.each([['the default place', {}], ['a chosen one', { out: 'mine.md' }]])('never writes over a list another run put in %s', async (_name, over) => {
+    seed(DECISION);
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-05-01T10:00:00Z') });
+    try {
+      const at = 'out' in over ? { out: path.join(dir, over.out) } : {};
+      // Both runs are under way before either writes, as two terminals would be.
+      const [a, b] = await Promise.all([run(at), run(at)]);
+      expect(a.file).not.toBe(b.file);
+      writeFileSync(a.file, readFileSync(a.file, 'utf8').replace(/^Mark F1: .*$/m, 'Mark F1: real'));
+      const third = await run();
+      expect([a.file, b.file]).not.toContain(third.file);
+      expect(readFileSync(a.file, 'utf8')).toContain('Mark F1: real\n');
+      expect('file' in writeCase(a.file, {})).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('will not certify the finding of one run with the marks of another', async () => {
+    seed(DECISION);
+    const first = (await run({ out: path.join(dir, 'one.md') })).file;
+    const second = (await run({ out: path.join(dir, 'two.md') })).file;
+    writeFileSync(second, readFileSync(second, 'utf8').replace(/^Mark F1: .*$/m, 'Mark F1: real'));
+    writeFileSync(`${second}.json`, readFileSync(`${first}.json`));
+    expect(() => writeCase(second, {})).toThrow(/not from the same run/);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.html'))).toEqual([]);
   });
 
   it('writes the page from the marked list, and nothing when no mark says real', async () => {

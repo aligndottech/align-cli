@@ -10,6 +10,8 @@ export type Mark = 'real' | 'not real' | 'not sure';
 
 export interface CaseData {
   repo: string;
+  /** The run both files came from: the working list carries the same id. */
+  run: string;
   /** Merged pull requests listed. */
   looked: number;
   from: string;
@@ -17,7 +19,11 @@ export interface CaseData {
   couldNotCheck: number;
   nothingToCompare: number;
   /** Changes holding only dependency, generated or lock files. */
-  skipped?: number;
+  skipped: number;
+  /** Conflicts the model saw but nobody is asked to judge: the change itself says it replaces the decision. */
+  replaced: number;
+  /** Decisions left out because nothing shows when they were made or reached the default branch. */
+  undated: number;
   findings: Array<{ id: string; pr: number; prTitle: string; mergedAt: string; decisionTitle: string; decisionDate: string; platform: string }>;
 }
 
@@ -31,6 +37,9 @@ export interface CaseFields {
   /** Which real finding to lead with. */
   example?: string;
 }
+
+/** The run a working list says it is from. A title cannot forge it: every title is written on one line of its own. */
+export const runOf = (worklist: string): string | undefined => /^- Run: (\S+)$/m.exec(worklist)?.[1];
 
 const MARK_LINE = /^Mark (F\d+):[ \t]*(.*?)[ \t]*$/gm;
 
@@ -86,10 +95,12 @@ ${li([
     `Flagged and not yet checked by a person: ${marked(undefined).length}`,
     `Could not be checked: ${data.couldNotCheck} change(s), fully or partly`,
     `Had no earlier or related decision to compare with: ${data.nothingToCompare} change(s)`,
-    `Only dependency or generated files, not compared: ${data.skipped ?? 0} change(s)`,
+    `Only dependency or generated files, not compared: ${data.skipped} change(s)`,
+    `Flagged by the computer but not counted, because the change itself says it replaces the decision: ${data.replaced}`,
+    `Decisions not used, because we could not show the day they were made: ${data.undated}`,
   ])}
 <h2>One example</h2>
-<p>On ${day(example.decisionDate)} we recorded this decision, in ${text(PLATFORM_NAMES[example.platform] ?? example.platform)}: <strong>${text(example.decisionTitle)}</strong>.<br>
+<p>By ${day(example.decisionDate)} we had recorded this decision, in ${text(PLATFORM_NAMES[example.platform] ?? example.platform)}: <strong>${text(example.decisionTitle)}</strong>.<br>
 On ${day(example.mergedAt)} a change called <strong>${text(example.prTitle)}</strong> was added to the software, and it went against that decision.</p>
 ${fields.cost ? `<h2>Cost</h2><p>What this cost us (our own figure): ${text(fields.cost, 200)}</p>` : ''}
 <h2>What we would turn on next</h2>

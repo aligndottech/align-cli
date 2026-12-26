@@ -68,13 +68,17 @@ describe('reading one pull request', () => {
 
   it('tells merged, never merged and cannot see apart', async () => {
     const { reader } = fake((path) => {
-      if (path === '/repos/acme/lib/pulls/2') return { merged_at: '2026-01-02T00:00:00Z' };
-      if (path === '/repos/acme/lib/pulls/4') return { merged_at: null };
+      const into = (ref: string) => ({ ref, repo: { default_branch: 'main' } });
+      if (path === '/repos/acme/lib/pulls/2') return { merged_at: '2026-01-02T00:00:00Z', base: into('main') };
+      if (path === '/repos/acme/lib/pulls/4') return { merged_at: null, base: into('main') };
+      if (path === '/repos/acme/lib/pulls/5') return { merged_at: '2026-01-02T00:00:00Z', base: into('release') };
       return new Response('no', { status: 404 });
     });
     expect(await reader.mergedAt('https://github.com/acme/lib/pull/2')).toBe('2026-01-02T00:00:00Z');
     expect(await reader.mergedAt('https://github.com/acme/lib/pull/4')).toBeNull();
     expect(await reader.mergedAt('https://github.com/acme/lib/pull/3')).toBeUndefined();
+    // Merged into another branch: nobody can say from this when, or if, it reached the default one.
+    expect(await reader.mergedAt('https://github.com/acme/lib/pull/5')).toBeUndefined();
   });
 
   it('fails rather than reading a rate limit as never merged', async () => {
@@ -82,14 +86,43 @@ describe('reading one pull request', () => {
     await expect(reader.mergedAt('https://github.com/acme/lib/pull/2')).rejects.toThrow(/403/);
   });
 
-  it('finds when commits and a file reached the default branch', async () => {
-    const commit = (c: string, date: string) => ({ sha: c.repeat(40), commit: { committer: { date } } });
-    const { reader } = fake((path) => {
+  const id = (c: string) => c.repeat(40);
+  const commit = (c: string, parents: string[], date = '2026-02-01T00:00:00Z') =>
+    ({ sha: id(c), parents: parents.map((p) => ({ sha: id(p) })), commit: { committer: { date } } });
+  const history = (rows: unknown[]) => fake((path) => (path === '/repos/acme/shop' ? { default_branch: 'main' } : rows)).reader;
+
+  it('dates a commit by the first merge built on it, never by the date it carries', async () => {
+    // b was written on a branch in February. The branch was merged by hand into main (m), after PR merge 1 and before PR merge 2.
+    const rows = [commit('2', ['m'], '2026-04-02T00:00:00Z'), commit('m', ['1', 'b'], '2026-04-01T00:00:00Z'), commit('1', ['a'], '2026-03-01T00:00:00Z'), commit('b', ['a']), commit('a', [])];
+    const merges = [{ sha: id('2'), at: '2026-04-02T00:00:00Z' }, { sha: id('1'), at: '2026-03-01T00:00:00Z' }];
+    expect(await history(rows).landedBy(new Set([id('a'), id('b'), id('c')]), merges)).toEqual(new Map([[id('a'), '2026-03-01T00:00:00Z'], [id('b'), '2026-04-02T00:00:00Z']]));
+  });
+
+  it('does not date a commit no listed merge is built on, or one after the last merge', async () => {
+    const reader = history([commit('b', ['1']), commit('1', ['a']), commit('a', [])]);
+    expect(await reader.landedBy(new Set([id('b')]), [{ sha: id('1'), at: '2026-03-01T00:00:00Z' }])).toEqual(new Map());
+    // A merge whose commit is no longer in the branch's history says nothing about it.
+    expect(await reader.landedBy(new Set([id('a')]), [{ sha: id('9'), at: '2026-03-01T00:00:00Z' }])).toEqual(new Map());
+  });
+
+  it('finds the first commit of a file, tells none apart, and says nothing when it cannot read them all', async () => {
+    expect(await history([commit('b', ['a']), commit('a', [])]).firstCommitOf('docs/adr/7.md')).toBe(id('a'));
+    expect(await history([]).firstCommitOf('docs/adr/7.md')).toBeNull();
+    expect(await history(Array.from({ length: 100 }, () => commit('a', []))).firstCommitOf('docs/adr/7.md')).toBeUndefined();
+  });
+
+  it('tells a branch name with slashes from the folders after it', async () => {
+    const { reader, calls } = fake((path) => {
       if (path === '/repos/acme/shop') return { default_branch: 'main' };
-      return [commit('b', '2026-02-02T00:00:00Z'), commit('a', '2026-01-01T00:00:00Z')];
+      if (path === '/repos/acme/shop/git/ref/heads/feature/rules') return { ref: 'refs/heads/feature/rules' };
+      return new Response('{}', { status: 404 });
     });
-    expect(await reader.landed(new Set(['a'.repeat(40), 'c'.repeat(40)]))).toEqual(new Map([['a'.repeat(40), '2026-01-01T00:00:00Z']]));
-    expect(await reader.firstCommitOf('docs/adr/7.md')).toEqual({ sha: 'a'.repeat(40), date: '2026-01-01T00:00:00Z' });
+    expect(await reader.fileIn('feature/rules/docs/adr/7.md')).toEqual({ path: 'docs/adr/7.md', sure: true });
+    expect(await reader.fileIn('main/docs/adr/7.md')).toEqual({ path: 'docs/adr/7.md', sure: true });
+    expect(await reader.fileIn('gone/docs/adr/7.md')).toEqual({ path: 'docs/adr/7.md', sure: false });
+    const asked = calls.length;
+    await reader.fileIn('feature/rules/docs/adr/8.md');
+    expect(calls.length).toBe(asked);
   });
 
   it('only ever reads, and only from api.github.com', async () => {

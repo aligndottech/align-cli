@@ -37,7 +37,7 @@ export const TELEMETRY_TIMEOUT_MS = 2_000;
  */
 
 /** Commands that never send telemetry and never show the notice or consume the install beacon. */
-const TELEMETRY_FREE_COMMANDS: ReadonlySet<string> = new Set(['doctor', 'demo']);
+const TELEMETRY_FREE_COMMANDS: ReadonlySet<string> = new Set(['doctor', 'demo', 'look-back']);
 
 export function telemetryOptedOut(): boolean {
   return telemetryDisabledByEnv() !== undefined || inCi() || process.env[DOCTOR_ENV] === '1';
@@ -804,7 +804,7 @@ export async function recordInvocationUsage(
   if (command === 'up') return;
   // `align adr` has no count on the gateway yet (an unknown command is a silent 400): nothing is sent until it does.
   if (command === 'adr') return;
-  // `align look-back` is run on a buyer's code before they have agreed to anything: nothing is sent.
+  // `align look-back` sends nothing, ever. TELEMETRY_FREE_COMMANDS stops the install beacon and the funnel; this stops the count.
   if (command === 'look-back') return;
   const { createConfigStore } = await import('./config.js');
   const { resolveEnv } = await import('./resolve-env.js');

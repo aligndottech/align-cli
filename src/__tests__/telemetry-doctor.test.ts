@@ -3,7 +3,7 @@
  * pinned end to end in doctor-e2e.test.ts; this pins the half that has no network trace: the
  * writes to the user's config. Each test is written to go red when its own line is removed.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConfigStore } from '../lib/config.js';
 import { storeEnvOptOut } from '../lib/telemetry-consent.js';
 import { beginInvocationTelemetry } from '../lib/usage-telemetry.js';
@@ -28,10 +28,15 @@ afterEach(() => {
   }
 });
 
-describe('a doctor run leaves the telemetry choice alone', () => {
-  it('as the first command on a terminal: no notice marked, no install beacon consumed', async () => {
-    const sent = await beginInvocationTelemetry('doctor', { hook: false });
+describe('a doctor run, and a look-back run, leave the telemetry choice alone', () => {
+  // Before the control below, which marks the notice in this file's one config store.
+  it.each(['doctor', 'look-back'])('%s as the first command on a terminal: nothing sent, no notice marked, no install beacon consumed', async (command) => {
+    const fetched = vi.fn(async () => new Response('{}'));
+    vi.stubGlobal('fetch', fetched);
+    const sent = await beginInvocationTelemetry(command, { hook: false });
+    vi.unstubAllGlobals();
     expect(sent).toBe(false);
+    expect(fetched).not.toHaveBeenCalled();
     const c = createConfigStore();
     expect(c.getTelemetryNoticeShownAt()).toBeUndefined();
     expect(c.wasFunnelStageRecorded('install')).toBe(false);
@@ -50,8 +55,8 @@ describe('a doctor run leaves the telemetry choice alone', () => {
     expect(createConfigStore().getTelemetryNoticeShownAt()).toBeDefined();
   });
 
-  it('marks the process, so the rest of the run (and a child) sends nothing', async () => {
-    await beginInvocationTelemetry('doctor', { hook: false });
+  it.each(['doctor', 'look-back'])('%s marks the process, so the rest of the run (and a child) sends nothing', async (command) => {
+    await beginInvocationTelemetry(command, { hook: false });
     expect(process.env[DOCTOR_ENV]).toBe('1');
   });
 });

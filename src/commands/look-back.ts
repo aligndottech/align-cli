@@ -35,7 +35,7 @@ export function registerLookBackCommand(program: Command): void {
     )
     .option('--repo <owner/name>', 'GitHub repo (default: the one you are in)')
     .option('--prs <n>', 'How many of the most recently merged pull requests (up to 100)', '50')
-    .option('--max-spend <usd>', 'Stop before the model spend could pass this many dollars', '10')
+    .option('--max-spend <usd>', 'Ask nothing more once the next call could pass this many dollars, by our own count of its tokens', '10')
     .option('--local-model', 'Use only Ollama on this machine, so no code leaves it except the reads from GitHub')
     .option('--estimate', 'Say what the model calls would cost, from the real diffs, and stop. No model is asked')
     .option('--model-price-in <usd>', `Dollars per million input tokens the limit counts at (default ${DEFAULT_PRICE.in})`)
@@ -89,9 +89,10 @@ export function registerLookBackCommand(program: Command): void {
             embed: getEmbedding,
             onEstimate: (e) => {
               console.log(
-                `Estimate from the real diffs: ${e.calls} model calls, about $${e.likelyUsd.toFixed(2)}, at most $${e.upToUsd.toFixed(2)}, ` +
+                `Estimate from the real diffs: ${e.calls} model calls, about $${e.likelyUsd.toFixed(2)}, up to about $${e.upToUsd.toFixed(2)}, ` +
                   `counted at $${price.in} in and $${price.out} out per million tokens. Limit: $${Number(opts.maxSpend).toFixed(2)}.`,
               );
+              if (e.wordsOnly) console.log(`The on-device model that compares meaning did not start, so decisions are chosen by shared words only. (${e.wordsOnly})`);
               if (e.likelyUsd > Number(opts.maxSpend)) console.log("The run will stop part way at this limit. Raise --max-spend, or set your model's price.");
             },
             onProgress: (done, total) => process.stderr.write(`\r${done}/${total} pull requests`),

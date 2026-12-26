@@ -2,6 +2,7 @@ import { appendChatTrace, traceFilePath } from './llm-trace.js';
 import { charsForTokens, estimateTokens } from './token-estimate.js';
 import { type EvidenceDecision, renderEvidence } from './ask-evidence.js';
 import { configuredOllamaHost, ollamaBaseUrl } from './ollama-host.js';
+import { whyNotThisMachine } from './this-machine.js';
 import {
   LLM_PROVIDER_IDS,
   type LlmProviderId,
@@ -25,7 +26,7 @@ export interface CallChatOptions {
    * way every run).
    */
   temperature?: number;
-  /** Ask only Ollama on this machine: no hosted provider, even if one is configured, and no fallback. */
+  /** Ask only Ollama on this machine (loopback, no redirect, no cloud model): no hosted provider, even if one is configured, and no fallback. */
   only?: 'ollama';
 }
 
@@ -766,7 +767,7 @@ export const OLLAMA_CONTEXT_FLOOR = 4_096;
  * assumption about /api/show's response shape gives a 4xx, the floor silently applies, and
  * nothing else in the output would say so.
  */
-export async function resolveOllamaWindow(host: string, model: string): Promise<ResolvedWindow> {
+export async function resolveOllamaWindow(host: string, model: string, transport: Transport = {}): Promise<ResolvedWindow> {
   const floor = (reason: string): ResolvedWindow => {
     console.error(
       `align: could not resolve ${model}'s context window (${reason}). Using the floor of ` +
@@ -782,6 +783,7 @@ export async function resolveOllamaWindow(host: string, model: string): Promise<
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model }),
+      ...transport,
       // Discovery, not generation - the same 2s budget as the /api/tags probe.
       signal: AbortSignal.timeout(2000),
     });
@@ -824,16 +826,25 @@ function ollamaHost(): string {
   return ollamaBaseUrl();
 }
 
+/** How a local-only call is sent: a redirect is an error, because following one would hand the prompt to another host. */
+type Transport = { redirect?: 'error' };
+const STAYS_HERE: Transport = { redirect: 'error' };
+
+/** Ollama answers a cloud model from its own servers. Its listing says so, whatever the model was renamed to. */
+interface OllamaModelRow { name: string; remote_host?: string; remote_model?: string }
+const runsElsewhere = (m: OllamaModelRow): boolean => Boolean(m.remote_host || m.remote_model) || /[:-]cloud$/i.test(m.name);
+
 /**
  * The /api/tags probe is discovery, not a model answering: every way it can fail (not
  * running, no models, nothing recognised) means "no usable model here".
  */
-async function discoverOllamaModel(host: string): Promise<{ ok: true; model: string } | { ok: false; outcome: AdapterOutcome }> {
+async function discoverOllamaModel(host: string, onlyHere = false): Promise<{ ok: true; model: string } | { ok: false; outcome: AdapterOutcome }> {
+  const transport = onlyHere ? STAYS_HERE : {};
   try {
-    const tagsRes = await fetch(`${host}/api/tags`, { signal: AbortSignal.timeout(2000) });
+    const tagsRes = await fetch(`${host}/api/tags`, { ...transport, signal: AbortSignal.timeout(2000) });
     if (!tagsRes.ok) return { ok: false, outcome: { kind: 'unavailable', detail: 'tags probe failed' } };
-    const tags = await tagsRes.json() as { models?: Array<{ name: string }> };
-    const models = (tags.models ?? []).map(m => m.name);
+    const tags = await tagsRes.json() as { models?: OllamaModelRow[] };
+    const models = (tags.models ?? []).filter(m => !(onlyHere && runsElsewhere(m))).map(m => m.name);
     // ALIGN_OLLAMA_MODEL wins, then the model saved by `align ai --provider ollama --model`
     // (same rule as every hosted provider, via modelFor), then the auto-pick.
     const named = process.env['ALIGN_OLLAMA_MODEL'] || undefined;
@@ -866,6 +877,10 @@ async function discoverOllamaModel(host: string): Promise<{ ok: true; model: str
           : { kind: 'unavailable', detail: choice.reason },
       };
     }
+    // A model named by the user is taken on trust elsewhere. Here it must be one Ollama lists as its own.
+    if (onlyHere && !models.some(m => m === choice.model || m === `${choice.model}:latest`)) {
+      return { ok: false, outcome: { kind: 'failed', model: choice.model, detail: 'Ollama does not list this as a model that runs on this machine' } };
+    }
     return { ok: true, model: choice.model };
   } catch (err) {
     return { ok: false, outcome: { kind: 'unavailable', detail: String(err) } };
@@ -887,21 +902,24 @@ async function tryOllama(
   user: string | ((windowTokens: number) => string),
   temperature?: number,
   maxTokens = 256,
-  refuses?: (model: string) => boolean,
+  onlyHere = false,
 ): Promise<AdapterOutcome> {
   // ollamaHost: OLLAMA_HOST='' must not make every probe a relative URL, or a healthy local
   // Ollama is never asked and the user is told to configure a key.
   const host = ollamaHost();
 
-  const discovered = await discoverOllamaModel(host);
+  const away = onlyHere ? whyNotThisMachine(host) : null;
+  if (away) return { kind: 'unavailable', detail: `OLLAMA_HOST cannot be used for a local-only call: ${away}` };
+  const transport = onlyHere ? STAYS_HERE : {};
+
+  const discovered = await discoverOllamaModel(host, onlyHere);
   if (!discovered.ok) return discovered.outcome;
   const model = discovered.model;
-  if (refuses?.(model)) return { kind: 'failed', model, detail: 'this model does not run on this machine' };
 
   // Only the CHOSEN model's window matters, and it is not known until here - this is the
   // "code that knows the window" from the design decision: `user` is resolved with the real
   // window now, never with a guess made before the model was picked.
-  const window = await resolveOllamaWindow(host, model);
+  const window = await resolveOllamaWindow(host, model, transport);
   const userText = typeof user === 'function' ? user(window.tokens) : user;
 
   let res: Response;
@@ -922,6 +940,7 @@ async function tryOllama(
           { role: 'user', content: userText },
         ],
       }),
+      ...transport,
       // Ollama is local by definition, so it uses the same limit as any other local endpoint
       // rather than the 30s guess it carried - which was already an acknowledgement that
       // local is slower, just not by enough.
@@ -1254,12 +1273,7 @@ async function runChat(
   // advance rules - so a preference changes only WHICH provider is asked first, never what a
   // failure means.
   if (opts?.only === 'ollama') {
-    const host = ollamaHost();
-    if (!isLocalEndpoint(host)) {
-      return { ok: false, failure: { kind: 'providers_unavailable', tried: [{ provider: 'ollama', detail: 'OLLAMA_HOST is not this machine' }] } };
-    }
-    // Ollama runs a `-cloud` model on its own servers, so the text would leave the machine.
-    const settled = settle(await tryOllama(system, user, temperature, maxTokens, (model) => /[:-]cloud$/i.test(model)), 'ollama', true);
+    const settled = settle(await tryOllama(system, user, temperature, maxTokens, true), 'ollama', true);
     if (settled) return settled;
     return unrecognised
       ? { ok: false, failure: { kind: 'unrecognised_local_models', models: unrecognised } }

@@ -34,7 +34,7 @@ const input = (over: Partial<LookBackInput> = {}): LookBackInput => ({
 
 describe('what a finding says', () => {
   it('carries the PR, the changed line, and the decision with its date and source, for someone to judge', async () => {
-    const report = renderLookBack(await lookBack(input()), { repo: 'acme/shop' });
+    const report = renderLookBack(await lookBack(input()), { repo: 'acme/shop', run: 'made-up-run' });
     for (const part of ['PR #1', 'https://github.com/acme/shop/pull/1', 'src/db.ts', MONGO, 'Use Postgres', '2026-01-05', 'https://acme.atlassian.net/browse/DB-1', 'May go against', 'Someone must judge this']) {
       expect(report).toContain(part);
     }
@@ -71,7 +71,7 @@ describe('what a finding says', () => {
     const call = vi.fn(violatesAll);
     const got = await lookBack(input({ prs: [{ ...pr(1), title: `Rotate ${token}` }], call }));
     expect((call.mock.calls[0]![1] as (w: number) => string)(1_000_000)).not.toContain(token);
-    expect(renderLookBack(got, { repo: 'acme/shop' })).not.toContain(token);
+    expect(renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' })).not.toContain(token);
   });
 
   it('counts spend at the price it is given', async () => {
@@ -85,7 +85,7 @@ describe('what a finding says', () => {
     const call = vi.fn(violatesAll);
     const got = await lookBack(input({ diffOf: async () => diff(`${MONGO}\n+const t = "${token}";`), call }));
     expect((call.mock.calls[0]![1] as (w: number) => string)(1_000_000)).not.toContain(token);
-    expect(renderLookBack(got, { repo: 'acme/shop' })).not.toContain(token);
+    expect(renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' })).not.toContain(token);
   });
 });
 
@@ -124,7 +124,7 @@ describe('what is not a catch and not a pass', () => {
 
   it('shows each count separately in the report', async () => {
     const got = await lookBack(input({ prs: [pr(1), pr(2, '2026-01-01T00:00:00Z'), pr(3)], diffOf: async (p) => { if (p.number === 3) throw new Error('boom'); return diff(MONGO); } }));
-    const report = renderLookBack(got, { repo: 'acme/shop' });
+    const report = renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' });
     expect(report).toContain('Could not check: 1');
     expect(report).toContain('Nothing decided before the merge: 1');
     expect(report).toContain('PR #3');
@@ -143,7 +143,7 @@ describe('the spend limit', () => {
     expect(call).toHaveBeenCalledTimes(1);
     expect(got.spentUsd).toBeLessThanOrEqual(perCall * 1.5);
     expect(got.outcomes.map((o) => o.status)).toEqual(['flagged', 'not_reached', 'not_reached']);
-    expect(renderLookBack(got, { repo: 'acme/shop' })).toContain('Not reached (spend limit or model failures): 2');
+    expect(renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' })).toContain('Not reached (spend limit or model failures): 2');
   });
 
   it('sends nothing at a limit of zero', async () => {
@@ -169,6 +169,42 @@ describe('the spend limit', () => {
   });
 });
 
+describe('a model that answers nonsense', () => {
+  it('stops the run after three in a row, as a failing one does', async () => {
+    const call = vi.fn(async () => ({ ok: true as const, text: 'I think it is fine.' }));
+    const got = await lookBack(input({ prs: [pr(1), pr(2), pr(3), pr(4), pr(5)], call }));
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(got.outcomes.map((o) => o.status)).toEqual(['could_not_check', 'could_not_check', 'could_not_check', 'not_reached', 'not_reached']);
+  });
+
+  it('does not stop it when a readable answer comes in between', async () => {
+    let n = 0;
+    const call = vi.fn(async (s: string, u: string | ((w: number) => string)) => (++n % 3 === 0 ? answers8('complies')(s, u) : { ok: true as const, text: 'fine' }));
+    const got = await lookBack(input({ prs: [1, 2, 3, 4, 5, 6].map((i) => pr(i)), call }));
+    expect(got.outcomes.map((o) => o.status)).not.toContain('not_reached');
+  });
+});
+
+describe('when the model that compares meaning cannot start', () => {
+  const embed = () => vi.fn(async (): Promise<Float32Array> => { throw new Error('no model here'); });
+
+  it('chooses by words, tries once, and says so before spending and in the report', async () => {
+    const broken = embed();
+    const said: unknown[] = [];
+    const got = await lookBack(input({ prs: [pr(1), pr(2)], embed: broken, onEstimate: (e) => said.push(e.wordsOnly) }));
+    expect(broken).toHaveBeenCalledTimes(1);
+    expect(said).toEqual(['no model here']);
+    expect(got.outcomes.map((o) => o.status)).toEqual(['flagged', 'flagged']);
+    expect(renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' })).toContain('chosen by shared words only, not by meaning: no model here');
+  });
+
+  it('does not stop an estimate, and nothing is said when it works', async () => {
+    expect((await lookBack(input({ embed: embed(), estimateOnly: true }))).estimate).toMatchObject({ calls: 1, wordsOnly: 'no model here' });
+    const works = await lookBack(input({ embed: async () => Float32Array.from([1, 0]) }));
+    expect(renderLookBack(works, { repo: 'acme/shop', run: 'made-up-run' })).not.toContain('shared words only');
+  });
+});
+
 describe('choosing, large changes and replacements', () => {
   const file = (path: string, lines: string[]) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}\n`;
 
@@ -177,7 +213,7 @@ describe('choosing, large changes and replacements', () => {
     const got = await lookBack(input({ decisions: many, call: answers8('not_applicable') }));
     expect(got.outcomes[0]!.status).toBe('no_finding');
     expect(got.outcomes[0]!.compared).toBe(8);
-    expect(renderLookBack(got, { repo: 'acme/shop' })).toContain('compared with the 8 closest decisions');
+    expect(renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' })).toContain('compared with the 8 closest decisions');
   });
 
   it('judges a large change in pieces and reports a finding once', async () => {
@@ -195,14 +231,14 @@ describe('choosing, large changes and replacements', () => {
     const got = await lookBack(input({ prs: [{ ...pr(1), title: 'chore(deps): bump mongodb' }], diffOf: async () => file('package.json', ['"mongodb": "7"']), call }));
     expect(got.outcomes[0]!.status).toBe('dependency_bump');
     expect(call).not.toHaveBeenCalled();
-    expect(renderLookBack(got, { repo: 'acme/shop' })).toContain('Dependency bumps, not compared: 1');
+    expect(renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' })).toContain('Dependency bumps, not compared: 1');
   });
 
   it('shows a change that replaced the decision apart, and does not count it', async () => {
     const got = await lookBack(input({ prs: [{ ...pr(1), title: 'Replace the Postgres store with the decided MongoClient one' }] }));
     expect(got.outcomes[0]!.status).toBe('no_finding');
     expect(got.outcomes[0]!.findings).toEqual([]);
-    const report = renderLookBack(got, { repo: 'acme/shop' });
+    const report = renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' });
     expect(report).toContain('This change replaced an older decision');
     expect(report).toContain('Findings to judge: 0');
     expect(report).not.toContain('Mark F1:');
@@ -239,7 +275,24 @@ describe('nothing left out in silence', () => {
 
   it('names the files it did not read', async () => {
     const got = await lookBack(input({ diffOf: async () => `${diff(MONGO)}${diff('x').replace(/src\/db\.ts/g, 'pnpm-lock.yaml')}` }));
-    expect(renderLookBack(got, { repo: 'acme/shop' })).toContain('pnpm-lock.yaml');
+    expect(renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' })).toContain('pnpm-lock.yaml');
+  });
+
+  it.each([
+    ['only holds a lockfile', { diffOf: async () => diff('x').replace(/src\/db\.ts/g, 'pnpm-lock.yaml') }, 'generated_only'],
+    ['is a dependency bump', { prs: [{ ...pr(1), title: 'chore(deps): bump mongodb' }], diffOf: async () => `${diff('x').replace(/src\/db\.ts/g, 'package.json')}${diff('x').replace(/src\/db\.ts/g, 'pnpm-lock.yaml')}` }, 'dependency_bump'],
+    ['matches no decision', { decisions: [rule('UI-1', 'Buttons are rounded')], diffOf: async () => `${diff(MONGO)}${diff('x').replace(/src\/db\.ts/g, 'pnpm-lock.yaml')}` }, 'no_match'],
+    ['was not reached', { maxSpendUsd: 0, diffOf: async () => `${diff(MONGO)}${diff('x').replace(/src\/db\.ts/g, 'pnpm-lock.yaml')}` }, 'not_reached'],
+  ])('names them too when the change %s', async (_name, over, status) => {
+    const got = await lookBack(input(over));
+    expect(got.outcomes[0]).toMatchObject({ status, skipped: ['pnpm-lock.yaml'] });
+    expect(renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' })).toMatch(/: pnpm-lock\.yaml$/m);
+  });
+
+  it('counts the decisions it could not date', async () => {
+    const got = await lookBack(input({ decisions: [POSTGRES, rule('X-1', 'Never a MongoClient store', { decidedAt: null })] }));
+    expect(got.undated).toBe(1);
+    expect(renderLookBack(got, { repo: 'acme/shop', run: 'made-up-run' })).toContain('nothing shows when they were made or reached the default branch: 1');
   });
 
   it('stops asking about a change once a call fails and none has answered', async () => {

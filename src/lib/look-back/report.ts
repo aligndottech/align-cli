@@ -1,4 +1,5 @@
 /** The private report of `align look-back`. It says "may go against": only a person can say it did. */
+import { sourceKey } from './as-of-decisions.js';
 import type { CaseData } from './case-page.js';
 import { CHOSEN } from './choose.js';
 import type { Finding, LookBackResult, PrOutcome, PrStatus } from './run.js';
@@ -12,17 +13,19 @@ const numbered = (outcomes: readonly PrOutcome[]) =>
   outcomes.flatMap((o) => o.findings.map((f) => ({ o, f }))).map((x, i) => ({ ...x, id: `F${i + 1}` }));
 
 /** What the one-page case is built from: counts and titles, never a changed line. */
-export function toCaseData(result: LookBackResult, repo: string): CaseData {
+export function toCaseData(result: LookBackResult, named: { repo: string; run: string }): CaseData {
   const { outcomes } = result;
   const merged = outcomes.map((o) => o.pr.mergedAt).sort();
   return {
-    repo,
+    ...named,
     looked: outcomes.length,
     from: merged[0] ?? '',
     to: merged[merged.length - 1] ?? '',
     couldNotCheck: outcomes.filter((o) => o.unchecked || o.status === 'not_reached').length,
     nothingToCompare: outcomes.filter((o) => o.status === 'no_match' || o.status === 'nothing_before').length,
     skipped: outcomes.filter((o) => o.status === 'dependency_bump' || o.status === 'generated_only').length,
+    replaced: outcomes.reduce((n, o) => n + (o.replaced?.length ?? 0), 0),
+    undated: result.undated,
     findings: numbered(outcomes).map(({ o, f, id }) => ({
       id,
       pr: o.pr.number,
@@ -43,7 +46,7 @@ function findingLines(o: PrOutcome, f: Finding, id: string): string[] {
     `- Pull request: ${o.pr.url} (merged ${o.pr.mergedAt.slice(0, 10)})`,
     `- What changed: ${f.file ? `${f.file}: ` : ''}${code(f.line)}`,
     `- May go against: ${oneLine(d.title)}`,
-    `- Decided: ${d.at.slice(0, 10)}, from ${d.platform}: ${d.sourceUrl ?? 'no link recorded'}`,
+    `- ${sourceKey(d) ? 'On the default branch by' : 'Decided'}: ${d.at.slice(0, 10)}, from ${d.platform}: ${d.sourceUrl ?? 'no link recorded'}`,
     '- Someone must judge this.',
     '',
     `Mark ${id}: real / not real / not sure`,
@@ -51,7 +54,7 @@ function findingLines(o: PrOutcome, f: Finding, id: string): string[] {
   ];
 }
 
-export function renderLookBack(result: LookBackResult, opts: { repo: string }): string {
+export function renderLookBack(result: LookBackResult, opts: { repo: string; run: string }): string {
   const { outcomes } = result;
   const count = (s: PrStatus) => outcomes.filter((o) => o.status === s).length;
   const flagged = outcomes.filter((o) => o.findings.length);
@@ -64,6 +67,7 @@ export function renderLookBack(result: LookBackResult, opts: { repo: string }): 
     '',
     `Each merged pull request was compared with the ${CHOSEN} closest decisions made before it merged. A finding is a model's question, not a verdict.`,
     '',
+    `- Run: ${opts.run}`,
     `- Pull requests listed: ${outcomes.length}`,
     `- Findings to judge: ${flagged.reduce((n, o) => n + o.findings.length, 0)} (on ${flagged.length} pull request(s))`,
     '- Confirmed catches: 0 (nothing is a catch until a person judges it)',
@@ -73,9 +77,11 @@ export function renderLookBack(result: LookBackResult, opts: { repo: string }): 
     `- Dependency bumps, not compared: ${count('dependency_bump')}`,
     `- Only lockfiles, generated or fixture files, not compared: ${count('generated_only')}`,
     `- Decisions a change says it replaces, not counted as findings: ${replaced.length}`,
+    `- Decisions never used, because nothing shows when they were made or reached the default branch: ${result.undated}`,
     `- Could not check: ${unchecked.length} (wholly or in part)`,
     `- Not reached (spend limit or model failures): ${notReached.length}`,
     `- Model spend counted: $${result.spentUsd.toFixed(2)}, priced at $${result.price.in} in and $${result.price.out} out per million tokens`,
+    ...(result.estimate.wordsOnly ? [`- Decisions were chosen by shared words only, not by meaning: ${oneLine(result.estimate.wordsOnly)}`] : []),
     '',
     '## Findings',
     '',
@@ -98,7 +104,8 @@ export function renderLookBack(result: LookBackResult, opts: { repo: string }): 
     '- Decision text is as stored today. A ticket, thread or document edited after its date may say more than it said then.',
     `- Only the ${CHOSEN} closest decisions were asked about for each change, so one further off can be missed.`,
     '- Lockfiles, generated, vendored and fixture files were not read. Only the start of a long decision was read.',
-    '- A decision with no date in its source is never used.',
+    '- A decision with no date in its source is never used. Nor is one section of a repo file (a decision log entry, a rule in a rules file): its own arrival is not known.',
+    '- A commit or a repo document counts from the first pull request merge listed after it, since its own date only says when it was written. One pushed straight to the branch just before a change can be missed for that change.',
     "- A document marked superseded or deprecated today is left out, even for a change merged while it stood.",
     '',
   );

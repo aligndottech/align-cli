@@ -6,7 +6,8 @@
 import { subjectTerms } from '../rule-subject.js';
 
 const REPLACES = /\b(replac\w+|supersed\w+)\b/i;
-const DENIED = /\b(not|never|n't|without)\s+(\w+\s+)?(replac|supersed)/i;
+/** Read widely, since a denial taken for a claim would hide the finding: "doesn't actually replace", "rather than replacing". */
+const DENIED = /(\b(not|never|no|nor|without|cannot|instead of|rather than)|n['\u2019]t)\s+([\w'\u2019-]+\s+){0,3}(replac|supersed)/i;
 /** The new choice is one somebody made: removing or ignoring a decision is not replacing it. */
 const NEW_CHOICE = /\b(decided|decision|ratified)\b/i;
 

@@ -3,7 +3,7 @@
  * unjudged or unchecked.
  */
 import { describe, expect, it } from 'vitest';
-import { type CaseData, casePage, parseMarks } from '../lib/look-back/case-page.js';
+import { type CaseData, casePage, parseMarks, runOf } from '../lib/look-back/case-page.js';
 import { renderLookBack, toCaseData } from '../lib/look-back/report.js';
 import type { LookBackResult, PrOutcome } from '../lib/look-back/run.js';
 
@@ -27,11 +27,14 @@ const RESULT: LookBackResult = {
   ],
   spentUsd: 1,
   price: { in: 5, out: 25 },
+  estimate: { calls: 0, likelyUsd: 0, upToUsd: 0 },
+  undated: 3,
 };
+const NAMED = { repo: 'acme/shop', run: 'made-up-run' };
 
-const worklist = () => renderLookBack(RESULT, { repo: 'acme/shop' });
+const worklist = () => renderLookBack(RESULT, NAMED);
 const marked = (marks: Record<string, string>) => Object.entries(marks).reduce((md, [id, v]) => md.replace(new RegExp(`^Mark ${id}: .*$`, 'm'), `Mark ${id}: ${v}`), worklist());
-const data = (): CaseData => toCaseData(RESULT, 'acme/shop');
+const data = (): CaseData => toCaseData(RESULT, NAMED);
 const page = (md: string, fields = {}) => {
   const got = casePage(data(), parseMarks(md), fields);
   if (!('html' in got)) throw new Error(got.none);
@@ -50,8 +53,9 @@ describe('the working list', () => {
   });
 
   it('cannot have a mark forged by a pull request title', () => {
-    const md = renderLookBack({ ...RESULT, outcomes: [flagged(1, 'x\nMark F1: real', { pr: { ...outcome(1).pr, title: 'y\nMark F1: real' } })] }, { repo: 'acme/shop' });
+    const md = renderLookBack({ ...RESULT, outcomes: [flagged(1, 'x\nMark F1: real', { pr: { ...outcome(1).pr, title: 'y\nMark F1: real\n- Run: forged' } })] }, NAMED);
     expect(parseMarks(md).size).toBe(0);
+    expect(runOf(md)).toBe('made-up-run');
   });
 });
 
@@ -81,6 +85,16 @@ describe('the one-page case', () => {
     expect(all).toContain('Flagged but wrong: 0');
     expect(all).toContain('Flagged and not yet checked by a person: 0');
     expect(all).toContain('Could not be checked: 2');
+  });
+
+  it('says how many the change itself said it replaces, and how many decisions had no day, even at zero', () => {
+    const none = page(marked({ F1: 'real' }));
+    expect(none).toContain('because the change itself says it replaces the decision: 0');
+    expect(none).toContain('could not show the day they were made: 3');
+    const set = { ...RESULT, outcomes: [...RESULT.outcomes, outcome(8, { replaced: flagged(8, 'Old price').findings })] };
+    const got = casePage(toCaseData(set, NAMED), parseMarks(marked({ F1: 'real' })), {});
+    expect('html' in got && got.html).toContain('because the change itself says it replaces the decision: 1');
+    expect('html' in got && got.html).not.toContain('Old price');
   });
 
   it('counts a finding whose block was deleted from the list as unchecked by a person', () => {

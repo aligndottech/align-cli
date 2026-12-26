@@ -87,7 +87,7 @@ describe('align look-back', () => {
       return { file: '/made/up/report.md', result: { outcomes: [], spentUsd: 0 } };
     });
     const said = await align(['look-back', '--repo', 'acme/shop', '--token', 't', '--max-spend', '3', '--model-price-in', '1', '--model-price-out', '5']);
-    expect(said).toContain('443 model calls, about $4.40, at most $6.90');
+    expect(said).toContain('443 model calls, about $4.40, up to about $6.90');
     expect(said).toContain('$1 in and $5 out per million tokens');
     expect(said).toMatch(/will stop part way/);
   });
