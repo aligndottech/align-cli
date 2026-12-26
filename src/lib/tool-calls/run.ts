@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { EnvironmentConfig } from '../config.js';
 import { appById } from './apps/index.js';
 import { type Answer, ask, requestFor, sayFor } from './check.js';
-import { dropOld, hasLate, keepLate, lateFile } from './late-records.js';
+import { dropOld, hasLate, keepLate, lateFile, type Wanted } from './late-records.js';
 import { addressesIn, isReadOnly, placeOf, serverNamesIn } from './service.js';
 import type { AppAdapter, Machine } from './types.js';
 
@@ -13,6 +13,8 @@ export interface RunDeps {
   agreed: { host?: string; company?: string };
   /** The environment to ask, and every address that is Align's own. Called only once there is something to ask about. */
   destination: (cwd: string | undefined) => { env: EnvironmentConfig; alignOrigins: string[]; elsewhere?: boolean } | null;
+  /** Asked after a note is written, when the sign-in may have gone. */
+  wanted: Wanted;
   fetch?: typeof fetch;
   waitMs?: number;
   now?: () => Date;
@@ -30,11 +32,6 @@ const NOTHING: RunResult = { output: null };
 function printed(app: AppAdapter, answer: Answer): RunResult {
   const out = app.render(sayFor(answer, app.capabilities));
   return { output: out === null ? null : JSON.stringify(out) };
-}
-
-function stillSignedIn(d: RunDeps, cwd: string | undefined, late: string): boolean {
-  const to = d.destination(cwd);
-  return to !== null && lateFile(to.env) === late;
 }
 
 /**
@@ -79,9 +76,8 @@ export async function runToolCallCheck(appId: string, payloadText: string, d: Ru
     const late = lateFile(to.env);
     const at = (d.now ?? (() => new Date()))();
     const now = at.getTime();
-    if (late) dropOld(path.dirname(late), now);
-    // Read again: somebody who signed out while Align was being asked has had their notes removed, and gets no new one.
-    if (late && answer.kind === 'no_answer' && answer.later && stillSignedIn(d, call.cwd, late)) keepLate(late, request, at);
+    if (late) dropOld(path.dirname(late), now, d.wanted);
+    if (late && answer.kind === 'no_answer' && answer.later) keepLate(late, request, at, d.wanted);
 
     return { ...printed(app, answer), sendLate: answer.kind === 'verdict' && late !== null && hasLate(late, now) };
   } catch {

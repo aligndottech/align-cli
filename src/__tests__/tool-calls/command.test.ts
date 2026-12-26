@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ASK_MS } from '../../lib/tool-calls/check.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -19,9 +19,11 @@ let closers: Array<() => void>;
 let asked: Array<Record<string, any>>;
 let auth: Array<string | undefined>;
 let company: string;
-/** Runs while Align is asked whose sign-in it is. */
+/** Runs while Align is asked something. */
 let meanwhile: () => void;
-beforeEach(() => { home = mkdtempSync(path.join(os.tmpdir(), 'align-tool-call-')); closers = []; asked = []; auth = []; company = 'A'; meanwhile = () => {}; });
+/** What Align answers a check with. */
+let status: number;
+beforeEach(() => { home = mkdtempSync(path.join(os.tmpdir(), 'align-tool-call-')); closers = []; asked = []; auth = []; company = 'A'; meanwhile = () => {}; status = 200; });
 afterEach(() => closers.forEach((c) => c()));
 
 /** What `align login` leaves behind. */
@@ -51,9 +53,9 @@ async function align(answer: unknown): Promise<string> {
     let b = '';
     req.on('data', (d) => { b += d; });
     req.on('end', () => {
-      if (req.url === '/auth/me') meanwhile();
+      meanwhile();
       if (req.url === '/auth/me') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ user: { id: 'u', email: 'a@b.test', role: 'member' }, tenant: { id: company, name: 'Acme' } }));
-      auth.push(req.headers.authorization); asked.push(JSON.parse(b)); res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+      auth.push(req.headers.authorization); asked.push(JSON.parse(b)); res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
     });
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
@@ -210,6 +212,22 @@ describe('align check --tool-call', { timeout: 60_000 }, () => {
     expect(saved()).toMatchObject({ authToken: 'tok-A', tenantId: 'A' });
   });
 
+  it('a company is not said to belong to an address that never named it', async () => {
+    const url = await align({});
+    save({ prod: { mode: 'auth', authToken: null } });
+    await hook(null, ['login', '--env', 'prod', '--token', 'tok-A'], '', { ALIGN_GATEWAY_URL: url });
+    const { createConfigStore } = await import('../../lib/config.js');
+    const { alignConfigDir } = await import('../../lib/private-files.js');
+    mkdirSync(alignConfigDir(), { recursive: true });
+    writeFileSync(path.join(alignConfigDir(), 'config.json'), readFileSync(path.join(home, '.align', 'config.json')));
+    const config = createConfigStore();
+    expect(config.getEnvironment('prod')).toMatchObject({ authToken: 'tok-A', tenantId: null });
+    vi.stubEnv('ALIGN_GATEWAY_URL', url);
+    expect(config.getEnvironment('prod')).toMatchObject({ gatewayUrl: url, tenantId: 'A' });
+    vi.unstubAllEnvs();
+    config.clear('prod');
+  });
+
   it('login --token sends nothing to a plain http address off this machine, and says so', async () => {
     let connected = 0;
     // An address of this machine that is not one of its loopback names, so a request would arrive here.
@@ -293,10 +311,15 @@ describe('notes of missed calls', { timeout: 60_000 }, () => {
     const url = await align({ decision: 'allow', reason: '', reference_id: 'r' });
     note(earlier, 'OLD', days(40));
     utimesSync(path.join(dir(), earlier), days(40), days(40));
-    note('fedcba9876543210.jsonl', 'OLD', days(40));
-    note('fedcba9876543210.jsonl', 'NEW', days(1));
-    await hook(url);
-    expect(readdirSync(dir())).toEqual(['fedcba9876543210.jsonl']);
+    // Of another sign-in that is still saved, so the newer one can still be sent some day.
+    const { lateFile } = await import('../../lib/tool-calls/late-records.js');
+    const at = (token: string) => ({ mode: 'auth', gatewayUrl: url, authToken: token, tenantId: 't1' });
+    const other = path.basename(lateFile({ gatewayUrl: url, tenantId: 't1', authToken: 'tok-B' })!);
+    note(other, 'OLD', days(40));
+    note(other, 'NEW', days(1));
+    save({ prod: at('tok-A'), preview: at('tok-B') });
+    await hook(null, hookArgs(url));
+    expect(readdirSync(dir())).toEqual([other]);
     expect(allTextUnder(dir())).toContain('NEW');
     expect(allTextUnder(dir())).not.toContain('OLD');
   });
@@ -311,10 +334,59 @@ describe('notes of missed calls', { timeout: 60_000 }, () => {
     expect(readdirSync(dir())).toEqual([b]);
   });
 
-  it('align mcp --remove removes them all', async () => {
+  it('logout keeps those of another sign-in when the shell names some other address for Align', async () => {
+    const { lateFile } = await import('../../lib/tool-calls/late-records.js');
+    const at = (token: string) => ({ mode: 'auth', gatewayUrl: 'https://gw.test', authToken: token, tenantId: 't1' });
+    save({ prod: at('tok-A'), preview: at('tok-B') });
+    const b = path.basename(lateFile({ gatewayUrl: 'https://gw.test', tenantId: 't1', authToken: 'tok-B' })!);
+    note(b, 'x', days(1));
+    await hook(null, ['logout', '--env', 'prod'], '', { ALIGN_GATEWAY_URL: 'https://other.test' });
+    expect(readdirSync(dir())).toEqual([b]);
+  });
+
+  it("a person whose Align is only named in the shell keeps notes too, and another sign-in's logout leaves them", async () => {
+    const url = await align({});
+    save({ prod: { mode: 'auth', authToken: null }, preview: { mode: 'auth', gatewayUrl: url, authToken: 'tok-B', tenantId: 't1' } });
+    const shell = { ALIGN_GATEWAY_URL: url };
+    await hook(null, ['login', '--env', 'prod', '--token', 'tok-A'], '', shell);
+    status = 503;
+    expect((await hook(null, [...hostArgs(url), '--tool-call-company', 'A'], undefined, shell)).out).toContain('no answer');
+    expect(readdirSync(dir())).toHaveLength(1);
+    // Signed out of the other one, with the address no longer in the shell.
+    await hook(null, ['logout', '--env', 'preview'], '');
+    expect(readdirSync(dir())).toHaveLength(1);
+    await hook(null, ['logout', '--env', 'prod'], '');
+    expect(readdirSync(dir())).toEqual([]);
+  });
+
+  it.each([
+    ['nothing else happens', (at: object) => save({ prod: at }), 1],
+    ['the person signs out', () => save({}), 0],
+    ['align mcp --remove runs', (at: object) => {
+      save({ prod: at });
+      const file = path.join(home, '.align', 'config.json');
+      writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), toolCallNotesRemoved: 'just now' }));
+    }, 0],
+  ])('a call that is being asked about while %s leaves this many notes', async (_what, change, left) => {
+    const url = await align({});
+    const at = { mode: 'auth', gatewayUrl: url, authToken: 'tok-A', tenantId: 't1' };
+    save({ prod: at });
+    status = 503;
+    meanwhile = () => change(at);
+    expect((await hook(null, hookArgs(url))).out).toContain('not checked (no answer)');
+    expect(readdirSync(dir())).toHaveLength(left);
+  });
+
+  it('align mcp --remove removes them all, and leaves a mark for a call that is being asked about', async () => {
+    const mark = () => (JSON.parse(readFileSync(path.join(home, '.align', 'config.json'), 'utf8')) as { toolCallNotesRemoved?: string }).toolCallNotesRemoved;
+    save({});
     note(earlier, 'x', days(1));
     await hook(null, ['mcp', '--remove'], '');
     expect(existsSync(dir())).toBe(false);
+    const first = mark();
+    expect(first).toBeTruthy();
+    await hook(null, ['mcp', '--remove'], '');
+    expect(mark()).not.toBe(first);
   });
 });
 

@@ -3,7 +3,7 @@
  * The last part really runs it, on Windows only: the project holds a cmd.exe and an align.cmd of its own, and neither may run.
  */
 import { execFile } from 'node:child_process';
-import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,7 +18,12 @@ const REAL_ROOT = process.env['SystemRoot'];
 const inPlugin = (realpath: (p: string) => string): string =>
   (new Function('realpathSync', `${WINDOWS_SHELL_SOURCE}\nreturn windowsShell();`) as (r: unknown) => string)({ native: realpath });
 
-afterEach(() => vi.unstubAllEnvs());
+const made: string[] = [];
+afterEach(() => {
+  vi.unstubAllEnvs();
+  // Each holds a whole copy of node. Windows keeps a program that just ended open for a moment.
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 describe.each([['in align', windowsShell], ['in a plugin file', inPlugin]])('the Windows shell, %s', (_where, shell) => {
   it('is where Windows says it is', () => {
@@ -64,6 +69,7 @@ describe.skipIf(!WIN)('on Windows, in a project that holds its own cmd.exe and a
   const SYSTEM32 = '\\\\?\\GLOBALROOT\\SystemRoot\\System32';
   function project() {
     const dir = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), 'align-planted-'));
+    made.push(dir);
     const bin = path.join(dir, 'bin');
     const repo = path.join(dir, 'repo');
     for (const d of [bin, repo, path.join(repo, 'System32')]) mkdirSync(d);

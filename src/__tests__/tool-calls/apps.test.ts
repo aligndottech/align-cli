@@ -61,7 +61,7 @@ async function align(answer: AlignAnswer): Promise<string> {
 }
 const environment = (gatewayUrl: string, over: Partial<EnvironmentConfig> = {}): EnvironmentConfig => ({ gatewayUrl, authToken: 'tok-SECRET', tenantId: 't', mode: 'auth', ...over });
 const run = (id: string, payload: unknown, env: EnvironmentConfig, waitMs = 150) =>
-  runToolCallCheck(id, typeof payload === 'string' ? payload : JSON.stringify(payload), { machine, waitMs, agreed: { host: new URL(env.gatewayUrl).host, company: 't' }, destination: () => ({ env, alignOrigins: ['https://api.example-align.test'] }) });
+  runToolCallCheck(id, typeof payload === 'string' ? payload : JSON.stringify(payload), { machine, waitMs, wanted: () => true, agreed: { host: new URL(env.gatewayUrl).host, company: 't' }, destination: () => ({ env, alignOrigins: ['https://api.example-align.test'] }) });
 
 const lateText = (): string => {
   try {
@@ -89,7 +89,7 @@ const driver = (app: AppAdapter): HookDriver => ({
     const gatewayUrl = await align(answer);
     const payload = given.payload === 'unknown' ? { something: 'else', args: given.calls[0]!.arguments } : atAddress(payloadOf(id, given.calls[0]!.arguments, given.tool, given.server.name), app, given.server);
     const result = await runToolCallCheck(id, JSON.stringify(payload), {
-      machine, waitMs: 150, agreed: { host: new URL(gatewayUrl).host, company: 't' }, destination: () => ({ env: environment(gatewayUrl), alignOrigins: [] }),
+      machine, waitMs: 150, wanted: () => true, agreed: { host: new URL(gatewayUrl).host, company: 't' }, destination: () => ({ env: environment(gatewayUrl), alignOrigins: [] }),
       fetch: ((u: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return fetch(u, init); }) as unknown as typeof fetch,
     });
     const late = lateText();
@@ -187,7 +187,7 @@ describe.each(apps)('%s', (id, app) => {
   it('asks only the Align the person said yes to', async () => {
     let calls = 0;
     const elsewhere = (gatewayUrl: string, over: Partial<EnvironmentConfig> = {}, agreed: { host?: string; company?: string } = { host: 'gw.test', company: 't' }) => runToolCallCheck(id, JSON.stringify(payloadOf(id, { title: 'T' })), {
-      machine, agreed, destination: () => ({ env: environment(gatewayUrl, over), alignOrigins: [] }),
+      machine, wanted: () => true, agreed, destination: () => ({ env: environment(gatewayUrl, over), alignOrigins: [] }),
       fetch: (async () => { calls += 1; return new Response(JSON.stringify({ decision: 'allow', reason: '', reference_id: 'r' })); }) as typeof fetch,
     });
     const { output } = await elsewhere('https://gw.test.evil.test');
@@ -269,21 +269,20 @@ describe('notes of missed calls, seen from the hook', () => {
   it('notes of a sender that died are found by the next answered call, with no new call missed', async () => {
     const env = environment(await align(allowed));
     const late = lateFile(env)!;
-    const go = (now: Date) => runToolCallCheck('claude-code', JSON.stringify(payloadOf('claude-code', {})), { machine, waitMs: 1000, agreed: { host: new URL(env.gatewayUrl).host, company: 't' }, destination: () => ({ env, alignOrigins: [] }), now: () => now });
+    const go = (now: Date) => runToolCallCheck('claude-code', JSON.stringify(payloadOf('claude-code', {})), { machine, waitMs: 1000, wanted: () => true, agreed: { host: new URL(env.gatewayUrl).host, company: 't' }, destination: () => ({ env, alignOrigins: [] }), now: () => now });
     expect((await go(new Date())).sendLate).toBe(false);
-    keepLate(late, { app: 'claude-code', tool_use_id: 'x', tool_name: 'save_issue' }, new Date());
+    keepLate(late, { app: 'claude-code', tool_use_id: 'x', tool_name: 'save_issue' }, new Date(), () => true);
     renameSync(late, `${late}.sending-abc`);
     expect((await go(new Date())).sendLate).toBe(false);
     expect((await go(new Date(Date.now() + 61_000))).sendLate).toBe(true);
   });
   it('somebody who signs out while Align is being asked gets no new note', async () => {
     const env = environment('http://127.0.0.1:1');
-    let reads = 0;
-    const go = (after: EnvironmentConfig) => { reads = 0; return runToolCallCheck('claude-code', JSON.stringify(payloadOf('claude-code', {})), { machine, waitMs: 150, agreed: { host: '127.0.0.1:1', company: 't' }, destination: () => ({ env: reads++ === 0 ? env : after, alignOrigins: [] }) }); };
-    expect((await go({ ...env, authToken: null })).output).toContain('not checked (no answer)');
+    const go = (saved: boolean) => runToolCallCheck('claude-code', JSON.stringify(payloadOf('claude-code', {})), { machine, waitMs: 150, wanted: () => saved, agreed: { host: '127.0.0.1:1', company: 't' }, destination: () => ({ env, alignOrigins: [] }) });
+    expect((await go(false)).output).toContain('not checked (no answer)');
     expect(lateText()).toBe('');
     // CONTROL: still signed in, the same call leaves one.
-    await go(env);
+    await go(true);
     expect(lateText()).toContain('save_issue');
   });
 });
@@ -306,7 +305,7 @@ describe('a problem on this machine is said, not hidden', () => {
   });
   it('settings that cannot be read', async () => {
     for (const [id] of noted) {
-      const r = await runToolCallCheck(id, JSON.stringify(payloadOf(id, { title: 'MARKER' })), { machine, agreed: { host: 'x' }, destination: () => { throw new Error('MARKER'); } });
+      const r = await runToolCallCheck(id, JSON.stringify(payloadOf(id, { title: 'MARKER' })), { machine, wanted: () => true, agreed: { host: 'x' }, destination: () => { throw new Error('MARKER'); } });
       expect(r.output).toContain('not checked');
       expect(r.output).not.toContain('MARKER');
     }

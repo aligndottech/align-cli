@@ -1,4 +1,5 @@
-import { dropUnsendable, lateFile } from '../lib/tool-calls/late-records.js';
+import { dropUnsendable } from '../lib/tool-calls/late-records.js';
+import { savedLateFiles } from './tool-call.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import type { Command } from 'commander';
 import * as p from '@clack/prompts';
@@ -81,8 +82,7 @@ export function registerLoginCommands(program: Command): void {
       // A team destination keeps its entry (gateway, web app) and loses only the token, so `align login --env <name>` renews it.
       if (config.hasTeamDestination(envName)) config.clearTeamToken(envName);
       else config.clear(envName);
-      const saved: EnvName[] = ['prod', 'preview', ...(config.listTeamDestinationNames() as EnvName[])];
-      dropUnsendable(saved.map((name) => { try { return lateFile(config.getHeldEnvironment(name)); } catch { return null; } }));
+      dropUnsendable(savedLateFiles(config));
       console.log(chalk.green(`Logged out of ${envName}`));
     });
 

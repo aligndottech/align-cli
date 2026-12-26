@@ -80,7 +80,6 @@ async function lacksTheCheck(gatewayUrl: string, token: string): Promise<boolean
 /** Take the hook out of every agent, whichever one put it there. Returns how many had it. */
 export function removeToolCallChecks(): number {
   const machine = thisMachine();
-  dropAll();
   let removed = 0;
   for (const app of appsHere(machine)) {
     try {
@@ -91,5 +90,8 @@ export function removeToolCallChecks(): number {
       p.log.warn(`${app.capabilities.name}: ${(err as Error).message}`);
     }
   }
+  // Last, and marked first: a hook or a sender already at work then writes nothing that stays.
+  createConfigStore().markToolCallNotesRemoved();
+  dropAll();
   return removed;
 }

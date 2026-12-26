@@ -6,7 +6,7 @@ import { resolveEnv } from '../lib/resolve-env.js';
 import { isAlignSetUp } from '../lib/setup-state.js';
 import { fetchApart } from '../lib/tool-calls/ask-apart.js';
 import { ASK_MS } from '../lib/tool-calls/check.js';
-import { lateFile, sendLate } from '../lib/tool-calls/late-records.js';
+import { lateFile, sendLate, type Wanted } from '../lib/tool-calls/late-records.js';
 import { runToolCallCheck } from '../lib/tool-calls/run.js';
 import { upChildCommand } from './up.js';
 
@@ -27,7 +27,7 @@ export function worksElsewhere(config: ReturnType<typeof createConfigStore>, hoo
   }
 }
 
-function destination(env: EnvName | undefined, agreed: Agreed): { name: EnvName; env: EnvironmentConfig; alignOrigins: string[]; elsewhere: boolean } | null {
+function destination(env: EnvName | undefined, agreed: Agreed): { wanted: Wanted; name: EnvName; env: EnvironmentConfig; alignOrigins: string[]; elsewhere: boolean } | null {
   const config = createConfigStore();
   // Somebody who works in local mode sends nothing, whatever an older sign-in and the hook would allow.
   if (config.getDefaultEnv() === 'local') return null;
@@ -39,7 +39,24 @@ function destination(env: EnvName | undefined, agreed: Agreed): { name: EnvName;
       return [];
     }
   });
-  return { name, env: config.getEnvironment(name), alignOrigins, elsewhere: worksElsewhere(config, name, agreed) };
+  return { wanted: notesWanted(config), name, env: config.getEnvironment(name), alignOrigins, elsewhere: worksElsewhere(config, name, agreed) };
+}
+
+type ConfigStore = ReturnType<typeof createConfigStore>;
+
+/** The file of each saved sign-in's notes. */
+export const savedLateFiles = (config: ConfigStore): Array<string | null> => config.savedSignIns().map(lateFile);
+
+/** Made before Align is asked, because it compares with what was saved then. A config that cannot be read keeps nothing. */
+export function notesWanted(config: ConfigStore): Wanted {
+  const removed = config.getToolCallNotesRemoved();
+  return (file) => {
+    try {
+      return config.getToolCallNotesRemoved() === removed && savedLateFiles(config).includes(file);
+    } catch {
+      return false;
+    }
+  };
 }
 
 /** A project's environment can reach a hook. Whose sign-in is used is not up to the project, so only the saved one counts. */
@@ -56,15 +73,18 @@ export async function runToolCallHook(app: string, env: EnvName | undefined, agr
   onlySavedSignIn();
   try {
     let asked: EnvName | undefined;
+    let wanted: Wanted = () => false;
     const result = await runToolCallCheck(app, await readHookText(), {
       machine: { home: os.homedir(), env: process.env },
       agreed,
+      wanted: (file) => wanted(file),
       fetch: fetchApart(ASK_MS),
       destination: () => {
         // Never set up on this machine, for example a hook a company pushed. Say so, and create nothing.
         if (!isAlignSetUp(process.cwd())) return { env: { gatewayUrl: '', authToken: null, tenantId: null, mode: 'auth' }, alignOrigins: [] };
         const to = destination(env, agreed);
         asked = to?.name;
+        if (to) wanted = to.wanted;
         return to;
       },
     });
@@ -87,9 +107,10 @@ function startSendingMissed(env: EnvName): void {
 export async function sendMissedToolCalls(env: EnvName | undefined): Promise<void> {
   onlySavedSignIn();
   try {
-    const to = destination(env, {})?.env;
+    const found = destination(env, {});
+    const to = found?.env;
     const file = to && lateFile(to);
-    if (to && file && to.mode === 'auth' && to.authToken) await sendLate(file, { gatewayUrl: to.gatewayUrl, token: to.authToken });
+    if (to && file && to.mode === 'auth' && to.authToken) await sendLate(file, { gatewayUrl: to.gatewayUrl, token: to.authToken }, { wanted: found.wanted });
   } catch {
     // Kept for the next time.
   }
