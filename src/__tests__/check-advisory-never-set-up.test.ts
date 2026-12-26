@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Command } from 'commander';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -85,6 +86,7 @@ describe('check --advisory when Align was never set up', () => {
   });
 
   it('still prints UNVERIFIED when Align is configured but the gateway is unreachable', async () => {
+    execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' });
     mkdirSync(path.join(home, '.align'), { recursive: true });
     writeFileSync(
       path.join(home, '.align', 'config.json'),

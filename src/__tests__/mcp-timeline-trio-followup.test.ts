@@ -88,24 +88,27 @@ describe('F2: local mode is not routed at a tool it cannot serve', () => {
     for (const env of [cloudEnv, localEnv]) expect(instructionsFor(env).length).toBeLessThan(2048);
   });
 
-  it('marks the cloud-only decision timeline in local tool descriptions, so a call that happens anyway is legible', () => {
-    // The tool stays REGISTERED - deregistering per mode is a bigger change and the stub is
-    // honest. What was missing is any way for an agent reading descriptions to know.
+  it('omits the cloud-only decision timeline from local tools/list instead of advertising a guaranteed failure', () => {
     const local = toolSchemasFor(localEnv);
-    const t = local.find((x) => x.name === 'align_get_decision_timeline');
-    expect(t).toBeDefined();
-    expect(t!.description).toMatch(/not available in local mode/i);
-    // The rationale and topic-timeline tools DO work locally, so
-    // neither may carry that marking - a warning on a tool that works is false.
+    expect(local.find((x) => x.name === 'align_get_decision_timeline')).toBeUndefined();
+    // The rationale and topic-timeline tools DO work locally, so both stay listed without
+    // any unavailability warning or dangling reference to the omitted tool.
     for (const name of ['align_get_decision_rationale', 'align_get_topic_timeline']) {
-      expect(local.find((x) => x.name === name)!.description, name).not.toMatch(/not available in local mode/i);
+      const tool = local.find((x) => x.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool!.description, name).not.toMatch(/not available in local mode/i);
+      expect(tool!.description, name).not.toContain('align_get_decision_timeline');
     }
   });
 
-  it('leaves cloud descriptions unmarked', () => {
+  it('keeps both timeline tools available and unmarked in cloud mode', () => {
     const cloud = toolSchemasFor(cloudEnv);
-    const t = cloud.find((x) => x.name === 'align_get_topic_timeline');
-    expect(t!.description).not.toMatch(/not available in local mode/i);
+    const topic = cloud.find((x) => x.name === 'align_get_topic_timeline');
+    const decision = cloud.find((x) => x.name === 'align_get_decision_timeline');
+    expect(topic).toBeDefined();
+    expect(decision).toBeDefined();
+    expect(topic!.description).not.toMatch(/not available in local mode/i);
+    expect(decision!.description).not.toMatch(/not available in local mode/i);
   });
 });
 

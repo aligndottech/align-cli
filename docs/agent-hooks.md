@@ -32,11 +32,11 @@ out the agent entries and the user hook files, and does not touch project files.
 
 | Host | File `align` writes | Pre-edit check | Non-blocking context to the model | Can block | Payload fixture |
 |---|---|---|---|---|---|
-| **Claude Code** | project `.claude/settings.json` | yes (`PreToolUse`) | yes, on both Pre and Post | opt-in, critical retry only | real (Claude Code is the canonical shape) |
-| **pi** | project `.pi/extensions/align.ts` | yes (`tool_call`) | yes, via the `tool_result` content patch | opt-in, critical retry only | real (captured 2026-11-12, align 0.75.1, pi 1.5.2) |
+| **Claude Code** | project `.claude/settings.json` | yes (`PreToolUse`) | yes, on both Pre and Post | opt-in, critical retry only | real, headless runs only (2026-11-18, Claude Code 2.1.326); no interactive capture |
+| **pi** | project `.pi/extensions/align.ts` | yes (`tool_call`) | yes, via the `tool_result` content patch | opt-in, critical retry only | real: a 2026-11-12 session driven by a scripted model (pi 1.5.2, run mode not recorded) and a 2026-11-18 headless run (pi 1.2.0); no interactive capture |
 | **Gemini CLI** | project `.gemini/settings.json` | yes (`BeforeTool`) | yes, on `AfterTool` only | opt-in, critical retry only | from Gemini's docs |
-| **OpenCode** | project `.opencode/plugins/align.js` | yes (`tool.execute.before`) | yes, by mutating the result in `tool.execute.after` | opt-in, critical retry only | from OpenCode's source |
-| **Codex** | user `~/.codex/hooks.json` ([docs](https://developers.openai.com/codex/hooks)) | yes (`PreToolUse` on `apply_patch`) | yes, `PreToolUse` has `additionalContext` | opt-in, critical retry only | **pending real capture** |
+| **OpenCode** | project `.opencode/plugins/align.js` | yes (`tool.execute.before`) | yes, by mutating the result in `tool.execute.after` | opt-in, critical retry only | real, headless runs only (2026-11-18, OpenCode 1.18.27); no interactive capture |
+| **Codex** | user `~/.codex/hooks.json` ([docs](https://developers.openai.com/codex/hooks)) | yes (`PreToolUse` on `apply_patch`) | yes, `PreToolUse` has `additionalContext` | opt-in, critical retry only | one real payload (`codex-pre.json`), run mode not recorded; no interactive capture |
 | **Cursor** | user `~/.cursor/hooks.json` ([docs](https://cursor.com/docs/agent/hooks)) | yes (`preToolUse`, matcher `Write`) | yes, on `postToolUse` only (`additional_context`) | opt-in, critical retry only | **pending real capture** |
 | **Copilot CLI** | user `~/.copilot/hooks/align.json` ([docs](https://docs.github.com/en/copilot/reference/hooks-reference)) | yes (`preToolUse` on `edit`/`create`/`str_replace_editor`/`apply_patch`) | yes, on `postToolUse` only (`additionalContext`) | opt-in, critical retry only | **pending real capture** |
 | **Claude Desktop** | - (MCP only) | no hook API | no | no | - |
@@ -79,11 +79,12 @@ The Codex, Cursor and Copilot CLI shims are written against each vendor's **publ
 schema**, cited in the table. The normaliser cases for them
 (`src/lib/hook-payload.ts`) and the tests that pin them
 (`src/__tests__/hook-payload-user-hosts.test.ts`) use that documented shape and say so in
-their names. **No payload from a real session of any of the three has been captured yet.**
-The machine this shipped from had none of the three CLIs installed; Codex was installed via
-`npx` and ran `apply_patch` end to end, but never fired a `hooks.json` on any of five
-attempts (project-level, user-level, `[features].hooks`, `--enable hooks`), so there was no
-session to capture from.
+their names. **Only Codex has a payload from a real run saved, `codex-pre.json`, and it did not
+record whether that run was interactive. No payload from a real Cursor or Copilot CLI session has
+been captured.** When the shims were first written, the machine had none of the three CLIs installed.
+Codex ran `apply_patch` through `npx` but never fired a `hooks.json` on any of five attempts
+(project-level, user-level, `[features].hooks`, `--enable hooks`). On 18 Nov 2026 Codex CLI 0.153.0 did call the
+hook in `codex exec` runs, once it had been approved interactively. See [hook-coverage.md](hook-coverage.md).
 
 That matters because the bit the docs leave out is exactly the bit that goes wrong: the
 field names inside `tool_input` / `toolArgs` for each host's edit tool. Until a capture
@@ -448,10 +449,12 @@ Hook limits worth knowing:
 
 - Cursor, Copilot CLI and Gemini CLI only hand the result to the model after the edit lands.
   That's a limit of their hook APIs.
-- Only Claude Code's hook has been run in a live session. pi, Gemini CLI and OpenCode are written
-  from the vendors' docs or source, and Cursor and Copilot CLI have not been checked
-  against a real payload. Codex's hook has been seen to run in `codex exec` (Codex CLI 0.153.0, 18 Nov 2026), with no payload saved. [Hook coverage](hook-coverage.md) lists what has been captured, host by host. The last three read hooks from a user-level file (`~/.codex/hooks.json`,
-  `~/.cursor/hooks.json`, `~/.copilot/hooks/align.json`).
+- No agent's hook has been tested in an interactive session. Recorded real-host payloads exist for headless
+  runs of Claude Code, pi and OpenCode. Codex has one real payload and was seen to run in `codex exec` (Codex CLI
+  0.153.0, 18 Nov 2026) with no payload saved. Gemini CLI is written from the vendor's docs and has not run
+  against a live Gemini CLI. Cursor and Copilot CLI have not been checked against a real payload. [Hook coverage](hook-coverage.md)
+  lists what has been captured, host by host. Codex, Cursor and Copilot CLI read hooks from a user-level file
+  (`~/.codex/hooks.json`, `~/.cursor/hooks.json`, `~/.copilot/hooks/align.json`).
 - pi reads MCP servers itself from 0.99 and later, and an older pi needs the third-party
   `pi-mcp-adapter` package installed in it. pi also blocks a repo's MCP servers until you trust
   the project, and Align's entry counts as one, so accept pi's trust prompt or Align's tools
@@ -480,6 +483,6 @@ Hook limits worth knowing:
 | | |
 |---|---|
 | **MCP server** | Claude Code, Cursor, Claude Desktop, VS Code, Windsurf, Zed, Codex, Copilot CLI, Gemini CLI, pi, OpenCode |
-| **Edit hooks** | Edits are checked against the graph. Advisory by default. Recorded real-host payloads exist for headless runs of Claude Code, pi and OpenCode. Interactive Claude Code sessions are not tested ([coverage](hook-coverage.md)). Claude Code, pi, Gemini CLI, OpenCode, Codex, Cursor, Copilot CLI |
+| **Edit hooks** | Edits are checked against the graph. Advisory by default. Recorded real-host payloads exist for headless runs of Claude Code, pi and OpenCode. No interactive session is tested for any agent ([coverage](hook-coverage.md)). Claude Code, pi, Gemini CLI, OpenCode, Codex, Cursor, Copilot CLI |
 | **Editor rules** | A managed block in `CLAUDE.md` and `AGENTS.md`, and a fully managed `.cursor/rules/align.mdc` |
 | **Shared `.mcp.json`** | One committed file sets up the whole team |

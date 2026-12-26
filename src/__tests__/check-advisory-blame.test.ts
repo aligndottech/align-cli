@@ -45,14 +45,14 @@ const pre = { hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { fi
 const WRITER = { id: 'w1', title: 'fix: clamp error statusCode between 400 and 599 (#7089)', summary: 's' };
 const RELATED = { id: 'r1', title: 'some related decision', summary: 's' };
 
-async function run(): Promise<string> {
+async function run(format = 'text'): Promise<string> {
   const program = new Command();
   registerCheckCommand(program);
   let stdout = '';
   const exitSpy = vi.spyOn(process, 'exit').mockImplementation((c?: number) => { throw new Error(`exit(${c})`); });
   const out = vi.spyOn(process.stdout, 'write').mockImplementation((c: unknown) => ((stdout += String(c)), true));
   const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-  try { await program.parseAsync(['node', 'align', 'check', '--advisory', '--format', 'text']); } catch { /* exit */ } finally { exitSpy.mockRestore(); out.mockRestore(); err.mockRestore(); }
+  try { await program.parseAsync(['node', 'align', 'check', '--advisory', '--format', format]); } catch { /* exit */ } finally { exitSpy.mockRestore(); out.mockRestore(); err.mockRestore(); }
   return stdout;
 }
 
@@ -89,6 +89,20 @@ describe('advisory blame attribution', () => {
     const out = await run();
     expect(out).toContain(WRITER.title);
     expect(out).toContain('could not check');
+  });
+
+  // The blame-only answer is marked surfaced before it is rendered. A host with no pre-edit channel
+  // (Gemini, Cursor, Copilot CLI) prints nothing, and the marker would hide the writer from the post-edit hook.
+  it('marks the writer surfaced when retrieval fails and the host can show it', async () => {
+    mockCheckAlignment.mockRejectedValue(new Error('down'));
+    expect(await run('text')).toContain(WRITER.title);
+    expect(mockMark).toHaveBeenCalledWith(expect.any(String), ['w1']);
+  });
+
+  it.each(['gemini', 'cursor', 'copilot'])('does not mark the writer surfaced when retrieval fails and %s has no pre-edit channel', async (format) => {
+    mockCheckAlignment.mockRejectedValue(new Error('down'));
+    expect(await run(format)).toBe('');
+    expect(mockMark).not.toHaveBeenCalled();
   });
 
   it('negative control: no attributed decision means the old related-only text, with no blame label', async () => {

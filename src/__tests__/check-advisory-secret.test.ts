@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { registerCheckCommand } from '../commands/check.js';
 import type * as SecretPrecheck from '../lib/secret-precheck.js';
+import type * as HookPayload from '../lib/hook-payload.js';
 
 const mockCheckAlignment = vi.fn();
 const mockGetStarterRules = vi.fn();
@@ -114,6 +115,19 @@ describe('edit-time secret deny', () => {
     process.env.ALIGN_RULES_ACK = '1';
     mockReadHookPayload.mockResolvedValue(write(`T=${GH}\n`));
     expect((await runCheck(['--advisory'])).stdout).not.toContain('deny');
+  });
+
+  // The payload goes through the real normaliser: Gemini names its pre-edit event BeforeTool, and a mapped
+  // PostToolUse-or-nothing here would skip the deny without any test noticing.
+  it('denies on a Gemini BeforeTool, in Gemini\'s decision/reason shape', async () => {
+    const { normalizeHookPayload } = await vi.importActual<typeof HookPayload>('../lib/hook-payload.js');
+    mockReadHookPayload.mockResolvedValue(normalizeHookPayload({
+      hook_event_name: 'BeforeTool', tool_name: 'write_file', tool_input: { file_path: 'deploy/.env', content: `T=${GH}\n` },
+    }));
+    const { stdout } = await runCheck(['--advisory', '--format', 'gemini']);
+    expect(JSON.parse(stdout).decision).toBe('deny');
+    expect(stdout).toContain('GitHub token');
+    expect(stdout).not.toContain(GH);
   });
 
   it('renders in the host shape: Cursor and pi block their own way', async () => {

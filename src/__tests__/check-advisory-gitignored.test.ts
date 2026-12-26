@@ -228,12 +228,18 @@ describe('the pre-edit hook skips untracked gitignored files while preserving se
     expect(mockCheckAlignment).not.toHaveBeenCalled();
   });
 
-  it('fails open outside a git repository and keeps checking normal files inside one', async () => {
+  it('stays silent outside a git repository (while still blocking secrets) and keeps checking normal files inside one', async () => {
     const plainOut = await preEdit(plainDir, 'build/scratch/notes.sh');
-    expect(mockCheckAlignment).toHaveBeenCalled();
-    expect(plainOut).toContain('Chose Postgres for sessions');
+    expect(mockCheckAlignment).not.toHaveBeenCalled();
+    expect(plainOut).toBe('');
 
-    mockCheckAlignment.mockClear();
+    const ghToken = `ghp_${'y'.repeat(36)}`;
+    const secretPlainOut = await preEdit(plainDir, 'build/scratch/leak.env', `GITHUB_TOKEN=${ghToken}\n`);
+    expect(secretPlainOut).toContain('"block":true');
+    expect(secretPlainOut).toContain('GitHub token');
+    expect(secretPlainOut).not.toContain(ghToken);
+    expect(mockCheckAlignment).not.toHaveBeenCalled();
+
     const normalOut = await preEdit(repo, 'src/new-feature.ts');
     expect(mockCheckAlignment).toHaveBeenCalled();
     expect(normalOut).toContain('Chose Postgres for sessions');

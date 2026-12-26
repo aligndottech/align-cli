@@ -1,11 +1,21 @@
 import type { Readable } from 'node:stream';
+import { isApplyPatch, patchTargetPaths } from './patch-targets.js';
+
+export { patchTargetPaths };
+
+export interface HookToolEdit {
+  file_path?: string;
+  content?: string;
+  old_string?: string;
+  new_string?: string;
+}
 
 export interface HookToolInput {
   file_path?: string;
   content?: string;
   old_string?: string;
   new_string?: string;
-  edits?: Array<{ old_string?: string; new_string?: string }>;
+  edits?: HookToolEdit[];
 }
 
 export interface HookPayload {
@@ -30,33 +40,48 @@ const asRecord = (v: unknown): Raw | null =>
 
 const cwdOf = (p: Raw): string | undefined => (typeof p['cwd'] === 'string' ? p['cwd'] : undefined);
 
-const PATCH_FILE_LINE = /^\*\*\* (Update|Add|Delete) File: (.+?)\s*$/;
-const PATCH_MOVE_LINE = /^\*\*\* Move to: (.+?)\s*$/;
+const firstString = (...values: unknown[]): string | undefined => {
+  for (const v of values) if (typeof v === 'string') return v;
+  return undefined;
+};
 
-/**
- * The files an apply_patch blob edits, in patch order. Codex's apply_patch (and OpenCode's, the same
- * format) names the file only inside the patch text, so without this the pre-edit check had the diff
- * and no path - and a path is what ties a change to the file a decision governs. A move counts as
- * its destination. Header lines only: a `+` line that quotes a header is content, not a target.
- */
-export function patchTargetPaths(patch: string): string[] {
-  const out: string[] = [];
-  for (const line of patch.split(/\r?\n/)) {
-    const file = PATCH_FILE_LINE.exec(line);
-    if (file) {
-      out.push(file[2]!);
-      continue;
-    }
-    const move = PATCH_MOVE_LINE.exec(line);
-    if (move && out.length) out[out.length - 1] = move[1]!;
-  }
+const firstNonEmptyString = (...values: unknown[]): string | undefined => {
+  for (const v of values) if (typeof v === 'string' && v) return v;
+  return undefined;
+};
+
+function normalizeEditItem(raw: unknown): HookToolEdit {
+  const e = asRecord(raw);
+  if (!e) return {};
+  const out: HookToolEdit = {};
+  const filePath = firstNonEmptyString(e['file_path'], e['filePath'], e['path']);
+  if (filePath !== undefined) out.file_path = filePath;
+  if (typeof e['content'] === 'string') out.content = e['content'];
+  const oldStr = firstString(e['old_string'], e['oldText'], e['oldString']);
+  if (oldStr !== undefined) out.old_string = oldStr;
+  const newStr = firstString(e['new_string'], e['newText'], e['newString']);
+  if (newStr !== undefined) out.new_string = newStr;
   return out;
 }
 
-/** The first file a patch edits becomes file_path, unless the host already named one. */
-function withPatchPath(out: HookToolInput, patch: string | undefined): HookToolInput {
-  if (out.file_path === undefined && patch !== undefined) {
-    const first = patchTargetPaths(patch)[0];
+function normalizeEdits(raw: unknown[], fallbackPath?: string): HookToolEdit[] {
+  const items = raw.map(normalizeEditItem);
+  // Stamp top-level fallback onto items missing their own path only in mixed multi-file batches,
+  // so single-file MultiEdit keeps its exact shape while later context rewrites cannot retarget an item.
+  if (fallbackPath && items.some((e) => e.file_path !== undefined)) {
+    for (const e of items) if (e.file_path === undefined) e.file_path = fallbackPath;
+  }
+  return items;
+}
+
+/** Fill file_path from the first apply_patch header or edits[] target, unless the host already named one. */
+function withTargetPath(out: HookToolInput, patch?: string): HookToolInput {
+  if (out.file_path === undefined) {
+    const fromPatch = patch !== undefined ? patchTargetPaths(patch)[0] : undefined;
+    const fromEdit = Array.isArray(out.edits)
+      ? out.edits.find((e) => typeof e?.file_path === 'string' && e.file_path)?.file_path
+      : undefined;
+    const first = fromPatch ?? fromEdit;
     if (first !== undefined) out.file_path = first;
   }
   return out;
@@ -64,21 +89,26 @@ function withPatchPath(out: HookToolInput, patch: string | undefined): HookToolI
 
 // pi's edit tool takes edits[{oldText,newText}] (and still accepts a legacy top-level
 // oldText/newText pair - see prepareEditArguments in pi's core/tools/edit.ts). Rename
-// into the canonical shape proposedChangeText() reads.
+// into the canonical shape proposedChangeText() reads, preserving per-edit target paths
+// and whole-file content for multi-file batch tools.
 function fromPiInput(input: Raw): HookToolInput {
   const out: HookToolInput = {};
-  if (typeof input['path'] === 'string') out.file_path = input['path'];
+  const topPath = firstString(input['file_path'], input['filePath'], input['path']);
+  if (topPath !== undefined) out.file_path = topPath;
   if (typeof input['content'] === 'string') out.content = input['content'];
   if (Array.isArray(input['edits'])) {
-    out.edits = (input['edits'] as Raw[]).map((e) => ({
-      old_string: typeof e?.['oldText'] === 'string' ? (e['oldText'] as string) : undefined,
-      new_string: typeof e?.['newText'] === 'string' ? (e['newText'] as string) : undefined,
-    }));
-  } else if (typeof input['oldText'] === 'string' || typeof input['newText'] === 'string') {
-    if (typeof input['oldText'] === 'string') out.old_string = input['oldText'];
-    if (typeof input['newText'] === 'string') out.new_string = input['newText'];
+    out.edits = normalizeEdits(input['edits'], out.file_path);
+  } else if (
+    typeof input['oldText'] === 'string' || typeof input['newText'] === 'string' ||
+    typeof input['old_string'] === 'string' || typeof input['new_string'] === 'string'
+  ) {
+    const oldStr = firstString(input['oldText'], input['old_string']);
+    const newStr = firstString(input['newText'], input['new_string']);
+    if (oldStr !== undefined) out.old_string = oldStr;
+    if (newStr !== undefined) out.new_string = newStr;
   }
-  return out;
+  const patch = typeof out.content === 'string' && isApplyPatch(out.content) ? out.content : undefined;
+  return withTargetPath(out, patch);
 }
 
 // OpenCode passes each tool's own parameter names straight through to the plugin.
@@ -88,15 +118,19 @@ function fromPiInput(input: Raw): HookToolInput {
 //   apply_patch {patchText}  - one blob describing the whole change
 function fromOpenCodeArgs(args: Raw): HookToolInput {
   const out: HookToolInput = {};
-  if (typeof args['filePath'] === 'string') out.file_path = args['filePath'];
+  const topPath = firstString(args['filePath'], args['file_path'], args['path']);
+  if (topPath !== undefined) out.file_path = topPath;
   if (typeof args['content'] === 'string') out.content = args['content'];
   // The patch text IS the proposed change, so it maps to `content` - the first field
   // proposedChangeText() reads.
   if (typeof args['patchText'] === 'string') out.content = args['patchText'];
   if (typeof args['oldString'] === 'string') out.old_string = args['oldString'];
   if (typeof args['newString'] === 'string') out.new_string = args['newString'];
-  return withPatchPath(out, typeof args['patchText'] === 'string' ? args['patchText'] : undefined);
+  if (Array.isArray(args['edits'])) out.edits = normalizeEdits(args['edits'], out.file_path);
+  return withTargetPath(out, typeof args['patchText'] === 'string' ? args['patchText'] : undefined);
 }
+
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 // Codex speaks Claude Code's field names, and its file edits go through apply_patch, whose
 // tool_input carries the whole patch under `command` (Codex hooks reference: "tool_input.command
@@ -105,20 +139,30 @@ function fromOpenCodeArgs(args: Raw): HookToolInput {
 // not a proposed edit. Documented shape, pending a real capture (fixtures/hook-payloads/).
 function fromCodexInput(toolName: string | undefined, input: Raw): HookToolInput {
   const out = { ...input } as HookToolInput;
+  if (out.file_path === undefined && !SHELL_TOOLS.has(toolName ?? '')) {
+    const alt = firstNonEmptyString(input['filePath'], input['path']);
+    if (alt !== undefined) out.file_path = alt;
+  }
+  if (Array.isArray(input['edits'])) {
+    out.edits = normalizeEdits(input['edits'], out.file_path);
+  }
   if (toolName === 'apply_patch' && typeof input['command'] === 'string' && out.content === undefined) {
     out.content = input['command'];
   }
-  return toolName === 'apply_patch' && typeof input['command'] === 'string' ? withPatchPath(out, input['command']) : out;
+  const patch = toolName === 'apply_patch' && typeof input['command'] === 'string' ? input['command'] : undefined;
+  return withTargetPath(out, patch);
 }
 
 // The host event names that mean "before the tool runs" / "after it ran". Claude Code and
-// Codex use PascalCase; Cursor uses camelCase for the same two events. Passed through
-// verbatim, 'preToolUse' would never equal 'PreToolUse' and the proposed edit would be
-// checked as though it had already landed - silently.
+// Codex use PascalCase; Cursor uses camelCase for the same two events; Gemini CLI calls them
+// BeforeTool and AfterTool. Passed through verbatim, 'preToolUse' would never equal
+// 'PreToolUse' and the proposed edit would be checked as though it had already landed - silently.
 function canonicalEvent(name: string): string {
   const lower = name.toLowerCase();
   if (lower === 'pretooluse') return 'PreToolUse';
   if (lower === 'posttooluse') return 'PostToolUse';
+  if (lower === 'beforetool') return 'PreToolUse';
+  if (lower === 'aftertool') return 'PostToolUse';
   return name;
 }
 
@@ -171,8 +215,8 @@ export function normalizeHookPayload(raw: unknown): HookPayload | null {
   if (p['hook_event_name'] === 'afterFileEdit') {
     const tool_input: HookToolInput = {};
     if (typeof p['file_path'] === 'string') tool_input.file_path = p['file_path'];
-    if (Array.isArray(p['edits'])) tool_input.edits = p['edits'] as HookToolInput['edits'];
-    return { hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input, ...shared };
+    if (Array.isArray(p['edits'])) tool_input.edits = normalizeEdits(p['edits'], tool_input.file_path);
+    return { hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: withTargetPath(tool_input), ...shared };
   }
 
   // Claude Code / Codex / Gemini CLI / Cursor: all speak tool_name + tool_input.
@@ -201,7 +245,7 @@ export function normalizeHookPayload(raw: unknown): HookPayload | null {
     return {
       hook_event_name: p['toolResult'] !== undefined ? 'PostToolUse' : 'PreToolUse',
       tool_name: p['toolName'],
-      tool_input: (asRecord(p['toolArgs']) ?? {}) as HookToolInput,
+      tool_input: fromCodexInput(p['toolName'], asRecord(p['toolArgs']) ?? {}),
       ...shared,
     };
   }

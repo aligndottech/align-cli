@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.97.0](https://github.com/aligndottech/align-cli/compare/cli-v0.96.1...cli-v0.97.0) (2026-12-25)
+
+
+### Features
+
+* **check:** blame line-writers and match affects: across all files in multi-file edits ([#803](https://github.com/aligndottech/align-cli/issues/803)) ([462bd3f](https://github.com/aligndottech/align-cli/commit/462bd3f6ce1da3d339f79b61a700d53431b1c154))
+* **local:** keep an imported local graph's commits current in the background ([#786](https://github.com/aligndottech/align-cli/issues/786)) ([72015db](https://github.com/aligndottech/align-cli/commit/72015dbc79af12dc140778b7f0ecd5b62bc00d21))
+
+
+### Bug Fixes
+
+* **adr:** list a short ranked set of architectural decisions, not every commit with a body ([#794](https://github.com/aligndottech/align-cli/issues/794)) ([116d8ea](https://github.com/aligndottech/align-cli/commit/116d8ea96c24730a35ae8da926b6ebd891d9dbb0))
+* **binary:** the compiled align takes no settings from the folder it is started in ([#808](https://github.com/aligndottech/align-cli/issues/808)) ([dd131a9](https://github.com/aligndottech/align-cli/commit/dd131a95b69c81e38cf0fad10fcf0379136c092c))
+* **check:** enforce git repo boundary and skip unimported local repos in edit hook ([#801](https://github.com/aligndottech/align-cli/issues/801)) ([fd19e74](https://github.com/aligndottech/align-cli/commit/fd19e743c87a6a01415b7b0909eb06961f8e4636))
+* **check:** Gemini BeforeTool maps to the pre-edit check; reconcile hook docs; per-agent evidence runbook (ALI-2570) ([#805](https://github.com/aligndottech/align-cli/issues/805)) ([b01f306](https://github.com/aligndottech/align-cli/commit/b01f30670cc3e28c739a49889d354c52443017fb))
+* **check:** judge the written rules a change could break, found by the names they share ([#796](https://github.com/aligndottech/align-cli/issues/796)) ([6d435bc](https://github.com/aligndottech/align-cli/commit/6d435bcaa6b18329ac51a1a2f8925c8ee8cbcdd5))
+* **check:** omit mandatory one-line user report on weak-only local advisories ([#802](https://github.com/aligndottech/align-cli/issues/802)) ([812b3da](https://github.com/aligndottech/align-cli/commit/812b3dac493afc49fa7ca7462b12eec2b423b04b))
+* **docs:** --docs-path accepts a folder when the shell and git spell the repo path differently ([#798](https://github.com/aligndottech/align-cli/issues/798)) ([3b0c552](https://github.com/aligndottech/align-cli/commit/3b0c5525be2f10579251c49e9cae8c2c142304df))
+* **docs:** find ADRs with git ls-files so a large monorepo is read whole ([#795](https://github.com/aligndottech/align-cli/issues/795)) ([752aea9](https://github.com/aligndottech/align-cli/commit/752aea99b5e9810dcd29dce2ccc727418b5f9d73))
+* **mcp:** omit cloud-only tools in local mode and bound oversized responses ([#800](https://github.com/aligndottech/align-cli/issues/800)) ([d70ee8d](https://github.com/aligndottech/align-cli/commit/d70ee8d9a0101a5724bf472b68938b30164c79b3))
+
 ## [0.96.1](https://github.com/aligndottech/align-cli/compare/cli-v0.96.0...cli-v0.96.1) (2026-12-10)
 
 

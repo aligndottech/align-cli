@@ -3,10 +3,11 @@ import { Command } from 'commander';
 import { registerCheckCommand } from '../commands/check.js';
 
 const mockCheckAlignment = vi.fn();
+const mockGetEnvironment = vi.fn(() => ({ gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode: 'auth' }));
 
 vi.mock('../lib/config.js', () => ({
   createConfigStore: vi.fn(() => ({
-    getEnvironment: vi.fn(() => ({ gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode: 'auth' })),
+    getEnvironment: () => mockGetEnvironment(),
   })),
 }));
 
@@ -85,6 +86,8 @@ describe('align check --advisory (PostToolUse hook mode)', () => {
     mockReadHookPayload.mockResolvedValue(null);
     mockRecentlySurfaced.mockReset();
     mockRecentlySurfaced.mockReturnValue(new Set<string>());
+    mockGetEnvironment.mockReset();
+    mockGetEnvironment.mockReturnValue({ gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode: 'auth' });
   });
 
   it('emits hookSpecificOutput.additionalContext JSON and exits 0 on conflict', async () => {
@@ -235,6 +238,24 @@ describe('align check --advisory --format <host> (wiring)', () => {
     expect(stdout).toBe('');
   });
 
+  // A host with no pre-edit channel prints nothing at BeforeTool. Marking the decisions surfaced anyway makes
+  // the sibling AfterTool hook, the only place that host can hear them, skip them as already shown.
+  it.each(['gemini', 'cursor', 'copilot'])('does not mark decisions surfaced when %s has no pre-edit channel to show them on', async (format) => {
+    mockReadHookPayload.mockResolvedValue({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: 'db.ts', content: 'use mongo' } });
+    mockCheckAlignment.mockResolvedValue({ status: 'retrieved', confidence: 0, relevant_decisions: [{ id: 'd-1', title: 'Use PostgreSQL', summary: 's', status: 'active', similarity: 0.7 }] });
+    const { stdout } = await runCheck(['--advisory', '--format', format]);
+    expect(stdout).toBe('');
+    expect(mockMarkSurfaced).not.toHaveBeenCalled();
+  });
+
+  it('still marks decisions surfaced when the host has a pre-edit channel to show them on', async () => {
+    mockReadHookPayload.mockResolvedValue({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: 'db.ts', content: 'use mongo' } });
+    mockCheckAlignment.mockResolvedValue({ status: 'retrieved', confidence: 0, relevant_decisions: [{ id: 'd-1', title: 'Use PostgreSQL', summary: 's', status: 'active', similarity: 0.7 }] });
+    const { stdout } = await runCheck(['--advisory', '--format', 'claude']);
+    expect(stdout).toContain('Use PostgreSQL');
+    expect(mockMarkSurfaced).toHaveBeenCalledWith(expect.anything(), ['d-1']);
+  });
+
   it('emits Gemini additionalContext on an AfterTool', async () => {
     mockReadHookPayload.mockResolvedValue({ hook_event_name: 'PostToolUse', tool_name: 'write_file', tool_input: { content: 'x' } });
     const { stdout } = await runCheck(['--advisory', '--format', 'gemini']);
@@ -268,6 +289,8 @@ describe('align check --advisory (fast tier)', () => {
     });
     mockRecentlySurfaced.mockReset();
     mockRecentlySurfaced.mockReturnValue(new Set<string>());
+    mockGetEnvironment.mockReset();
+    mockGetEnvironment.mockReturnValue({ gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode: 'auth' });
   });
 
   it('never calls the ~11s adjudication path from the hook', async () => {
@@ -350,5 +373,41 @@ describe('--block-on-critical help text carries the deferred-adjudication contra
 
   it('names the cost, because opting in re-enables provider egress in local mode', () => {
     expect(optionDescription()).toMatch(/your own AI provider/i);
+  });
+});
+
+describe('localScores derives from environment mode rather than environment name', () => {
+  const ONE_LINE = 'Tell the user in one line which of these you checked against and whether this change agrees with it.';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsGitRepo.mockResolvedValue(true);
+    mockReadHookPayload.mockReset();
+    mockReadHookPayload.mockResolvedValue(null);
+    mockRecentlySurfaced.mockReset();
+    mockRecentlySurfaced.mockReturnValue(new Set<string>());
+    mockCheckAlignment.mockResolvedValue({
+      status: 'aligned',
+      conflicts: [],
+      relevant_decisions: [{ id: 'w-1', title: 'Share links expire', similarity: 0.35, decided_at: '2026-11-01T00:00:00Z' }],
+      summary: '',
+      checked_decisions: 1,
+    });
+  });
+
+  it('keeps the one-line user report under --env local when mode is HTTP demo rather than local-embedded', async () => {
+    mockGetEnvironment.mockReturnValue({ gatewayUrl: 'http://localhost:8080', authToken: '', tenantId: 'demo', mode: 'demo' });
+    const { exitCode, stdout } = await runCheck(['--advisory', '--env', 'local', '--format', 'text']);
+    expect(exitCode).toBe(0);
+    expect(stdout).not.toContain('(weak match)');
+    expect(stdout).toContain(ONE_LINE);
+  });
+
+  it('labels (weak match) and omits the one-line user report when mode is local-embedded', async () => {
+    mockGetEnvironment.mockReturnValue({ gatewayUrl: '', authToken: '', tenantId: 'local', mode: 'local-embedded' });
+    const { exitCode, stdout } = await runCheck(['--advisory', '--env', 'local', '--format', 'text']);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('(weak match)');
+    expect(stdout).not.toContain(ONE_LINE);
   });
 });

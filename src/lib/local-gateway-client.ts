@@ -4,6 +4,7 @@ import { deriveDeciderKind } from './decider-kind.js';
 import { datesOf, provenanceOf } from './local-provenance.js';
 import { currentRepoIdentity, repoFromSourceUrl } from './repo-identity.js';
 import { createConfigStore } from './config.js';
+import { hasImportedHead } from './import-head.js';
 import { restrictFrom, type ScopeRestrict, scopeUnitOf, unitVisible } from './scope-unit.js';
 import { cosineSimilarity, EMBEDDING_MODEL_ID, getEmbedding } from './local-embeddings.js';
 import { conflictSeverity, statusForConflicts } from './conflict-severity.js';
@@ -72,9 +73,18 @@ export { CAPTURE_CLASSIFY_TOP_K } from './local-ingest.js';
 /** Writers found with blame that join the judge's candidates; the search candidates (up to 5) are on top of these. */
 const MAX_BLAME_CANDIDATES = 4;
 
-type CheckOpts = { depth?: CheckDepth; title?: string; intent?: string; onProgress?: (done: number, total: number) => void };
+type CheckOpts = { depth?: CheckDepth; title?: string; intent?: string; paths?: string[]; onProgress?: (done: number, total: number) => void };
 
-export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: string; matrixMaxRows?: number; judgeId?: string; scopeConfig?: Pick<ReturnType<typeof createConfigStore>, 'getConnectorScope'> } = {}) {
+export function createLocalGatewayClient(
+  dbPath: string,
+  clientOpts: {
+    cwd?: string;
+    matrixMaxRows?: number;
+    judgeId?: string;
+    scopeConfig?: Pick<ReturnType<typeof createConfigStore>, 'getConnectorScope'> &
+      Partial<Pick<ReturnType<typeof createConfigStore>, 'hasRepoConnectorScope'>>;
+  } = {},
+) {
   const db = createLocalDb(dbPath);
 
   // Memoized: every retrieval call in one command invocation (a single `align ask`, one
@@ -154,6 +164,15 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       return {};
     }
     return Object.keys(restrict).length ? { scopeRestrict: restrict } : {};
+  }
+
+  function hasActiveRepoScope(repo: string): boolean {
+    try {
+      const config = (clientOpts.scopeConfig ??= createConfigStore());
+      return typeof config.hasRepoConnectorScope === 'function' ? config.hasRepoConnectorScope('local', repo) : false;
+    } catch {
+      return false;
+    }
   }
 
   async function findSimilar(
@@ -339,25 +358,43 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       .map(id => ({ decisionId: id, score: score.get(id)! }));
   }
 
-  /**
-   * The doc rows whose front matter `affects:` globs cover the file an edit touches, with the dense score each already
-   * had (0 when similarity did not retrieve it at all: it is shown because the file matches, not because the text does).
-   * The globs are written repo-relative, so the path is matched relative to the repo root found from the file itself,
-   * not to the working folder (a hook run from a subfolder). A catch-all glob (`**`) pins nothing, and at most
-   * MAX_GOVERNING ADRs are pinned, so retrieval hits still show (#768 review). Docs only, filtered in SQL.
-   */
-  function governingDocs(file: string | undefined, filter: Parameters<typeof db.listDecisions>[0], dense: Array<{ decisionId: string; score: number }>): Array<{ decisionId: string; score: number }> {
-    if (!file) return [];
+  function repoRelativePath(file: string): string {
     const abs = resolve(clientOpts.cwd ?? process.cwd(), file);
     let root = dirname(abs);
     while (!existsSync(join(root, '.git')) && dirname(root) !== root) root = dirname(root);
     if (!existsSync(join(root, '.git'))) root = clientOpts.cwd ?? process.cwd();
-    const rel = relative(root, abs);
+    return relative(root, abs);
+  }
+
+  /**
+   * The doc rows whose front matter `affects:` globs cover any file an edit touches, with the dense score each already
+   * had (0 when similarity did not retrieve it at all: it is shown because the file matches, not because the text does).
+   * The globs are written repo-relative, so each path is matched relative to the repo root found from the file itself,
+   * not to the working folder (a hook run from a subfolder). A catch-all glob (`**`) pins nothing, and at most
+   * MAX_GOVERNING ADRs are pinned, so retrieval hits still show (#768 review). Docs only, filtered in SQL.
+   */
+  function governingDocs(
+    file: string | undefined,
+    paths: string[] | undefined,
+    filter: Parameters<typeof db.listDecisions>[0],
+    dense: Array<{ decisionId: string; score: number }>,
+  ): Array<{ decisionId: string; score: number }> {
+    const candidates = paths?.length ? paths : (file ? [file] : []);
+    const rels = [...new Set(candidates.filter(Boolean).map(repoRelativePath))];
+    if (!rels.length) return [];
     const score = new Map(dense.map(r => [r.decisionId, r.score]));
-    return db.listDecisions({ ...filter, platform: 'docs' })
-      .filter(r => affectsGlobs(r.summary).some(g => !isCatchAll(g) && globMatches(g, rel)))
-      .slice(0, MAX_GOVERNING)
-      .map(r => ({ decisionId: r.id, score: score.get(r.id) ?? 0 }));
+    const seen = new Set<string>();
+    const matched: Array<{ decisionId: string; score: number }> = [];
+    for (const r of db.listDecisions({ ...filter, platform: 'docs' })) {
+      if (matched.length >= MAX_GOVERNING) break;
+      if (seen.has(r.id)) continue;
+      const globs = affectsGlobs(r.summary).filter(g => !isCatchAll(g));
+      if (globs.some(g => rels.some(rel => globMatches(g, rel)))) {
+        seen.add(r.id);
+        matched.push({ decisionId: r.id, score: score.get(r.id) ?? 0 });
+      }
+    }
+    return matched;
   }
 
   /**
@@ -945,6 +982,23 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       return db.findBySourceRefs(commitShas, prUrls).map((r) => ({ id: r.id, title: r.title, summary: r.summary, ...(r.sourceUrl ? { url: r.sourceUrl } : {}), ...datesOf(r) }));
     },
 
+    /**
+     * Whether the current git repository has ever been added to this local graph: at least one
+     * decision stamped for it, a recorded git import head, or an active per-repo connector scope.
+     * Used by the edit hook so an unimported repository exits before loading ONNX embeddings or
+     * surfacing unrelated unattributed (`repo IS NULL`) rows.
+     */
+    async hasRepoContext(opts: { commonGitDir?: string | null; importHeadsStore?: string } = {}): Promise<boolean> {
+      const repo = await getCurrentRepo();
+      if (repo === null) return false;
+      const workDir = clientOpts.cwd ?? process.cwd();
+      if (existsSync(join(workDir, '.align'))) return true;
+      if (db.hasDecisionsForRepo(repo)) return true;
+      if (await hasImportedHead(workDir, { key: opts.commonGitDir, store: opts.importHeadsStore })) return true;
+      if (hasActiveRepoScope(repo)) return true;
+      return false;
+    },
+
     async checkAlignment(
       diff: string,
       context?: string,
@@ -1028,7 +1082,7 @@ export function createLocalGatewayClient(dbPath: string, clientOpts: { cwd?: str
       // match is a fact, not a guess), and one ADR's history folds into its row before the five are cut, so a single
       // ADR and the commits that wrote it cannot fill the places (Minerva's field notes on 0.78.0). The adjudicated
       // check keeps its measured dense five: each candidate there costs a provider call and can move an exit code.
-      const governing = opts.depth === 'related' ? governingDocs(context, dbFilter, found) : [];
+      const governing = opts.depth === 'related' ? governingDocs(context, opts.paths, dbFilter, found) : [];
       const governingIds = new Set(governing.map(g => g.decisionId));
       const retrieved = splitRetrieved(
         opts.depth === 'related'

@@ -196,7 +196,7 @@ describe.skipIf(!posix)('pi, headless main agent (pi -p, 1.2.0)', () => {
 
 describe('docs/hook-coverage.md only claims what a capture proves', () => {
   const docs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'hook-coverage.md'), 'utf8');
-  const hosts = ['Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'pi', 'OpenCode'];
+  const hosts = ['Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'Copilot CLI', 'pi', 'OpenCode'];
   const lines = docs.split('\n');
   const rows = lines.filter((l) => /^\| \*\*/.test(l));
   const cellsOf = (row: string): string[] => row.split('|').slice(1, -1).map((c) => c.trim());

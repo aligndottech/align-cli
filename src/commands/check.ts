@@ -7,11 +7,10 @@ import path from 'node:path';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
-import { getBaseDiff, getCurrentBranch, getHeadDiff, getStagedDiff, gitOutput, isGitRepo, listBranchNames, pickBaseRef } from '../lib/git.js';
+import { getBaseDiff, getCurrentBranch, getHeadDiff, getStagedDiff, isGitRepo, listBranchNames, pickBaseRef } from '../lib/git.js';
 import type { AlignmentResult } from '../lib/gateway-client.js';
-import { type HookPayload, patchTargetPaths, readHookPayload } from '../lib/hook-payload.js';
-import { isApplyPatch } from '../lib/blame-attribution.js';
-import { intentPathOf, qualifyingPaths } from '../lib/patch-targets.js';
+import { type HookPayload, readHookPayload } from '../lib/hook-payload.js';
+import { inputTargetPaths, intentPathOf, qualifyingPaths } from '../lib/patch-targets.js';
 import { lineWriterCheck, proposedChangeText, type RelatedDecision } from '../lib/agent/edit-text.js';
 import { stripTrailers } from '../lib/reason-extract.js';
 import { type AgentUse, recordAgentUse } from '../lib/agent-use-telemetry.js';
@@ -515,6 +514,18 @@ export function registerCheckCommand(program: Command): void {
 // Fail-open is the whole point - a hook that blocks or errors on every edit gets disabled.
 async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; format?: AdvisoryFormat } = {}): Promise<void> {
   const startedAt = Date.now();
+  let openClient: { close?: () => void } | undefined;
+  const closeOpenClient = (): void => {
+    process.removeListener('exit', closeOpenClient);
+    const c = openClient;
+    openClient = undefined;
+    try {
+      if (typeof c?.close === 'function') c.close();
+    } catch {
+      // Ignore cleanup failures.
+    }
+  };
+  process.once('exit', closeOpenClient);
   try {
     const payload = await readHookPayload();
     const pre = payload?.hook_event_name === 'PreToolUse';
@@ -538,19 +549,33 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
 
     let text: string;
     let context: string;
-    let patchPaths: string[] = [];
+    let targetPaths: string[] = [];
+    let preCwdCommonDir: string | null | undefined;
     if (pre) {
       text = proposedChangeText(payload?.tool_input);
       if (!text.trim()) process.exit(0);
       context = payload?.tool_input?.file_path ?? '';
-      // A multi-file apply_patch: work from the first file inside this repo and not gitignored,
-      // not simply the first file named (#768 review). None qualifying keeps the old behaviour.
-      const patch = payload?.tool_input?.content;
-      if (typeof patch === 'string' && isApplyPatch(patch) && context === patchTargetPaths(patch)[0]) {
-        patchPaths = await qualifyingPaths(patchTargetPaths(patch), async (p) => (await inThisRepository(p)) && !(await isUntrackedGitignored(p)));
-        if (patchPaths.length && payload?.tool_input) context = payload.tool_input.file_path = patchPaths[0]!;
+      // A multi-file apply_patch or edits[] batch: filter every target path to files inside the
+      // qualifying repo and not untracked-gitignored so a leading README, scratch file, or
+      // ignored artifact does not hide source edits that follow (#768 review).
+      const rawTargets = inputTargetPaths(payload?.tool_input);
+      if (!context && rawTargets.length === 1 && payload?.tool_input) {
+        context = payload.tool_input.file_path = rawTargets[0]!;
+      } else if (rawTargets.length > 1) {
+        preCwdCommonDir = await commonGitDir(realPathOf(process.cwd()));
+        let anchorCommonDir: string | null = preCwdCommonDir === MOCK_COMMON_GIT_DIR ? null : preCwdCommonDir;
+        targetPaths = await qualifyingPaths(rawTargets, async (p) => {
+          const b = await resolveAdvisoryRepo(p, preCwdCommonDir);
+          if (!b) return false;
+          if (anchorCommonDir !== null && b.commonDir !== anchorCommonDir) return false;
+          if (await isUntrackedGitignored(p)) return false;
+          if (anchorCommonDir === null) anchorCommonDir = b.commonDir;
+          return true;
+        });
+        if (targetPaths.length && payload?.tool_input) {
+          context = payload.tool_input.file_path = intentPathOf(targetPaths) ?? targetPaths[0]!;
+        }
       }
-      if (context && !(await inThisRepository(context))) process.exit(0);
     } else {
       if (!(await isGitRepo())) process.exit(0);
       text = await getHeadDiff();
@@ -560,10 +585,9 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
 
     const envName: EnvName = resolveEnv(env, { preferLocalEmbedded: true });
     const config = createConfigStore();
-    const client = createGatewayClient(config.getEnvironment(envName));
 
     const format = opts.format ?? 'claude';
-    const renderOpts: AdvisoryRenderOpts = { pre, format, blockOnCritical: opts.blockOnCritical ?? false, localScores: envName === 'local' };
+    const renderOpts: AdvisoryRenderOpts = { pre, format, blockOnCritical: opts.blockOnCritical ?? false, localScores: false };
     // One content-free event per real check (the class of the answer, nothing else), awaited under a
     // short cap right before the exit so the request is not killed by it. Rate-limited per tool inside
     // recordAgentUse, so most runs pay a config read and no network. Never throws.
@@ -613,6 +637,62 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
       }
       if (secretDenial !== null) {
         emit(secretDenial);
+        process.exit(0);
+      }
+    }
+
+    // Repo boundary: below secret scanning so secrets are still blocked everywhere, and above
+    // starter rules, verdicts, gitignore and retrieval so edits outside any git repo (or in a
+    // sibling repo) never open the local graph, load embeddings, or hit the network. When a
+    // user-level hook runs from a non-repo folder (such as ~/.cursor without payload.cwd) for a
+    // file inside a git repo, anchor cwd to that repo's worktree root so scoping, blame, dedup
+    // and verdict stores all target that repository instead of searching every repo.
+    let repoCommonDir: string | null = null;
+    if (pre) {
+      const boundary = await resolveAdvisoryRepo(context, preCwdCommonDir);
+      if (!boundary) process.exit(0);
+      repoCommonDir = boundary.commonDir;
+      if (boundary.anchorDir) {
+        const prevCwd = process.cwd();
+        const absTarget = context ? path.resolve(prevCwd, context) : '';
+        const absTargets = targetPaths.map((p) => (path.isAbsolute(p) ? p : path.resolve(prevCwd, p)));
+        const absEditPaths = Array.isArray(payload?.tool_input?.edits)
+          ? payload.tool_input.edits.map((e) => (e?.file_path && !path.isAbsolute(e.file_path) ? path.resolve(prevCwd, e.file_path) : undefined))
+          : undefined;
+        try {
+          process.chdir(boundary.anchorDir);
+        } catch {
+          process.exit(0);
+        }
+        if (context && !path.isAbsolute(context)) {
+          context = path.relative(process.cwd(), absTarget);
+          if (payload?.tool_input) payload.tool_input.file_path = context;
+        }
+        targetPaths = targetPaths.map((p, i) => (path.isAbsolute(p) ? p : path.relative(process.cwd(), absTargets[i]!)));
+        if (absEditPaths && Array.isArray(payload?.tool_input?.edits)) {
+          payload.tool_input.edits.forEach((e, i) => {
+            if (absEditPaths[i]) e.file_path = path.relative(process.cwd(), absEditPaths[i]!);
+          });
+        }
+      }
+    } else {
+      const here = await commonGitDir(realPathOf(process.cwd()));
+      if (!here) process.exit(0);
+      repoCommonDir = here === MOCK_COMMON_GIT_DIR ? null : here;
+    }
+
+    const envConfig = config.getEnvironment(envName);
+    renderOpts.localScores = envConfig.mode === 'local-embedded';
+    const client = createGatewayClient(envConfig);
+    openClient = client as { close?: () => void };
+
+    // In local mode, a git repository that has never been added to Align (no decisions stamped
+    // for it, no import-heads record, no active per-repo connector scope) stays quiet without
+    // loading the embedding model or surfacing unrelated repo-NULL rows into it.
+    if (envName === 'local') {
+      const hasContext = (client as { hasRepoContext?: (o?: { commonGitDir?: string | null }) => Promise<boolean> }).hasRepoContext;
+      if (typeof hasContext === 'function' && !(await hasContext.call(client, { commonGitDir: repoCommonDir }))) {
+        closeOpenClient();
         process.exit(0);
       }
     }
@@ -717,25 +797,31 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // has to call the model, so it often will not fit, and then the titles go out as before.
     // Runs beside retrieval, not before it: blame is local and bounded, so it adds nothing to the
     // hook's wall clock. PRE only - a landed edit has no "lines about to change".
-    const writtenBy = pre ? lineWriterCheck(client, payload?.tool_input, cwd) : Promise.resolve({ wrote: [] as RelatedDecision[], couldNotLook: null });
+    const writtenBy = pre
+      ? lineWriterCheck(client, payload?.tool_input, cwd, targetPaths.length ? { paths: targetPaths } : undefined)
+      : Promise.resolve({ wrote: [] as RelatedDecision[], couldNotLook: null });
     // How far the graph is behind this repo: one git call, beside retrieval, and never more than a note.
     const head = importedHead(cwd).catch(() => null);
     let found: RelatedDecision[] | null = null;
     let markNotes: string[] = [];
     // A dependency the edit adds is a sentence retrieval can match; raw JSON or an import line is not
     // (src/lib/agent/dependency-intent.ts). Asked beside the raw text, in the same retrieval window.
-    const depQuery = dependencyIntentQuery(payload?.tool_input, payload?.cwd ?? cwd);
+    const depQuery = dependencyIntentQuery(payload?.tool_input, payload?.cwd ?? cwd, targetPaths.length ? targetPaths : undefined);
     const related = (query: string, intent?: string): Promise<AlignmentResult | null> =>
       Promise.race([
         // The SAME embedding retrieval `align check` uses, minus the adjudication. Plain
         // `searchDecisions` is keyword-based and returns nothing for a sentence of edit
         // content, which is why this path needed gateway #1415 rather than the search API.
-        client.checkAlignment(query, context, { depth: 'related', ...(intent ? { intent } : {}) }),
+        client.checkAlignment(query, context, {
+          depth: 'related',
+          ...(intent ? { intent } : {}),
+          ...(targetPaths.length > 1 ? { paths: targetPaths } : {}),
+        }),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), RETRIEVAL_TIMEOUT_MS)),
       ]);
     try {
       const [result, depResult] = await Promise.all([
-        related(text, intentLine({ filePath: intentPathOf(patchPaths) ?? filePath, text })),
+        related(text, intentLine({ filePath: intentPathOf(targetPaths) ?? filePath, text })),
         depQuery ? related(depQuery).catch(() => null) : Promise.resolve(null),
       ]);
       const merged = mergeRelated(result?.relevant_decisions, depResult?.relevant_decisions);
@@ -758,8 +844,10 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
 
     if (found === null) {
       // Never silent on a non-answer. The writers are a deterministic answer in their own right.
-      if (wrote.length) markSurfaced(dedupScope(cwd, payload?.session_id), wrote.map((d) => d.id));
-      emit(wrote.length ? buildRelatedOutput([], renderOpts, wrote, true) : buildUnknownOutput(renderOpts));
+      const answer = wrote.length ? buildRelatedOutput([], renderOpts, wrote, true) : buildUnknownOutput(renderOpts);
+      // Mark only what a host with a pre-edit channel was actually shown: a null render must stay eligible for the post-edit hook.
+      if (wrote.length && answer !== null) markSurfaced(dedupScope(cwd, payload?.session_id), wrote.map((d) => d.id));
+      emit(answer);
       await countUse('unknown');
       process.exit(0);
     }
@@ -850,9 +938,15 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // flag still checks for its retry, and this hook must not promise a next-edit message that will not come.
     renderOpts.deferredStarted = started && deferredOn;
 
-    if (fresh.length || wrote.length) markSurfaced(dedupScope(cwd, payload?.session_id), [...wrote, ...fresh].map((d) => d.id));
     // Also when the only news is an earlier verdict: every related decision was shown already, and that is no reason to hold it back.
-    if (fresh.length || wrote.length || renderOpts.earlierVerdict) emit(buildRelatedOutput(fresh, renderOpts, wrote, false, verdict, text));
+    if (fresh.length || wrote.length || renderOpts.earlierVerdict) {
+      const related = buildRelatedOutput(fresh, renderOpts, wrote, false, verdict, text);
+      // A null render means this host has no channel for it at this event (Gemini, Cursor and Copilot
+      // CLI on a pre-edit). Marking it surfaced would make the sibling post-edit hook, the only place
+      // they can hear it, skip it as already shown.
+      if (related !== null) markSurfaced(dedupScope(cwd, payload?.session_id), [...wrote, ...fresh].map((d) => d.id));
+      emit(related);
+    }
     // Decisions found. Only a verdict that actually came back says aligned or conflicting; a failed
     // one is unknown, and "not asked" or "did not fit the window" is just related.
     const answer: AgentUse['verdict'] = verdict.kind === 'conflicting' ? 'conflicting' : verdict.kind === 'aligned' ? 'aligned' : verdict.kind === 'no_verdict' ? 'unknown' : 'related';
@@ -862,34 +956,86 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     await countUse(answer);
   } catch {
     // Fail open: swallow everything (gateway error, network, bad config).
+  } finally {
+    closeOpenClient();
   }
   process.exit(0);
 }
 
+const MOCK_COMMON_GIT_DIR = '\0mock-git-repo';
+
+interface AdvisoryRepoBoundary {
+  /** Resolved shared git directory (null only under unit tests that mock git without execFile). */
+  commonDir: string | null;
+  /** When cwd is outside any git repo but the target file sits inside one, the worktree root to anchor to. */
+  anchorDir?: string;
+}
+
 /**
- * Whether the file an edit writes belongs to the repository the hook runs in. Agents also write scratch
- * notes, plans in a temp folder and files in sibling checkouts while their session sits in a repo, and each
- * of those got this repository's decisions as though it were a change to it. A file under the working
- * folder belongs, with no git call; anywhere else git decides, by the common git folder, so a linked worktree
- * and its main checkout are one repository. Links are followed first, on both sides. A hook that itself runs
- * outside any repo keeps checking against every repo, as it did.
+ * Resolves the git repository an advisory pre-edit check belongs to, or null when the edit should
+ * not run decision retrieval:
+ *   - cwd inside a git repo: target file must resolve (following symlinks and linked worktrees via
+ *     --git-common-dir) to the same repository; an empty file_path stays scoped to cwd's repo.
+ *   - cwd outside any git repo: an empty file_path or a file outside any git repo returns null
+ *     (never falling through to an unscoped search across every repo). If the target file itself
+ *     lies inside a git worktree (for example a user-level hook started from ~/.cursor without
+ *     payload.cwd), returns that repository and its worktree root so the caller can anchor to it.
  */
-async function inThisRepository(filePath: string): Promise<boolean> {
+async function resolveAdvisoryRepo(filePath: string, cachedHere?: string | null): Promise<AdvisoryRepoBoundary | null> {
   const cwd = realPathOf(process.cwd());
+  const here = cachedHere !== undefined ? cachedHere : await commonGitDir(cwd);
+  if (!filePath) {
+    if (!here) return null;
+    return { commonDir: here === MOCK_COMMON_GIT_DIR ? null : here };
+  }
   const file = realPathOf(path.resolve(process.cwd(), filePath));
-  const rel = path.relative(cwd, file);
-  if (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) return true;
-  const here = await commonGitDir(cwd);
-  if (!here) return true;
-  let dir = path.dirname(file);
+  const dir = existingDirOf(file);
+  if (here) {
+    if (dir === cwd) return { commonDir: here === MOCK_COMMON_GIT_DIR ? null : here };
+    const target = await commonGitDir(dir);
+    return target === here ? { commonDir: here === MOCK_COMMON_GIT_DIR ? null : here } : null;
+  }
+  if (dir === cwd) return null;
+  const target = await commonGitDir(dir);
+  if (!target) return null;
+  if (target === MOCK_COMMON_GIT_DIR) return { commonDir: null };
+  const anchorDir = await gitTopLevel(dir);
+  return anchorDir ? { commonDir: target, anchorDir } : null;
+}
+
+/** Nearest existing ancestor directory of a resolved file path. */
+function existingDirOf(filePath: string): string {
+  let dir = path.dirname(filePath);
   while (!existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
-  return (await commonGitDir(dir)) === here;
+  return dir;
+}
+
+/** Returns node:child_process.execFile, or null under unit tests that partially mock node:child_process. */
+function availableExecFile(): typeof execFile | null {
+  try {
+    return typeof execFile === 'function' ? execFile : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The git folder every worktree of the repository at `cwd` shares. Git may print it relative to `cwd`. */
 async function commonGitDir(cwd: string): Promise<string | null> {
-  const out = await gitOutput(['rev-parse', '--git-common-dir'], { cwd });
-  return out ? realPathOf(path.resolve(cwd, out)) : null;
+  if (availableExecFile()) {
+    const res = await runGitIn(cwd, ['rev-parse', '--git-common-dir']);
+    const out = res.code === 0 ? res.stdout.trim() : '';
+    return out ? realPathOf(path.resolve(cwd, out)) : null;
+  }
+  // Reachable only under unit tests that partially mock `node:child_process` without `execFile`.
+  return (await isGitRepo({ cwd })) ? MOCK_COMMON_GIT_DIR : null;
+}
+
+/** The enclosing git worktree top-level directory, or null for a bare repo or non-repo directory. */
+async function gitTopLevel(cwd: string): Promise<string | null> {
+  if (!availableExecFile()) return null;
+  const res = await runGitIn(cwd, ['rev-parse', '--show-toplevel']);
+  const out = res.code === 0 ? res.stdout.trim() : '';
+  return out ? realPathOf(out) : null;
 }
 
 const GIT_IGNORE_TIMEOUT_MS = 2000;
@@ -898,6 +1044,7 @@ const GIT_REPO_ENV_KEYS = new Set([
   'GIT_WORK_TREE',
   'GIT_COMMON_DIR',
   'GIT_INDEX_FILE',
+  'GIT_PREFIX',
   'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
   'GIT_CEILING_DIRECTORIES',
@@ -1401,13 +1548,40 @@ function reviewByNote(d: RelatedDecision, now: number): string {
   return day && ms !== null && now >= ms + 86_400_000 ? ` (review-by date ${day} has passed)` : '';
 }
 
+// One definition of a weak local match, shared by the bullet tag and the closing-line gate so
+// the forced one-line user report is omitted if and only if every bullet says "(weak match)".
+// similarity 0 is no score at all: a row added because it replaces a retrieved rule, not a match (#768 review).
+function isWeakLocalMatch(d: RelatedDecision, localScores: boolean): boolean {
+  return localScores && d.found_by !== 'affects' && d.similarity !== 0 && isWeak(d.similarity);
+}
+
 // Why a row is in the list, when that changes how much it should weigh. A file its `affects:` globs cover is a fact;
 // a local score under the weak-match line `align ask` already uses is a guess the agent should weigh lightly (shared
 // words like "token" land here). A team graph's scores are on another scale, so only local ones are labelled.
 function matchNote(d: RelatedDecision, localScores: boolean): string {
   if (d.found_by === 'affects') return ' (its affects: covers this file)';
-  // similarity 0 is no score at all: a row added because it replaces a retrieved rule, not a match (#768 review).
-  return localScores && d.similarity !== 0 && isWeak(d.similarity) ? ' (weak match)' : '';
+  return isWeakLocalMatch(d, localScores) ? ' (weak match)' : '';
+}
+
+// True when every surfaced hit is a local "(weak match)" guess with no stronger signal (git blame
+// writer, affects: rule, non-weak score, verdict, or retrieval/blame failure). Keeps the bullets
+// and check guidance for the agent without forcing user-facing chatter over shared-word guesses.
+function isWeakOnlyAdvisory(
+  decisions: RelatedDecision[],
+  opts: AdvisoryRenderOpts,
+  wrote: RelatedDecision[],
+  retrievalFailed: boolean,
+  verdict: VerdictOutcome,
+): boolean {
+  const localScores = opts.localScores ?? false;
+  return (
+    wrote.length === 0 &&
+    verdict.kind === 'not_requested' &&
+    !retrievalFailed &&
+    !opts.couldNotAttribute &&
+    decisions.length > 0 &&
+    decisions.every((d) => isWeakLocalMatch(d, localScores))
+  );
 }
 
 // A title reaches the agent too, so it gets the excerpt's redaction and control stripping.
@@ -1479,9 +1653,12 @@ export function buildRelatedOutput(
     ...(opts.couldNotAttribute ? [blameNote(opts.couldNotAttribute)] : []),
     ...(opts.staleGraph ? [opts.staleGraph] : []),
     ...(opts.earlierVerdict ? [opts.earlierVerdict] : []),
-    // The model is the only reader of this text; without this line the user cannot tell the hook ran. Not when the
-    // only news is an earlier verdict: nothing was checked against anything this time.
-    ...(opts.earlierVerdict && !writerBlock.length && !related.length && !retrievalFailed && verdict.kind === 'not_requested'
+    // The model is the only reader of this text; without this line the user cannot tell the hook ran. Two cases skip it:
+    // - the only news is an earlier verdict: nothing was checked against anything this time.
+    // - every surfaced hit is a local weak match with no stronger signal (an earlier verdict is one), so the agent
+    //   still checks them quietly instead of interrupting the user over shared-word guesses.
+    ...((opts.earlierVerdict && !writerBlock.length && !related.length && !retrievalFailed && verdict.kind === 'not_requested')
+      || (!opts.earlierVerdict && isWeakOnlyAdvisory(decisions, opts, wrote, retrievalFailed, verdict))
       ? []
       : ['Tell the user in one line which of these you checked against and whether this change agrees with it.']),
   ].join('\n');
@@ -1527,10 +1704,19 @@ interface ChangeIdentity {
 
 function changeIdentityOf(payload: HookPayload | null): ChangeIdentity {
   const input = payload?.tool_input;
+  // Multi-file and MultiEdit batches carry per-edit paths/old_string/content inside edits[], so include
+  // them in oldString to keep distinct batches from colliding on the same deferred verdict hash.
+  const oldString = typeof input?.old_string === 'string'
+    ? input.old_string
+    : Array.isArray(input?.edits)
+      ? input.edits
+          .map((e) => `${e?.file_path ?? ''}\u001f${e?.content !== undefined ? 'w' : 'e'}\u001f${e?.old_string ?? ''}\u001f${(e?.new_string ?? e?.content ?? '').length}`)
+          .join('\u001e')
+      : '';
   return {
     toolName: payload?.tool_name ?? '',
     filePath: input?.file_path ?? '',
-    oldString: typeof input?.old_string === 'string' ? input.old_string : '',
+    oldString,
     text: proposedChangeText(input),
   };
 }

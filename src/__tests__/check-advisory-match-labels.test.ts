@@ -65,3 +65,73 @@ describe('an ADR found by its affects: globs, as listed', () => {
     expect(out).not.toContain('---');
   });
 });
+
+describe('one-line user report footer on weak-only local advisories', () => {
+  const ONE_LINE = 'Tell the user in one line which of these you checked against and whether this change agrees with it.';
+  const UNADJUDICATED = 'These are related by content search and have NOT been adjudicated. Check whether any of them opposes this change before continuing.';
+  const weakA = { id: 'w-a', title: 'Share links expire', similarity: 0.33, ...dated };
+  const weakB = { id: 'w-b', title: 'Rotate signing tokens', similarity: 0.449, ...dated };
+  const strongBoundary = { id: 's-b', title: 'Session rule', similarity: 0.45, ...dated };
+  const strong = { id: 's-1', title: 'Keep auth stateless', similarity: 0.72, ...dated };
+
+  it('omits the forced one-line user report when every surfaced hit is a local weak match, while keeping bullets and check guidance', () => {
+    for (const hits of [[weakA], [weakA, weakB]]) {
+      const out = ctx(buildRelatedOutput(hits, local));
+      expect(out).toContain('(weak match)');
+      expect(out).toContain(UNADJUDICATED);
+      expect(out).not.toContain(ONE_LINE);
+    }
+
+    const textOut = buildRelatedOutput([weakA], { pre: true, format: 'text', blockOnCritical: false, now: NOW, localScores: true, staleGraph: 'Align graph is 50 commits behind.' }) as string;
+    expect(textOut).toContain('(weak match)');
+    expect(textOut).toContain(UNADJUDICATED);
+    expect(textOut).toContain('Align graph is 50 commits behind.');
+    expect(textOut).not.toContain(ONE_LINE);
+  });
+
+  it('keeps the one-line user report when any local hit is at or above the weak threshold', () => {
+    expect(ctx(buildRelatedOutput([strongBoundary, weakA, weakB], local))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([strong, weakA], local))).toContain(ONE_LINE);
+  });
+
+  it('keeps the one-line user report for affects: governing docs and similarity-0 replacement rows', () => {
+    const affectsZero = { id: 'af-0', title: 'ADR 0003', similarity: 0, found_by: 'affects', ...dated };
+    const affectsWeak = { id: 'af-w', title: 'ADR 0004', similarity: 0.33, found_by: 'affects', ...dated };
+    const replacer = { id: 'rep-0', title: 'Newer rule replaces REST rule', similarity: 0, ...dated };
+
+    expect(ctx(buildRelatedOutput([affectsZero], local))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([affectsWeak, weakA], local))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([replacer], local))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([weakA, replacer], local))).toContain(ONE_LINE);
+  });
+
+  it('keeps the one-line user report when a git blame writer is present beside weak content hits', () => {
+    const writer = { id: 'blame-1', title: 'fix: clamp error statusCode', summary: 'Keep status codes in 400..599.' };
+    expect(ctx(buildRelatedOutput([weakA], local, [writer]))).toContain(ONE_LINE);
+  });
+
+  it('keeps the one-line user report for hosted/team graph scores even when numeric similarity is below the local threshold', () => {
+    expect(ctx(buildRelatedOutput([weakA], { ...cloud, localScores: false }))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([weakA], cloud))).toContain(ONE_LINE);
+  });
+
+  it('keeps the one-line user report when a verdict, retrieval failure, or blame failure is present beside weak hits', () => {
+    expect(ctx(buildRelatedOutput([weakA], local, [], false, { kind: 'timeout' }))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([weakA], local, [], false, { kind: 'no_verdict' }))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([weakA], local, [], false, { kind: 'aligned', checked: 1 }))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([weakA], local, [], false, {
+      kind: 'conflicting',
+      conflicts: [{ decision_id: 'w-a', title: 'Share links expire', severity: 'warning', reason: 'TTL changed' }],
+    }))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([weakA], local, [], true))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([weakA], { ...local, couldNotAttribute: 'timed out' }))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([weakA], { ...local, couldNotAttribute: 'git failed' }))).toContain(ONE_LINE);
+  });
+
+  it('keeps the one-line user report when any decision has undefined similarity or when decisions is empty', () => {
+    const unscored = { id: 'u-1', title: 'Unscored rule', ...dated };
+    expect(ctx(buildRelatedOutput([unscored], local))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([weakA, unscored], local))).toContain(ONE_LINE);
+    expect(ctx(buildRelatedOutput([], local))).toContain(ONE_LINE);
+  });
+});

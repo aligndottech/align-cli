@@ -572,6 +572,11 @@ export function migrate(db: DatabaseSync): void {
   }
   // Additive, idempotent: strip leaked port segments from pre-#700 git/docs rows (see local-db-port-repo.ts).
   repairPortPrefixedRepos(db);
+  // Additive: indexed repo lookup for edit-hook repo-boundary checks. Checked via sqlite_master first so
+  // read-only opens take no write lock once the index exists.
+  if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_decisions_repo'`).get()) {
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_decisions_repo ON decisions(repo)`);
+  }
   if (version < SCHEMA_VERSION) {
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }

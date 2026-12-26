@@ -49,6 +49,7 @@ import {
   STORY_GATE,
   TOPIC_TIMELINE_TOOL,
 } from '../lib/mcp-timeline-tools.js';
+import { boundMcpResult } from '../lib/mcp-payload-cap.js';
 
 // Server-level instructions: surfaced to the agent so it reaches for Align
 // proactively - without the user prompting - the moment this MCP server is connected.
@@ -146,11 +147,26 @@ export function instructionsFor(env: EnvironmentConfig): string {
 }
 
 /**
- * Tool schemas with the retrieval tools' descriptions marked with the graph they search.
+ * Tools omitted from tools/list in the mode that cannot run them.
  *
- * Only the two that READ the graph are rewritten. A client picks a tool by its description, and
- * capture/check tools are unambiguous - editing them would be churn that makes a future diff
- * harder to read for no gain in disambiguation.
+ * - Local-only tools omitted in cloud mode: align_mark, align_share, align_share_status.
+ * - Cloud-only tools omitted in local-embedded mode: align_get_decision_timeline (its local
+ *   client has no getDecisionTimeline implementation, so the Proxy stub always throws).
+ *
+ * dispatchTool still routes every tool in TOOL_SCHEMAS so a direct tools/call on a hidden
+ * tool returns the mode's honest error rather than "Unknown tool".
+ */
+const LOCAL_ONLY_HIDDEN_IN_CLOUD = new Set<string>([MARK_TOOL, SHARE_TOOL, SHARE_STATUS_TOOL]);
+const CLOUD_ONLY_TOOLS = new Set<string>([DECISION_TIMELINE_TOOL]);
+const TOPIC_TIMELINE_DISAMBIGUATION = ` Not to be confused with ${DECISION_TIMELINE_TOOL}, which is the change history of ONE decision.`;
+
+/**
+ * Tool schemas filtered to the tools supported in `env.mode`, with retrieval descriptions
+ * marked with the graph they search.
+ *
+ * Only the two that READ the graph get the graph-identity suffix. A client picks a tool by its
+ * description, and capture/check tools are unambiguous - editing them would be churn that makes
+ * a future diff harder to read for no gain in disambiguation.
  */
 export function toolSchemasFor(env: EnvironmentConfig): typeof TOOL_SCHEMAS {
   const local = env.mode === 'local-embedded';
@@ -166,26 +182,16 @@ export function toolSchemasFor(env: EnvironmentConfig): typeof TOOL_SCHEMAS {
       'results cover the same topic, prefer the one with the most recent decided_at or ' +
       'created_at. That is a heuristic, not a verified status.'
     : ` Searches the hosted Align graph at ${env.gatewayUrl}.`;
-  /**
-   * The two tools local mode cannot serve say so.
-   *
-   * They stay REGISTERED - deregistering per mode is a larger change and the Proxy stub is
-   * honest when reached. What was missing is any way for an agent reading descriptions to know
-   * before it calls. The rationale tool is deliberately NOT marked: it works locally, because
-   * the local client implements getDecision, so a blanket warning over all three would be
-   * false about one of them.
-   */
-  const cloudOnly = local
-    ? ' NOT AVAILABLE IN LOCAL MODE: this local graph has no implementation for it, so the call will fail. Use align_ask to search the local graph instead, or a cloud environment for this tool.'
-    : '';
-  // LM: align_mark writes to the local graph; a hosted server has nothing to write to, so it is not offered.
-  return TOOL_SCHEMAS.filter((tool) => local || (tool.name !== MARK_TOOL && tool.name !== SHARE_TOOL && tool.name !== SHARE_STATUS_TOOL)).map(tool => {
+  return TOOL_SCHEMAS.filter((tool) =>
+    local ? !CLOUD_ONLY_TOOLS.has(tool.name) : !LOCAL_ONLY_HIDDEN_IN_CLOUD.has(tool.name),
+  ).map((tool) => {
     if (tool.name === 'align_ask' || tool.name === 'align_search') {
       return { ...tool, description: tool.description + suffix };
     }
-    // The topic timeline is served locally now; only the change history is not.
-    if (cloudOnly && tool.name === DECISION_TIMELINE_TOOL) {
-      return { ...tool, description: tool.description + cloudOnly };
+    // In local mode align_get_decision_timeline is omitted from tools/list, so drop the
+    // cross-reference to it from align_get_topic_timeline's description.
+    if (local && tool.name === TOPIC_TIMELINE_TOOL) {
+      return { ...tool, description: tool.description.replace(TOPIC_TIMELINE_DISAMBIGUATION, '') };
     }
     return tool;
   });
@@ -267,6 +273,19 @@ export async function dispatchTool(
     ? createAsOfGuard(createdBefore, (id) => client.getDecision(id))
     : undefined;
 
+  const rawResult = await dispatchToolRaw(name, args, client, env, createdBefore, asOf, toolCtx);
+  return boundMcpResult(name, rawResult);
+}
+
+async function dispatchToolRaw(
+  name: string,
+  args: Record<string, unknown> | undefined,
+  client: ReturnType<typeof createGatewayClient>,
+  env: EnvironmentConfig,
+  createdBefore: string | undefined,
+  asOf: ReturnType<typeof createAsOfGuard> | undefined,
+  toolCtx?: MarkToolContext & Pick<ShareToolContext, 'share'> & BacklogToolContext,
+): Promise<unknown> {
   switch (name) {
     // ONE arm for both names. align_search is the alias of align_ask: they were two
     // entries for the same gateway call with two dispatch arms that had already drifted
@@ -648,7 +667,7 @@ export const TOOL_SCHEMAS = [
     // gate phrase is shared with the per-result message via STORY_GATE so the two surfaces
     // cannot drift.
     description:
-      `Everything the team ever decided about a TOPIC, in time order, across every connected tool. Use for "what is the story on X", "how did we end up here", or onboarding onto an unfamiliar area. Includes superseded and archived decisions, because the retired past is what explains why the current answer is current. Not to be confused with ${DECISION_TIMELINE_TOOL}, which is the change history of ONE decision. Answer compactly by default: the current standard first in one sentence, the contested line when decisions disagree, up to three pivotal dated steps, a one-line chain summary, and the sharpest open question the chain leaves open - then offer the rest. Only when the user ${STORY_GATE} or asks the follow-up, render the full timeline: walk the supersession chain oldest first - which decision replaced which, active vs superseded - with each step's why from ${DECISION_RATIONALE_TOOL}, keep each decision's source_url inline with that decision rather than in a trailing sources list, put the status beside the title, and close with the still-open risks, each naming which decision it came from. When the payload carries \`still_open\`, those are the decisions' own stated open questions - close on them.`,
+      `Everything the team ever decided about a TOPIC, in time order, across every connected tool. Use for "what is the story on X", "how did we end up here", or onboarding onto an unfamiliar area. Includes superseded and archived decisions, because the retired past is what explains why the current answer is current.${TOPIC_TIMELINE_DISAMBIGUATION} Answer compactly by default: the current standard first in one sentence, the contested line when decisions disagree, up to three pivotal dated steps, a one-line chain summary, and the sharpest open question the chain leaves open - then offer the rest. Only when the user ${STORY_GATE} or asks the follow-up, render the full timeline: walk the supersession chain oldest first - which decision replaced which, active vs superseded - with each step's why from ${DECISION_RATIONALE_TOOL}, keep each decision's source_url inline with that decision rather than in a trailing sources list, put the status beside the title, and close with the still-open risks, each naming which decision it came from. When the payload carries \`still_open\`, those are the decisions' own stated open questions - close on them.`,
     inputSchema: {
       type: 'object',
       properties: {
