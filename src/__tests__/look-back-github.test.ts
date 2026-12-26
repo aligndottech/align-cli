@@ -117,9 +117,9 @@ describe('reading one pull request', () => {
       if (path === '/repos/acme/shop/git/ref/heads/feature/rules') return { ref: 'refs/heads/feature/rules' };
       return new Response('{}', { status: 404 });
     });
-    expect(await reader.fileIn('feature/rules/docs/adr/7.md')).toEqual({ path: 'docs/adr/7.md', sure: true });
-    expect(await reader.fileIn('main/docs/adr/7.md')).toEqual({ path: 'docs/adr/7.md', sure: true });
-    expect(await reader.fileIn('gone/docs/adr/7.md')).toEqual({ path: 'docs/adr/7.md', sure: false });
+    expect(await reader.fileIn('feature/rules/docs/adr/7.md')).toBe('docs/adr/7.md');
+    expect(await reader.fileIn('main/docs/adr/7.md')).toBe('docs/adr/7.md');
+    expect(await reader.fileIn('gone/docs/adr/7.md')).toBeNull();
     const asked = calls.length;
     await reader.fileIn('feature/rules/docs/adr/8.md');
     expect(calls.length).toBe(asked);

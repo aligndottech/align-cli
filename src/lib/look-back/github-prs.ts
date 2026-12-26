@@ -126,17 +126,17 @@ export function createPrReader(opts: { repo: string; token: string; fetchImpl?: 
     },
 
     /**
-     * Splits `<branch>/<path>` from a file's URL. A branch name can hold slashes, so GitHub is asked which one
-     * exists (git never has both `a` and `a/b`). `sure` is false when none does: the branch is gone, and the
-     * path is what follows its first part, which is only a guess.
+     * The path in `<branch>/<path>` from a file's URL. A branch name can hold slashes, so GitHub is asked which one
+     * exists (git never has both `a` and `a/b`). Null when none does: the branch is gone, and where its name ended
+     * can only be guessed. A wrong guess would date the document by some other file.
      */
-    async fileIn(rest: string): Promise<{ path: string; sure: boolean }> {
+    async fileIn(rest: string): Promise<string | null> {
       const parts = rest.split('/');
       const names = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'));
       const base = await branch();
       const name = names.includes(base) ? base : await names.reduce<Promise<string | undefined>>(
         async (known, n) => (await known) ?? ((await isBranch(n)) ? n : undefined), Promise.resolve(undefined));
-      return { path: rest.slice((name ?? parts[0]!).length + 1), sure: name !== undefined };
+      return name === undefined ? null : rest.slice(name.length + 1);
     },
 
     /** The `limit` most recently merged PRs into the default branch, newest first. */

@@ -105,6 +105,7 @@ export function renderLookBack(result: LookBackResult, opts: { repo: string; run
     `- Only the ${CHOSEN} closest decisions were asked about for each change, so one further off can be missed.`,
     '- Lockfiles, generated, vendored and fixture files were not read. Only the start of a long decision was read.',
     '- A decision with no date in its source is never used. Nor is one section of a repo file (a decision log entry, a rule in a rules file): its own arrival is not known.',
+    '- Nor is a repo document imported from a branch that has since been deleted. Import it again from the default branch to include it.',
     '- A commit or a repo document counts from the first pull request merge listed after it, since its own date only says when it was written. One pushed straight to the branch just before a change can be missed for that change.',
     "- A document marked superseded or deprecated today is left out, even for a change merged while it stood.",
     '',

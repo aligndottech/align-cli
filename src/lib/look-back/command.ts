@@ -100,12 +100,12 @@ async function landedDates(github: PrReader, cited: readonly PastDecision[], prs
     const repoBlob = `doc:https://github.com/${github.repo}/blob/`.toLowerCase();
     if (!key.toLowerCase().startsWith(repoBlob)) continue;
     const file = await github.fileIn(decoded(key.slice(repoBlob.length)));
-    if (!file.path) continue;
-    const first = await github.firstCommitOf(file.path);
+    if (!file) continue;
+    const first = await github.firstCommitOf(file);
     if (first) {
       firstOf.set(key, first);
       commits.add(first);
-    } else if (first === null && file.sure) landed.set(key, null); // never on the default branch: a proposal
+    } else if (first === null) landed.set(key, null); // never on the default branch: a proposal
   }
 
   const wanted = new Set([...commits].filter((sha) => !carried.has(sha)));

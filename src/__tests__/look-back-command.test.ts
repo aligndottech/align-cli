@@ -162,9 +162,12 @@ describe('when a commit or a repo document counts', () => {
     expect(against(long)).toEqual([]);
     expect(long).toContain('reached the default branch: 1');
 
+    // Every reading of the path has history here, so a guess at where the branch name ends would date it.
     seed(adr('gone/away'));
-    serve((url) => (url.includes(`&path=${file}`) ? [commit('b', [], '')] : url.includes('&path=') ? [] : undefined), history);
-    expect(readFileSync((await run()).file, 'utf8')).toContain('reached the default branch: 1');
+    serve((url) => (url.includes('&path=') ? [commit('b', [], '')] : undefined), history);
+    const gone = readFileSync((await run()).file, 'utf8');
+    expect(gone).toContain('reached the default branch: 1');
+    expect(gone).toContain('Import it again from the default branch');
   });
 });
 
