@@ -92,7 +92,8 @@ describe('align check --tool-call', { timeout: 60_000 }, () => {
     closers.push(() => hole.close());
     const r = await hook(`http://127.0.0.1:${(hole.address() as AddressInfo).port}`);
     expect(r.out).toContain('not checked');
-    await expect.poll(() => held).toBeGreaterThan(700);
+    // The second starts before the connection does, so a slow machine sees less of it here. A hook that gave up at once would see none.
+    await expect.poll(() => held).toBeGreaterThan(300);
     // Loose on purpose: a late timer on a loaded machine passes, and a wait of many seconds does not.
     expect(held).toBeLessThan(8_000);
     expect(ASK_MS).toBe(1_000);

@@ -13,6 +13,7 @@ import { APPS } from '../lib/tool-calls/apps/index.js';
 import { WINDOWS_SHELL_SOURCE, windowsShell } from '../lib/windows-shell.js';
 
 const WIN = process.platform === 'win32';
+const REAL_ROOT = process.env['SystemRoot'];
 /** The copy the plugin files carry, with the same stand-in for Windows' answer. */
 const inPlugin = (realpath: (p: string) => string): string =>
   (new Function('realpathSync', `${WINDOWS_SHELL_SOURCE}\nreturn windowsShell();`) as (r: unknown) => string)({ native: realpath });
@@ -30,7 +31,8 @@ describe.each([['in align', windowsShell], ['in a plugin file', inPlugin]])('the
   });
   it('is not chosen by the environment, which a project can set', () => {
     const before = shell(realpathSync.native);
-    for (const name of ['SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'COMSPEC']) vi.stubEnv(name, 'C:\\repo\\evil');
+    // One spelling each: on Windows the others are the same variable, and it could not be put back.
+    for (const name of ['SystemRoot', 'windir', 'ComSpec']) vi.stubEnv(name, 'C:\\repo\\evil');
     expect(shell(realpathSync.native)).toBe(before);
   });
 });
@@ -73,7 +75,7 @@ describe.skipIf(!WIN)('on Windows, in a project that holds its own cmd.exe and a
     return { bin, repo };
   }
   it('asks Windows, and gets the folder it runs from', () => {
-    expect(realpathSync.native(SYSTEM32).toLowerCase()).toBe(path.join(process.env['SystemRoot']!, 'System32').toLowerCase());
+    expect(realpathSync.native(SYSTEM32).toLowerCase()).toBe(path.join(REAL_ROOT!, 'System32').toLowerCase());
   });
   it('CONTROL: a bare cmd runs the planted one', async () => {
     const { repo } = project();
