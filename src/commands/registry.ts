@@ -37,6 +37,7 @@ import { registerSyncCommand } from './sync.js';
 import { registerMarkCommand } from './mark.js';
 import { registerRuleCommand } from './rule.js';
 import { registerDemoCommand } from './demo.js';
+import { registerLookBackCommand } from './look-back.js';
 
 /**
  * The one list of top-level commands. `align --help` shows the `visible` ones and
@@ -67,6 +68,7 @@ export const COMMAND_REGISTRY: readonly CommandEntry[] = [
   // Environment targeting
   { names: ['env'], visible: false, summary: 'Set or show the default environment', register: registerEnvCommand },
   { names: ['demo'], visible: false, summary: 'Watch the edit hook catch a decision in a throwaway repo', register: registerDemoCommand },
+  { names: ['look-back'], visible: false, summary: 'Which past pull requests may go against decisions of their day', register: registerLookBackCommand },
   { names: ['telemetry'], visible: false, summary: 'Usage telemetry on, off, status', register: registerTelemetryCommand },
 
   // Auth + onboarding

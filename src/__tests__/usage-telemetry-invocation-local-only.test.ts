@@ -140,6 +140,13 @@ describe('recordInvocationUsage - genuinely local-only user, bare command', () =
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('`align look-back` sends nothing to Align; a sibling command still sends', async () => {
+    await recordInvocationUsage(undefined, 'look-back');
+    expect(mockFetch).not.toHaveBeenCalled();
+    await recordInvocationUsage(undefined, 'sync');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
   it('bare `align` on a set-up local install sends one anonymous ping naming the command', async () => {
     await recordInvocationUsage(undefined, 'align');
 

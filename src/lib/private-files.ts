@@ -84,6 +84,16 @@ export function writePrivateFile(file: string, data: string | Uint8Array): void 
   narrow(file, {});
 }
 
+/** A new 0600 file, or false when something is already there. The check and the create are one step, so two runs cannot both win. */
+export function createPrivateFile(file: string, data: string): boolean {
+  try {
+    fs.writeFileSync(file, data, { mode: 0o600, flag: 'wx' });
+    return true;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'EEXIST') return false;
+    throw err;
+  }
+}
 
 /**
  * The folder align manages for its config and the local graph (env-paths, `suffix: ''`, the same call `conf`
