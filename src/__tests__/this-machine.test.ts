@@ -18,12 +18,14 @@ describe('this machine', () => {
 
 describe('a proxy would carry even a loopback request away', () => {
   const URL_ = 'http://localhost:11434';
+  /** Lower case: Windows has one variable under both spellings, so which one is named there is not ours to pick. */
+  const why = (url: string) => whyNotThisMachine(url)?.toLowerCase();
 
   it.each([['HTTP_PROXY'], ['http_proxy'], ['ALL_PROXY']])('%s counts once this process reads it', (name) => {
     vi.stubEnv(name, 'http://proxy.example.com:3128');
     expect(whyNotThisMachine(URL_)).toBeNull();
     vi.stubEnv('NODE_USE_ENV_PROXY', '1');
-    expect(whyNotThisMachine(URL_)).toContain(name);
+    expect(why(URL_)).toContain(name.toLowerCase());
   });
 
   it('does not count when NO_PROXY names the host, or the proxy is for the other scheme', () => {
@@ -31,7 +33,7 @@ describe('a proxy would carry even a loopback request away', () => {
     vi.stubEnv('HTTP_PROXY', 'http://proxy.example.com:3128');
     vi.stubEnv('NO_PROXY', 'example.com, localhost');
     expect(whyNotThisMachine(URL_)).toBeNull();
-    expect(whyNotThisMachine('http://127.0.0.1:11434')).toContain('HTTP_PROXY');
+    expect(why('http://127.0.0.1:11434')).toContain('http_proxy');
     vi.stubEnv('NO_PROXY', '::1');
     expect(whyNotThisMachine('http://[::1]:11434')).toBeNull();
     expect(whyNotThisMachine('https://127.0.0.1:1')).toBeNull();
@@ -43,12 +45,12 @@ describe('a proxy would carry even a loopback request away', () => {
     vi.stubEnv('NO_PROXY', 'localhost');
     // On Windows the two names are one variable, so there is nothing to disagree.
     vi.stubEnv('no_proxy', 'example.com');
-    expect(whyNotThisMachine(URL_)).toContain('HTTP_PROXY');
+    expect(why(URL_)).toContain('http_proxy');
   });
 
   it('is read from NODE_OPTIONS too', () => {
     vi.stubEnv('HTTP_PROXY', 'http://proxy.example.com:3128');
     vi.stubEnv('NODE_OPTIONS', '--use-env-proxy');
-    expect(whyNotThisMachine(URL_)).toContain('HTTP_PROXY');
+    expect(why(URL_)).toContain('http_proxy');
   });
 });
