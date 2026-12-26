@@ -2,6 +2,7 @@ import { appendChatTrace, traceFilePath } from './llm-trace.js';
 import { charsForTokens, estimateTokens } from './token-estimate.js';
 import { type EvidenceDecision, renderEvidence } from './ask-evidence.js';
 import { configuredOllamaHost, ollamaBaseUrl } from './ollama-host.js';
+import { whyNotThisMachine } from './this-machine.js';
 import {
   LLM_PROVIDER_IDS,
   type LlmProviderId,
@@ -25,6 +26,8 @@ export interface CallChatOptions {
    * way every run).
    */
   temperature?: number;
+  /** Ask only Ollama on this machine (loopback, no redirect, no cloud model): no hosted provider, even if one is configured, and no fallback. */
+  only?: 'ollama';
 }
 
 /**
@@ -225,8 +228,18 @@ export function buildUserPrompt(
 //   failed      - the chosen provider DID respond and the response is unusable
 //                 (or a non-availability status like 429/5xx); the chain must STOP,
 //                 or a weaker model silently answers in the chosen one's place
+/** Tokens the provider says the call used. Absent when it does not say. */
+export interface TokenUsage {
+  input: number;
+  output: number;
+}
+
+/** Both counts, or nothing: half a report would price the other half at zero. */
+const usageFrom = (input: unknown, output: unknown): TokenUsage | undefined =>
+  typeof input === 'number' && typeof output === 'number' ? { input, output } : undefined;
+
 type AdapterOutcome =
-  | { kind: 'answer'; text: string }
+  | { kind: 'answer'; text: string; usage?: TokenUsage }
   | { kind: 'unavailable'; detail: string; unrecognisedModels?: string[] }
   | { kind: 'failed'; model: string; detail: string };
 
@@ -391,6 +404,7 @@ async function parseAdapterResponse<T>(
   res: Response,
   model: string,
   extract: (data: T) => string | undefined,
+  usageOf: (data: T) => TokenUsage | undefined = () => undefined,
 ): Promise<AdapterOutcome> {
   let data: T;
   try {
@@ -399,7 +413,9 @@ async function parseAdapterResponse<T>(
     return { kind: 'failed', model, detail: 'malformed response body' };
   }
   const text = stripReasoningBlock(extract(data)?.trim() ?? '');
-  return text ? { kind: 'answer', text } : { kind: 'failed', model, detail: 'empty response' };
+  if (!text) return { kind: 'failed', model, detail: 'empty response' };
+  const usage = usageOf(data);
+  return { kind: 'answer', text, ...(usage ? { usage } : {}) };
 }
 
 // OpenAI-compatible Chat Completions API (OpenAI, Groq, Mistral, xAI/Grok, and any
@@ -440,8 +456,8 @@ async function tryOpenAiCompatible(
     return classifyThrownFetch(err, model, limitMs);
   }
   if (!res.ok) return classifyHttpFailure(res, model);
-  return parseAdapterResponse<{ choices?: Array<{ message?: { content?: string } }> }>(
-    res, model, d => d.choices?.[0]?.message?.content);
+  return parseAdapterResponse<{ choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } }>(
+    res, model, d => d.choices?.[0]?.message?.content, d => usageFrom(d.usage?.prompt_tokens, d.usage?.completion_tokens));
 }
 
 async function tryAnthropic(
@@ -482,8 +498,8 @@ async function tryAnthropic(
   // First block with text, not content[0]: a thinking or tool-use block can lead, and
   // reading index 0 blindly calls a correct answer an empty response - which now STOPS
   // the chain rather than merely falling through it.
-  return parseAdapterResponse<{ content?: Array<{ text?: string }> }>(
-    res, model, d => d.content?.find(b => b.text?.trim())?.text);
+  return parseAdapterResponse<{ content?: Array<{ text?: string }>; usage?: { input_tokens?: number; output_tokens?: number } }>(
+    res, model, d => d.content?.find(b => b.text?.trim())?.text, d => usageFrom(d.usage?.input_tokens, d.usage?.output_tokens));
 }
 
 async function tryGemini(
@@ -518,8 +534,13 @@ async function tryGemini(
   }
   if (!res.ok) return classifyHttpFailure(res, geminiModel);
   // First part with text, for the same reason as Anthropic's blocks above.
-  return parseAdapterResponse<{ candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }>(
-    res, geminiModel, d => d.candidates?.[0]?.content?.parts?.find(p => p.text?.trim())?.text);
+  return parseAdapterResponse<{
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
+  }>(res, geminiModel, d => d.candidates?.[0]?.content?.parts?.find(p => p.text?.trim())?.text,
+    // Thinking is billed as output and reported apart from the answer.
+    d => usageFrom(d.usageMetadata?.promptTokenCount,
+      d.usageMetadata?.candidatesTokenCount === undefined ? undefined : d.usageMetadata.candidatesTokenCount + (d.usageMetadata.thoughtsTokenCount ?? 0)));
 }
 
 /**
@@ -658,7 +679,7 @@ export type LlmFailure =
   | { kind: 'providers_unavailable'; tried: Array<{ provider: string; detail: string }> };
 
 export type ChatResult =
-  | { ok: true; text: string }
+  | { ok: true; text: string; usage?: TokenUsage }
   | { ok: false; failure: LlmFailure };
 
 /**
@@ -746,7 +767,7 @@ export const OLLAMA_CONTEXT_FLOOR = 4_096;
  * assumption about /api/show's response shape gives a 4xx, the floor silently applies, and
  * nothing else in the output would say so.
  */
-export async function resolveOllamaWindow(host: string, model: string): Promise<ResolvedWindow> {
+export async function resolveOllamaWindow(host: string, model: string, transport: Transport = {}): Promise<ResolvedWindow> {
   const floor = (reason: string): ResolvedWindow => {
     console.error(
       `align: could not resolve ${model}'s context window (${reason}). Using the floor of ` +
@@ -762,6 +783,7 @@ export async function resolveOllamaWindow(host: string, model: string): Promise<
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model }),
+      ...transport,
       // Discovery, not generation - the same 2s budget as the /api/tags probe.
       signal: AbortSignal.timeout(2000),
     });
@@ -804,16 +826,25 @@ function ollamaHost(): string {
   return ollamaBaseUrl();
 }
 
+/** How a local-only call is sent: a redirect is an error, because following one would hand the prompt to another host. */
+type Transport = { redirect?: 'error' };
+const STAYS_HERE: Transport = { redirect: 'error' };
+
+/** Ollama answers a cloud model from its own servers. Its listing says so, whatever the model was renamed to. */
+interface OllamaModelRow { name: string; remote_host?: string; remote_model?: string }
+const runsElsewhere = (m: OllamaModelRow): boolean => Boolean(m.remote_host || m.remote_model) || /[:-]cloud$/i.test(m.name);
+
 /**
  * The /api/tags probe is discovery, not a model answering: every way it can fail (not
  * running, no models, nothing recognised) means "no usable model here".
  */
-async function discoverOllamaModel(host: string): Promise<{ ok: true; model: string } | { ok: false; outcome: AdapterOutcome }> {
+async function discoverOllamaModel(host: string, onlyHere = false): Promise<{ ok: true; model: string } | { ok: false; outcome: AdapterOutcome }> {
+  const transport = onlyHere ? STAYS_HERE : {};
   try {
-    const tagsRes = await fetch(`${host}/api/tags`, { signal: AbortSignal.timeout(2000) });
+    const tagsRes = await fetch(`${host}/api/tags`, { ...transport, signal: AbortSignal.timeout(2000) });
     if (!tagsRes.ok) return { ok: false, outcome: { kind: 'unavailable', detail: 'tags probe failed' } };
-    const tags = await tagsRes.json() as { models?: Array<{ name: string }> };
-    const models = (tags.models ?? []).map(m => m.name);
+    const tags = await tagsRes.json() as { models?: OllamaModelRow[] };
+    const models = (tags.models ?? []).filter(m => !(onlyHere && runsElsewhere(m))).map(m => m.name);
     // ALIGN_OLLAMA_MODEL wins, then the model saved by `align ai --provider ollama --model`
     // (same rule as every hosted provider, via modelFor), then the auto-pick.
     const named = process.env['ALIGN_OLLAMA_MODEL'] || undefined;
@@ -846,6 +877,10 @@ async function discoverOllamaModel(host: string): Promise<{ ok: true; model: str
           : { kind: 'unavailable', detail: choice.reason },
       };
     }
+    // A model named by the user is taken on trust elsewhere. Here it must be one Ollama lists as its own.
+    if (onlyHere && !models.some(m => m === choice.model || m === `${choice.model}:latest`)) {
+      return { ok: false, outcome: { kind: 'failed', model: choice.model, detail: 'Ollama does not list this as a model that runs on this machine' } };
+    }
     return { ok: true, model: choice.model };
   } catch (err) {
     return { ok: false, outcome: { kind: 'unavailable', detail: String(err) } };
@@ -867,19 +902,24 @@ async function tryOllama(
   user: string | ((windowTokens: number) => string),
   temperature?: number,
   maxTokens = 256,
+  onlyHere = false,
 ): Promise<AdapterOutcome> {
   // ollamaHost: OLLAMA_HOST='' must not make every probe a relative URL, or a healthy local
   // Ollama is never asked and the user is told to configure a key.
   const host = ollamaHost();
 
-  const discovered = await discoverOllamaModel(host);
+  const away = onlyHere ? whyNotThisMachine(host) : null;
+  if (away) return { kind: 'unavailable', detail: `OLLAMA_HOST cannot be used for a local-only call: ${away}` };
+  const transport = onlyHere ? STAYS_HERE : {};
+
+  const discovered = await discoverOllamaModel(host, onlyHere);
   if (!discovered.ok) return discovered.outcome;
   const model = discovered.model;
 
   // Only the CHOSEN model's window matters, and it is not known until here - this is the
   // "code that knows the window" from the design decision: `user` is resolved with the real
   // window now, never with a guess made before the model was picked.
-  const window = await resolveOllamaWindow(host, model);
+  const window = await resolveOllamaWindow(host, model, transport);
   const userText = typeof user === 'function' ? user(window.tokens) : user;
 
   let res: Response;
@@ -900,6 +940,7 @@ async function tryOllama(
           { role: 'user', content: userText },
         ],
       }),
+      ...transport,
       // Ollama is local by definition, so it uses the same limit as any other local endpoint
       // rather than the 30s guess it carried - which was already an acknowledgement that
       // local is slower, just not by enough.
@@ -915,8 +956,8 @@ async function tryOllama(
     return { kind: 'failed', model, detail: name === 'TimeoutError' || name === 'AbortError' ? 'timed out' : 'unreachable' };
   }
   if (!res.ok) return { kind: 'failed', model, detail: `HTTP ${res.status}` };
-  return parseAdapterResponse<{ message?: { content?: string } }>(
-    res, model, d => d.message?.content);
+  return parseAdapterResponse<{ message?: { content?: string }; prompt_eval_count?: number; eval_count?: number }>(
+    res, model, d => d.message?.content, d => usageFrom(d.prompt_eval_count, d.eval_count));
 }
 
 /** Normalize a base URL into a full Chat Completions endpoint. */
@@ -1207,7 +1248,7 @@ async function runChat(
   // runs on every machine, so counting its absence as a failed attempt would mean "set a
   // key" - the correct advice for someone who has configured nothing - is never shown again.
   const settle = (outcome: AdapterOutcome, provider: string, configured: boolean): ChatResult | undefined => {
-    if (outcome.kind === 'answer') return { ok: true, text: outcome.text };
+    if (outcome.kind === 'answer') return { ok: true, text: outcome.text, ...(outcome.usage ? { usage: outcome.usage } : {}) };
     if (outcome.kind === 'failed') {
       return { ok: false, failure: { kind: 'provider_stopped', provider, model: outcome.model, detail: outcome.detail } };
     }
@@ -1231,6 +1272,14 @@ async function runChat(
   // the front and is otherwise walked exactly like every other slot - same settle, same
   // advance rules - so a preference changes only WHICH provider is asked first, never what a
   // failure means.
+  if (opts?.only === 'ollama') {
+    const settled = settle(await tryOllama(system, user, temperature, maxTokens, true), 'ollama', true);
+    if (settled) return settled;
+    return unrecognised
+      ? { ok: false, failure: { kind: 'unrecognised_local_models', models: unrecognised } }
+      : { ok: false, failure: { kind: 'providers_unavailable', tried } };
+  }
+
   const r = resolution();
   const preferred = r.preferred;
   const creds = credentials(r).filter((c) => c.usable);

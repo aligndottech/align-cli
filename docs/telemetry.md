@@ -66,6 +66,9 @@ The short version, for local-only mode:
   talks to the gateway you have configured (a health check, `whoami`, and one real question). On a
   local-only graph there is no gateway, and the one question may download the on-device
   embedding model once, as any first local question does.
+- **`align look-back` sends Align nothing of any kind** either: no usage count, no install count, no
+  notice. It reads GitHub and asks the model you chose, or with `--local-model` only Ollama on this
+  machine. It may download the on-device embedding model once.
 
 Nothing about your repo, your decisions, your files or you is ever sent.
 `align telemetry status` prints the effective state and why.
