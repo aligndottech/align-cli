@@ -11,9 +11,9 @@
  * verdict keyed on text would let one deny answer an Edit to another file that happens to
  * share a new_string, so the lookup ARGUMENTS are asserted here, not just its return value.
  *
- * Everything stays opt-in behind the flag, because in local mode adjudication is the
- * pipeline's only provider egress (#143 turned that off by default, deliberately): no flag,
- * no store lookup, no spawn, no provider call. That property is pinned here, not described.
+ * The flag is the explicit opt-in. Without it, the retry lookup is never made, and the background check is the
+ * on-by-default one, tested in check-advisory-deferred-default.test.ts (the suite runs with ALIGN_HOOK_DEFERRED=off,
+ * see vitest.config.ts, so the tests here that say "without the flag" are about the flag alone).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
@@ -56,7 +56,7 @@ vi.mock('../lib/advisory-dedup.js', () => ({
 
 const mockBlockableVerdictFor = vi.fn<(...args: unknown[]) => StoredVerdict | null>(() => null);
 const mockAdjudicationExistsFor = vi.fn(() => false);
-const mockMarkAdjudicationPending = vi.fn();
+const mockReserve = vi.fn<(...a: unknown[]) => string | null>(() => 'slot-1');
 const mockRecordVerdict = vi.fn();
 const mockInFlight = vi.fn(() => 0);
 const PAYLOAD_PATH = '/tmp/align-test/adjudicate-abc.json';
@@ -64,7 +64,7 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   ...(await importOriginal<typeof AdvisoryVerdictModule>()),
   blockableVerdictFor: (...a: unknown[]) => mockBlockableVerdictFor(...a),
   adjudicationExistsFor: () => mockAdjudicationExistsFor(),
-  markAdjudicationPending: (...a: unknown[]) => mockMarkAdjudicationPending(...a),
+  reserveAdjudication: (...a: unknown[]) => mockReserve(...a),
   recordVerdict: (...a: unknown[]) => mockRecordVerdict(...a),
   inFlightAdjudications: () => mockInFlight(),
   adjudicationPayloadPath: () => PAYLOAD_PATH,
@@ -72,7 +72,7 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
 
 const mockUnref = vi.fn();
 const mockOn = vi.fn();
-const mockSpawn = vi.fn(() => ({ unref: mockUnref, on: mockOn }));
+const mockSpawn = vi.fn(() => ({ pid: 4242, unref: mockUnref, on: mockOn }));
 vi.mock('node:child_process', () => ({ spawn: (...a: unknown[]) => mockSpawn(...a) }));
 
 const mockWriteFileSync = vi.fn();
@@ -209,7 +209,7 @@ describe('the verdict answers a retry (the DoD path)', () => {
   it('looks the verdict up by change identity AND target file, never by file alone', async () => {
     await runCheck(['--advisory', '--block-on-critical']);
 
-    expect(mockBlockableVerdictFor).toHaveBeenCalledWith(process.cwd(), 'prod', PRE_HASH, 'src/db.ts');
+    expect(mockBlockableVerdictFor).toHaveBeenCalledWith(process.cwd(), expect.stringMatching(/^prod:/), PRE_HASH, 'src/db.ts');
   });
 
   it('the same text in a DIFFERENT file is a different key', async () => {
@@ -300,17 +300,17 @@ describe('spawning the deferred adjudicator', () => {
     // spawn reports failure asynchronously, so the try/catch cannot see it. Without a
     // listener an ENOENT/EMFILE takes the hook down with it.
     expect(mockOn).toHaveBeenCalledWith('error', expect.any(Function));
-    expect(mockMarkAdjudicationPending).toHaveBeenCalledWith(process.cwd(), 'prod', PRE_HASH);
+    expect(mockReserve).toHaveBeenCalledWith(process.cwd(), expect.stringMatching(/^prod:/), PRE_HASH);
     // The payload travels by file, never argv: proposed content can be any size and any shape.
     const written = mockWriteFileSync.mock.calls.map(c => String(c[1])).join('');
     expect(written).toContain(PROPOSED);
   });
 
-  it('never spawns without the flag - in local mode adjudication is the only provider egress', async () => {
+  it('never spawns without the flag when the default check is off - the flag is the explicit opt-in to a provider', async () => {
     await runCheck(['--advisory']);
 
     expect(mockSpawn).not.toHaveBeenCalled();
-    expect(mockMarkAdjudicationPending).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
   });
 
   it('never spawns when a fresh adjudication for this content already exists', async () => {
@@ -333,7 +333,7 @@ describe('spawning the deferred adjudicator', () => {
 
     expect(mockSpawn).not.toHaveBeenCalled();
     // Losing a verdict is the cost; the edit still goes through with its context.
-    expect(mockMarkAdjudicationPending).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
   });
 
   it('spawns while under the cap', async () => {

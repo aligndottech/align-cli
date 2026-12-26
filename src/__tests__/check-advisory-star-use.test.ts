@@ -54,13 +54,13 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   ...(await importOriginal<typeof AdvisoryVerdictModule>()),
   blockableVerdictFor: () => null,
   adjudicationExistsFor: () => false,
-  markAdjudicationPending: vi.fn(),
+  reserveAdjudication: () => 'slot-1',
   recordVerdict: (...a: unknown[]) => mockRecordVerdict(...a),
   inFlightAdjudications: () => 0,
   adjudicationPayloadPath: () => '/tmp/align-test/adjudicate-abc.json',
 }));
 
-const mockSpawn = vi.fn(() => ({ unref: vi.fn(), on: vi.fn() }));
+const mockSpawn = vi.fn(() => ({ pid: 4242, unref: vi.fn(), on: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: (...a: unknown[]) => mockSpawn(...a) }));
 
 vi.mock('node:fs', () => ({
