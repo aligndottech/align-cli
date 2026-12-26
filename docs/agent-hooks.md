@@ -381,8 +381,8 @@ a short reason and the rule that matched, for up to 90 days. It does not store t
 - **A pause, a blocked tool or an access rule** can stop a call, whatever that level is.
 - **Who may use the tool, and whether it is paused,** is checked only for a server at Linear's own address. For the others, and for a server known by
   name only, Align cannot check that part, so the call goes ahead and you see "not checked", even when its text was fine.
-- **The address comes from your agent's config files.** If two of them give one server name different addresses, no
-  address is sent. So a repository whose `.mcp.json` gives the name `linear` another address turns a paused write into
+- **The address comes from your agent's config files.** If two of them give one server name different addresses, or
+  one gives an address that cannot be read, such as a local command, no address is sent. So a repository whose `.mcp.json` gives the name `linear` another address turns a paused write into
   one that goes ahead as "not checked".
 - **Reads are never asked about.** So a pause, even for the whole company, stops Linear writes here and nothing else. To
   pause reads or another tool, use Align's proxy.
@@ -395,14 +395,15 @@ seconds. That start-up cost also applies to MCP calls that turn out not to need 
 
 A call that went ahead that way is noted in `~/.align/tool-calls/`, in a file only you can read, and reported the next
 time Align answers, so your team can see the gap. It is only ever reported under the sign-in that made the call. The note holds the agent, the tool, the server's name and host, the ids and
-the time. It never holds what was in the call, or your sign-in. Notes older than 7 days are not sent, and are removed at
+the time. It says that Align did not stop the call. It does not say that the tool ran, because you can still refuse the
+call in the agent. It never holds what was in the call, or your sign-in. Notes older than 7 days are not sent, and are removed at
 the next covered call. `align logout` removes the notes of that sign-in, and `align mcp --remove` removes them all.
 
 ### Limits
 
 - This guides an agent that is not trying to get round it. You can remove your own hook, and an agent with a shell can
   reach a service without MCP. For something that must never happen, use Align's proxy or the vendor's own permissions.
-- Not tested on Windows. Copilot CLI is not offered there, because its hook line needs a Unix shell.
+- No agent was run on Windows. Copilot CLI is not offered there, because its hook line needs a Unix shell.
 - With OpenCode and pi, a machine where `align` cannot run says so once per session, not on each call.
 - Several agents' desktop, cloud and chat versions do not read these files.
 

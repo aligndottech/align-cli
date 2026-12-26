@@ -8,7 +8,9 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LAUNCH_AGENTS } from '../lib/launch/agents.js';
@@ -134,6 +136,32 @@ describe.skipIf(!canPty)('setup confirms the files it will write', () => {
       expect(out).not.toContain('Continue?');
       expect(r.entries()).toEqual([...AGENT_FILES].sort());
     } finally { r.close(); }
+  });
+});
+
+describe.skipIf(!canPty)('a cloud setup run with --approve', () => {
+  it('does not call the tool-call check off: it may be on from before, and this run leaves it as it was', async () => {
+    const r = rig();
+    const server = createServer((req, res) => {
+      req.resume();
+      const me = { user: { id: 'u', email: 'a@b.test', role: 'member' }, tenant: { id: 'A', name: 'Acme' } };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(req.url === '/auth/me' ? me : {}));
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    try {
+      const home = path.join(r.dir, 'home');
+      const gatewayUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      mkdirSync(path.join(home, '.align'));
+      writeFileSync(path.join(home, '.align', 'config.json'), JSON.stringify({ defaultEnv: 'prod', environments: { prod: { mode: 'auth', gatewayUrl, authToken: 't', tenantId: 'A' } } }));
+      const command = `align check --tool-call claude-code --env prod --tool-call-host ${new URL(gatewayUrl).host} --tool-call-company A`;
+      const settings = path.join(home, '.claude', 'settings.json');
+      mkdirSync(path.dirname(settings));
+      writeFileSync(settings, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'mcp__.*', hooks: [{ type: 'command', command, timeout: 3 }] }] } }));
+      const { out } = await pty(r, ['--approve', '--env', 'prod'], [SKIP_CONNECTORS]);
+      expect(out).toContain('align mcp --check-tool-calls');
+      expect(out).not.toContain('It is off');
+      expect(readFileSync(settings, 'utf8')).toContain(command);
+    } finally { server.closeAllConnections(); server.close(); r.close(); }
   });
 });
 

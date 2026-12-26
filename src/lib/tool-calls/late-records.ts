@@ -1,13 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs';
 import path from 'node:path';
 import { alignConfigDir, ensurePrivateDir, tightenFile } from '../private-files.js';
 import { type Destination, post, worthSendingAgain } from './check.js';
 import type { LateRecordRequest, LiveCheckRequest } from './wire.js';
 
 /*
- * Calls that went ahead while Align gave no answer, kept so the team can see the gap later. A record says that a call was made
- * and to which tool. It never holds the arguments, the sign-in or a full address, and it is readable by this user only.
+ * Calls that went ahead while Align gave no answer, kept so the team can see the gap later. A record says that Align did not stop
+ * a call, and to which tool. It does not say that the tool ran: the person can still refuse the call in the agent. It never holds
+ * the arguments, the sign-in or a full address, and it is readable by this user only.
  */
 const MAX_BYTES = 64 * 1024;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -51,7 +52,19 @@ export function keepLate(file: string, r: LiveCheckRequest, at: Date): void {
   }
 }
 
-export const hasLate = (file: string): boolean => sizeOf(file) > 0;
+/** Notes a sender took and never finished. A sender still at work is not one: it has touched its file within the minute. */
+function leftBehind(file: string, now: number): string[] {
+  const dir = path.dirname(file);
+  try {
+    return readdirSync(dir).filter((name) => name.startsWith(`${path.basename(file)}.sending-`)).map((name) => path.join(dir, name))
+      .filter((full) => now - (statSync(full, { throwIfNoEntry: false })?.ctimeMs ?? now) > ABANDONED_MS);
+  } catch {
+    return [];
+  }
+}
+
+/** Is there anything to send: new notes, or those of a sender that died, which nothing else would ever send. */
+export const hasLate = (file: string, now: number = Date.now()): boolean => sizeOf(file) > 0 || leftBehind(file, now).length > 0;
 
 const readRecords = (file: string): LateRecordRequest[] =>
   readFileSync(file, 'utf8').split('\n').flatMap((l) => {
@@ -74,16 +87,9 @@ function claim(file: string, now: number): string[] {
       // Someone else has it, or there is none.
     }
   };
+  const abandoned = leftBehind(file, now);
   take(file);
-  try {
-    for (const name of readdirSync(path.dirname(file))) {
-      const full = path.join(path.dirname(file), name);
-      // A sender that died left these behind.
-      if (name.startsWith(`${path.basename(file)}.sending-`) && !mine.includes(full) && now - statSync(full).ctimeMs > ABANDONED_MS) take(full);
-    }
-  } catch {
-    // The folder went away.
-  }
+  abandoned.forEach(take);
   return mine;
 }
 
@@ -97,7 +103,7 @@ const noteFiles = (dir: string): string[] => {
   }
 };
 
-const tooOld = (r: LateRecordRequest | undefined, now: number): boolean => r !== undefined && !(now - Date.parse(r.late?.called_at) < MAX_AGE_MS);
+const tooOld = (r: LateRecordRequest, now: number): boolean => !(now - Date.parse(r.late?.called_at) < MAX_AGE_MS);
 
 /**
  * Take away every note past its age, of this sign-in or an earlier one. A file that still has newer notes is taken by renaming it,
@@ -108,8 +114,8 @@ export function dropOld(dir: string, now: number): void {
     const full = path.join(dir, name);
     try {
       if (now - statSync(full).mtimeMs > MAX_AGE_MS) unlinkSync(full);
-      // Notes are added at the end, so the first is the oldest. A file a sender has taken is its own to finish.
-      else if (name.endsWith('.jsonl') && tooOld(readRecords(full)[0], now)) {
+      // Any of them, not the first: a sender puts older notes back behind newer ones. A file a sender has taken is its own to finish.
+      else if (name.endsWith('.jsonl') && readRecords(full).some((r) => tooOld(r, now))) {
         const taken = `${full}.sending-${randomBytes(6).toString('hex')}`;
         renameSync(full, taken);
         const keep = readRecords(taken).filter((r) => !tooOld(r, now));
@@ -143,15 +149,32 @@ export function dropAll(): void {
   }
 }
 
-/** Send what was kept. Records are put back when Align still does not answer, and dropped when it says they are not wanted. */
+/** False once the file is gone. Touching it also says that this sender is at work, however long the sending takes. */
+function stillThere(part: string): boolean {
+  try {
+    const at = new Date();
+    utimesSync(part, at, at);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Send what was kept. Records are put back when Align still does not answer, and dropped when it says they are not wanted.
+ *
+ * A sign-out or a removal takes the file away. That is how it reaches a sender already at work, so the file is looked for before
+ * each record is sent, and before any is put back.
+ */
 export async function sendLate(file: string, to: Destination, opts: { fetch?: typeof fetch; now?: number } = {}): Promise<number> {
   const now = opts.now ?? Date.now();
   let sent = 0;
   dropOld(path.dirname(file), now);
   for (const part of claim(file, now)) {
-    const records = readRecords(part).filter((r) => now - Date.parse(r.late?.called_at) < MAX_AGE_MS);
+    const records = readRecords(part).filter((r) => !tooOld(r, now));
     let kept = records.length;
     for (const [i, r] of records.entries()) {
+      if (!stillThere(part)) break;
       const res = await post(to, r, SEND_MS, opts.fetch);
       // A sign-in that fails today can work tomorrow, so that keeps the record too.
       if (res === null || res.status === 401 || res.status === 403 || worthSendingAgain(res.status)) {
@@ -160,6 +183,7 @@ export async function sendLate(file: string, to: Destination, opts: { fetch?: ty
       }
       if (res.status === 200) sent += 1;
     }
+    if (!stillThere(part)) continue;
     try {
       const back = records.slice(kept);
       if (back.length > 0) appendFileSync(file, back.map((r) => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 });

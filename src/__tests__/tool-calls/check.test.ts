@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
-import { ask, mayCarrySecrets, requestFor, sayFor } from '../../lib/tool-calls/check.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ask, mayCarrySecrets, requestFor, sayFor, whyNotSend } from '../../lib/tool-calls/check.js';
 
 const to = { gatewayUrl: 'https://gw.test', token: 'tok-secret' };
 const call = { sessionId: 's', toolUseId: 'u', server: 'linear', tool: 'save_issue', input: { title: 'MARKER' } };
 const request = requestFor('an-app', call, { name: 'linear' });
 const answering = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe('asking Align', () => {
   it('sends exactly the fields the shape names, and the sign-in in a header', async () => {
@@ -20,6 +22,11 @@ describe('asking Align', () => {
     expect(await ask(to, request, { fetch: answering(200, { decision, reason: 'x', message: 'M.', reference_id: 'r' }) })).toEqual({ kind: 'verdict', decision, message: 'M.' });
   });
 
+  it('a list of words beside the answer does not change it', async () => {
+    const body = { decision: 'stop', reason: 'x', message: 'M.', reference_id: 'r', not_checked_parts: ['personal_names', 'a_new_one'] };
+    expect(await ask(to, request, { fetch: answering(200, body) })).toEqual({ kind: 'verdict', decision: 'stop', message: 'M.' });
+  });
+
   it.each([[401], [403]])('%i is a sign-in problem', async (s) => {
     expect(await ask(to, request, { fetch: answering(s, {}) })).toEqual({ kind: 'sign_in' });
   });
@@ -31,6 +38,9 @@ describe('asking Align', () => {
     [200, { decision: 'stop', reason: '', reference_id: 'r' }, false],
     [200, { decision: 'allow', reason: '' }, false],
     [200, { decision: 'allow', reason: '', reference_id: 'r', not_checked_parts: ['content_rules'] }, false],
+    [200, { decision: 'stop', reason: '', message: 'M', reference_id: 'r', not_checked_parts: [42] }, false],
+    [200, { decision: 'not_checked', reason: '', reference_id: 'r', not_checked_parts: ['content_rules', null] }, false],
+    [200, { decision: 'warn', reason: '', message: 'M', reference_id: 'r', not_checked_parts: 'content_rules' }, false],
   ])('%i %j is no answer, worth sending again: %s', async (s, b, later) => {
     const f = vi.fn(async () => new Response(s === 204 ? null : JSON.stringify(b), { status: s })) as unknown as typeof fetch;
     expect(await ask(to, request, { fetch: f })).toEqual({ kind: 'no_answer', later });
@@ -70,7 +80,11 @@ describe('asking Align', () => {
     const f = answering(200, { decision: 'allow', reason: '', reference_id: 'r' });
     expect(await ask(to, request, { fetch: f })).toMatchObject({ kind: 'no_answer' });
     expect(f).not.toHaveBeenCalled();
+    expect(whyNotSend('https://gw.test')).toContain('NODE_TLS_REJECT_UNAUTHORIZED');
+    expect(whyNotSend('http://127.0.0.1:1')).toBeNull();
     vi.unstubAllEnvs();
+    expect(whyNotSend('https://gw.test')).toBeNull();
+    expect(whyNotSend('http://gw.test')).toContain('not https');
   });
 
   it('text from the server is one short line with no control characters', async () => {

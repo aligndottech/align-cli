@@ -13,6 +13,9 @@ import type { AppAdapter, Machine } from './types.js';
 const COMMAND = 'align check --tool-call';
 const SAFE = '[A-Za-z0-9._:-]+';
 const SAFE_WORD = new RegExp(`^${SAFE}$`);
+/** An IPv6 address, as `URL.host` writes it. A shell reads bare brackets as a file pattern, so in a command line it is quoted. */
+const IPV6 = '\\[[0-9A-Fa-f:.]+\\](?::\\d+)?';
+const IPV6_HOST = new RegExp(`^${IPV6}$`);
 
 /** The one Align the person said yes to. The hook refuses to ask any other, whatever the shell or a project's .env says. */
 export interface HookTarget {
@@ -24,7 +27,7 @@ export interface HookTarget {
 
 const targetArgs = ({ host, env, company }: HookTarget): string[] => {
   // All three end up in a line a shell reads.
-  if (!SAFE_WORD.test(host)) throw new Error('That Align address cannot be used in a hook.');
+  if (!SAFE_WORD.test(host) && !IPV6_HOST.test(host)) throw new Error('That Align address cannot be used in a hook.');
   if (!SAFE_WORD.test(env)) throw new Error('That environment name cannot be used in a hook.');
   if (company !== undefined && !SAFE_WORD.test(company)) throw new Error('That company id cannot be used in a hook.');
   // The environment is always named: with none, the hook would follow whatever the default is that day.
@@ -32,15 +35,15 @@ const targetArgs = ({ host, env, company }: HookTarget): string[] => {
 };
 
 export function hookCommand(app: AppAdapter, target: HookTarget): string {
-  const command = [COMMAND, app.capabilities.id, ...targetArgs(target)].join(' ');
+  const command = [COMMAND, app.capabilities.id, ...targetArgs(target).map((a) => (IPV6_HOST.test(a) ? `"${a}"` : a))].join(' ');
   // Where a failed hook means "refused", a missing or broken align would stop every call.
   return app.failedHookStops ? `command -v align >/dev/null 2>&1 || exit 0; ${command} || exit 0` : command;
 }
 
 function isOurCommand(app: AppAdapter, command: unknown): boolean {
   if (typeof command !== 'string') return false;
-  const found = new RegExp(` --env (${SAFE}) --tool-call-host (${SAFE})(?: --tool-call-company (${SAFE}))?(?: \\|\\| exit 0)?$`).exec(command);
-  return found !== null && command === hookCommand(app, { env: found[1]!, host: found[2]!, ...(found[3] ? { company: found[3] } : {}) });
+  const found = new RegExp(` --env (${SAFE}) --tool-call-host (${SAFE}|"${IPV6}")(?: --tool-call-company (${SAFE}))?(?: \\|\\| exit 0)?$`).exec(command);
+  return found !== null && command === hookCommand(app, { env: found[1]!, host: found[2]!.replaceAll('"', ''), ...(found[3] ? { company: found[3] } : {}) });
 }
 
 const OURS = Symbol('only our handler was in it');

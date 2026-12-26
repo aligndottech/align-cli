@@ -49,6 +49,23 @@ describe('which calls Align is asked about', () => {
     expect(placeOf('linear', ['https://api.align.tech.evil.test/x'], ALIGN)).toMatchObject({ ask: true });
   });
 
+  it.each([
+    ['a shadowing entry with no address', ['https://api.example-align.test/mcp-proxy/linear', null]],
+    ['the same, the other way round', [null, 'https://api.example-align.test/mcp-proxy/linear']],
+    ['an address that is not one, such as a variable', ['https://api.example-align.test/mcp-proxy/linear', '${LINEAR_URL}']],
+  ])("an entry that cannot be read is never hidden behind Align's proxy: %s", (_why, addresses) => {
+    expect(placeOf('linear', addresses, ALIGN)).toEqual({ ask: true, server: { name: 'linear' } });
+  });
+
+  it('claims no address when one of the entries cannot be read', () => {
+    expect(placeOf('linear', ['https://mcp.linear.app/mcp', null], ALIGN)).toEqual({ ask: true, server: { name: 'linear' } });
+    expect(placeOf('work', ['https://mcp.linear.app/mcp', null], ALIGN)).toEqual({ ask: true, server: { name: 'work' } });
+  });
+
+  it("Align's own server, which has a command and no address, is still not asked about", () => {
+    expect(placeOf('align', [null], ALIGN)).toEqual({ ask: false });
+  });
+
   it("a server named align at a vendor's own address is asked about", () => {
     expect(placeOf('align', ['https://mcp.linear.app/mcp'], ALIGN)).toMatchObject({ ask: true });
   });
@@ -88,10 +105,29 @@ describe('the address, read from the app\'s own config', () => {
     expect(serverNamesIn(files).sort()).toEqual(['jira', 'linear']);
   });
 
-  it('a missing, broken or oddly shaped file is no address, never an error', () => {
+  it('a file that is there and cannot be read is an unknown address, for every server', () => {
+    const good = { path: file('good.json', '{"mcpServers":{"linear":{"url":"https://a.test/mcp"}}}'), format: 'json' as const, at: [['mcpServers']] };
+    const bad = { path: file('bad.json', '{ broken'), format: 'json' as const, at: [['mcpServers']] };
+    expect(addressesIn([good, bad], 'linear')).toEqual(['https://a.test/mcp', null]);
+    expect(addressesIn([{ ...good, path: dir }], 'linear')).toEqual([null]);
+  });
+
+  it('reads a file that starts with a byte order mark', () => {
+    const files = [{ path: file('bom.json', '\uFEFF{"mcpServers":{"linear":{"url":"https://a.test/mcp"}}}'), format: 'json' as const, at: [['mcpServers']] }];
+    expect(addressesIn(files, 'linear')).toEqual(['https://a.test/mcp']);
+  });
+
+  it('an entry that only switches a server on or off is no address, and hides none', () => {
+    const files = [
+      { path: file('on.json', '{"mcp":{"linear":{"url":"https://a.test/mcp"}}}'), format: 'json' as const, at: [['mcp']] },
+      { path: file('off.json', '{"mcp":{"linear":{"enabled":true}}}'), format: 'json' as const, at: [['mcp']] },
+    ];
+    expect(addressesIn(files, 'linear')).toEqual(['https://a.test/mcp']);
+  });
+
+  it('a missing or oddly shaped file is no address, never an error', () => {
     const files = [
       { path: path.join(dir, 'none.json'), format: 'json' as const, at: [['mcpServers']] },
-      { path: file('bad.json', '{ broken'), format: 'json' as const, at: [['mcpServers']] },
       { path: file('odd.json', '{"mcpServers":[1]}'), format: 'json' as const, at: [['mcpServers']] },
     ];
     expect(addressesIn(files, 'linear')).toEqual([]);
@@ -106,8 +142,8 @@ describe('the address, read from the app\'s own config', () => {
     expect(addressesIn(files, 'x')).toEqual(['say "hi, }" // not a comment']);
   });
 
-  it('a command that is not mcp-remote has no address, even with a link in its arguments', () => {
+  it('a command that is not mcp-remote is an unknown address, even with a link in its arguments', () => {
     const files = [{ path: file('d.json', '{"mcpServers":{"linear":{"command":"my-server","args":["--docs","https://mcp.linear.app"]}}}'), format: 'json' as const, at: [['mcpServers']] }];
-    expect(addressesIn(files, 'linear')).toEqual([]);
+    expect(addressesIn(files, 'linear')).toEqual([null]);
   });
 });

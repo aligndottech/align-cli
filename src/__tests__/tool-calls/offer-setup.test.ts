@@ -29,6 +29,6 @@ it.each([
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   config.saveTeamDestination('acme', { gatewayUrl: url, appUrl: url, authToken: 'tok', tenantId: null });
   mkdirSync(path.join(os.homedir(), '.claude'), { recursive: true });
-  expect(await offerToolCallChecksFor({ env: 'acme' as never, quiet: true, interactive: true })).toBeNull();
+  expect(await offerToolCallChecksFor({ env: 'acme' as never, quiet: true, interactive: true })).toMatchObject({ refused: null });
   expect(said.filter((t) => t.includes('Align can also check a tool call'))).toHaveLength(asks);
 });

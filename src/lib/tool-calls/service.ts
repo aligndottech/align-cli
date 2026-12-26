@@ -30,12 +30,16 @@ function originOf(address: string): string | null {
   }
 }
 
-export function placeOf(name: string, addresses: readonly string[], alignOrigins: readonly string[]): Place {
-  const origins = [...new Set(addresses.map(originOf).filter((o): o is string => o !== null))];
+/** An address of null is one that could not be read: the server is set up, and nothing says where it goes. */
+export function placeOf(name: string, addresses: ReadonlyArray<string | null>, alignOrigins: readonly string[]): Place {
+  const read = addresses.map((a) => (a === null ? null : originOf(a)));
+  const origins = [...new Set(read.filter((o): o is string => o !== null))];
+  const unknown = read.includes(null);
   const isAlign = (o: string): boolean => alignOrigins.includes(o) || isAlignHost(new URL(o).host);
-  if (origins.length > 0 && origins.every(isAlign)) return { ask: false };
-  // Two configs that disagree: nothing here says which one the app used, so no address is claimed.
-  const origin = origins.length === 1 && !isThisMachine(origins[0]!) ? origins[0] : undefined;
+  // Only when every one is known to go through Align. An entry nobody can read may be the one the app uses.
+  if (!unknown && origins.length > 0 && origins.every(isAlign)) return { ask: false };
+  // Two configs that disagree, or one that cannot be read: nothing here says which the app used, so no address is claimed.
+  const origin = !unknown && origins.length === 1 && !isThisMachine(origins[0]!) ? origins[0] : undefined;
   const words = wordsOf(name);
   if (!origins.some((o) => COVERED_ORIGINS.has(o))) {
     if (words[0] === 'align') return { ask: false };
@@ -61,7 +65,8 @@ export function isReadOnly(tool: string): boolean {
 }
 
 /** JSON as people write it in config files: comments and trailing commas are dropped, outside strings only. */
-export function parseJsonc(text: string): unknown {
+export function parseJsonc(raw: string): unknown {
+  const text = raw.replace(/^\uFEFF/, '');
   try {
     return JSON.parse(text);
   } catch {
@@ -72,15 +77,20 @@ export function parseJsonc(text: string): unknown {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The server entries of each file. An unreadable file is an unknown address: the call is still checked, on its content only. */
-function entriesIn(files: readonly ConfigFile[]): Array<[string, Record<string, unknown>]> {
+/** Not there at all, which is usual: most of the places looked in do not exist. */
+const isMissing = (err: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((err as { code?: string }).code ?? '');
+
+/** The server entries of each file, and whether one of the files is there but cannot be read. */
+function entriesIn(files: readonly ConfigFile[]): { entries: Array<[string, Record<string, unknown>]>; unreadable: boolean } {
   const out: Array<[string, Record<string, unknown>]> = [];
+  let unreadable = false;
   for (const file of files) {
     let root: unknown;
     try {
       const text = readFileSync(file.path, 'utf8');
       root = file.format === 'toml' ? parseToml(text) : parseJsonc(text);
-    } catch {
+    } catch (err) {
+      if (!isMissing(err)) unreadable = true;
       continue;
     }
     for (const keys of file.at) {
@@ -89,7 +99,7 @@ function entriesIn(files: readonly ConfigFile[]): Array<[string, Record<string, 
       for (const [name, entry] of Object.entries(servers)) if (isRecord(entry)) out.push([name, entry]);
     }
   }
-  return out;
+  return { entries: out, unreadable };
 }
 
 function addressOf(entry: Record<string, unknown>): string | null {
@@ -100,10 +110,18 @@ function addressOf(entry: Record<string, unknown>): string | null {
   return command.find((a) => /^https?:\/\//.test(a)) ?? null;
 }
 
-export function addressesIn(files: readonly ConfigFile[], server: string): string[] {
-  return entriesIn(files).filter(([name]) => name === server).map(([, e]) => addressOf(e)).filter((a): a is string => a !== null);
+/** An entry that only switches a server on or off says nothing about where it goes. */
+const isSwitch = (entry: Record<string, unknown>): boolean => Object.keys(entry).every((k) => k === 'enabled' || k === 'disabled');
+
+/**
+ * Every address the files give for a server. null: an entry, or a whole file, that cannot be read. It could be the one the app uses,
+ * so it is kept: the call is still checked, on its content only.
+ */
+export function addressesIn(files: readonly ConfigFile[], server: string): Array<string | null> {
+  const { entries, unreadable } = entriesIn(files);
+  return [...entries.filter(([name, e]) => name === server && !isSwitch(e)).map(([, e]) => addressOf(e)), ...(unreadable ? [null] : [])];
 }
 
 export function serverNamesIn(files: readonly ConfigFile[]): string[] {
-  return [...new Set(entriesIn(files).map(([name]) => name))];
+  return [...new Set(entriesIn(files).entries.map(([name]) => name))];
 }

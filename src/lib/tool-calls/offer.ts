@@ -19,6 +19,14 @@ export interface OfferDeps {
   companyName: string;
 }
 
+export interface Offered {
+  /** `nobody_to_ask`: there was no terminal, and no --approve either. */
+  ended: 'approved' | 'declined' | 'nobody_to_ask';
+  on: AppAdapter[];
+  /** Said yes to, and not written. The reason was printed. */
+  failed: AppAdapter[];
+}
+
 export const OFFER_QUESTION = 'Turn this on?';
 
 export function offerText(apps: readonly AppAdapter[], d: Pick<OfferDeps, 'machine' | 'target' | 'companyName'>): string {
@@ -42,28 +50,35 @@ export function offerText(apps: readonly AppAdapter[], d: Pick<OfferDeps, 'machi
  * Show the hook and ask, default no. Nothing turns this on by itself: not an upgrade, not setup, not a plugin. A hook that is
  * already there is refreshed only when the person says yes again.
  */
-export async function offerToolCallChecks(apps: readonly AppAdapter[], d: OfferDeps): Promise<AppAdapter[]> {
-  if (apps.length === 0) return [];
+export async function offerToolCallChecks(apps: readonly AppAdapter[], d: OfferDeps): Promise<Offered> {
+  const nothing = (ended: Offered['ended']): Offered => ({ ended, on: [], failed: [] });
+  if (apps.length === 0) return nothing('declined');
   d.print(offerText(apps, d));
   if (!d.approve) {
     if (!d.interactive) {
       d.print('Nothing written: there is no terminal to ask in. Pass --approve to turn it on.');
-      return [];
+      return nothing('nobody_to_ask');
     }
     if ((await d.ask(OFFER_QUESTION)) !== true) {
-      d.print('Left off. Turn it on later with: align mcp --check-tool-calls');
-      return [];
+      const already = apps.filter((a) => hasHook(a, d.machine)).map((a) => a.capabilities.name);
+      d.print(already.length > 0 ? `Nothing changed. It is still on for ${already.join(', ')}. Take it out with: align mcp --remove` : 'Left off. Turn it on later with: align mcp --check-tool-calls');
+      return nothing('declined');
     }
   }
   const on: AppAdapter[] = [];
+  const failed: AppAdapter[] = [];
   for (const app of apps) {
     const { name } = app.capabilities;
     try {
-      if (installHook(app, d.machine, d.target) === 'left') d.print(`${name}: left alone, because ${app.hook.path(d.machine)} is a link or is not Align's file.`);
-      else on.push(app);
+      if (installHook(app, d.machine, d.target) !== 'left') {
+        on.push(app);
+        continue;
+      }
+      d.print(`${name}: left alone, because ${app.hook.path(d.machine)} is a link or is not Align's file.`);
     } catch (err) {
       d.print(`${name}: not written. ${(err as Error).message}`);
     }
+    failed.push(app);
   }
   if (on.length > 0) {
     d.print(`On for ${on.map((a) => a.capabilities.name).join(', ')}. Restart the agent to pick it up.`);
@@ -71,7 +86,7 @@ export async function offerToolCallChecks(apps: readonly AppAdapter[], d: OfferD
     if (unseen.length > 0) d.print(`${unseen.join(', ')} can stop a call but cannot show a note, so a call that was not checked says nothing there.`);
     for (const a of on) if (a.afterInstall) d.print(a.afterInstall);
   }
-  return on;
+  return { ended: 'approved', on, failed };
 }
 
 /** Agents already asking, so setup does not ask the same question twice. */

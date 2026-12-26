@@ -1578,7 +1578,7 @@ async function runCloudSetup(ctx: {
   // ---- Step 5b: Deterministic auto-alignment files (hook + nudges) ----
   const projectAgents = writesConfirmed ? connectedProjectAgents(projectAgentsFromWritten(writeAgentAlignment(envName, opts.repoOnly && typeof repoAgent === 'string' ? repoAgent : undefined))) : [];
   // Its own question, default no: unlike the edit check, this sends what a tool call says to the team's Align.
-  if (opts.approve) p.log.info(chalk.dim('Align can also check tool calls such as Linear writes. It is off. Turn it on with: align mcp --check-tool-calls'));
+  if (opts.approve) p.log.info(chalk.dim('Align can also check tool calls such as Linear writes. This run did not turn that on or off. To turn it on: align mcp --check-tool-calls'));
   else if (globalAgents.wired.length > 0) await offerToolCallChecksFor({ env: envName, agents: globalAgents.wired, quiet: true });
   // Project config first - it is the one the user is most likely sitting in.
   const agents = orderAgents({ project: projectAgents, global: globalAgents.wired });

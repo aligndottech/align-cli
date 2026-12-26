@@ -9,6 +9,7 @@ import { createGatewayClient } from '../lib/gateway-client.js';
 import { agentDestinationChange, agentsCommand, loginRefusalForAgentName } from '../lib/agent-connect/agent-destination.js';
 import { loginInteractive, saveTeamToken } from '../lib/login-flow.js';
 import { visible } from '../lib/share/visible.js';
+import { whyNotSend } from '../lib/tool-calls/check.js';
 import { commandIntro } from '../lib/brand.js';
 import { formatLoginExpiry } from '../lib/login-expiry.js';
 
@@ -48,9 +49,12 @@ export function registerLoginCommands(program: Command): void {
       if (opts.token) {
         config.setAuthToken(envName, opts.token);
         // Best effort: a server that does not answer now leaves the company unknown, never the old one.
-        const who = await verifyBounded(env.gatewayUrl, opts.token, 3_000).catch(() => 'did not answer');
-        if (typeof who !== 'string') config.setTenantId(envName, who.tenantId);
+        // Saving a token never sent it before, so it is not sent now over an address anybody on the way can read.
+        const unsafe = whyNotSend(env.gatewayUrl);
+        const who = unsafe ?? (await verifyBounded(env.gatewayUrl, opts.token, 3_000).catch(() => 'did not answer'));
+        if (typeof who !== 'string') config.setVerifiedTenantId(envName, { authToken: opts.token, gatewayUrl: env.gatewayUrl }, who.tenantId);
         p.log.success(`Token saved for ${envName}`);
+        if (unsafe) p.log.info(`Nobody was asked whose token it is, because ${unsafe}.`);
         return;
       }
 

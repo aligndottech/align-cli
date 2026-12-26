@@ -427,6 +427,16 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
       const envs = getEnvs();
       store.set('environments', { ...envs, [env]: { ...(envs[env] ?? {}), tenantId } });
     },
+    /**
+     * The company, for the sign-in and the address it was read with, and no other. False, and nothing saved, when either changed while
+     * the server was asked: a second sign-in would otherwise be labelled with the first one's company.
+     */
+    setVerifiedTenantId(env: EnvName, read: Pick<EnvironmentConfig, 'authToken' | 'gatewayUrl'>, tenantId: string): boolean {
+      const envs = getEnvs();
+      if (!read.authToken || envs[env]?.authToken !== read.authToken || heldEnvironment(env).gatewayUrl !== read.gatewayUrl) return false;
+      store.set('environments', { ...envs, [env]: { ...envs[env], tenantId } });
+      return true;
+    },
     setNgrokUrl(url: string) {
       const envs = getEnvs();
       store.set('environments', { ...envs, local: { ...(envs['local'] ?? {}), ngrokUrl: url } });

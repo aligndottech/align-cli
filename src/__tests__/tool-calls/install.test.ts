@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -43,6 +44,19 @@ describe.each(apps)('%s', (id, app) => {
 
   it('refuses an address a shell could read as more than an address', () => {
     expect(() => installHook(app, m, { ...at, host: 'gw.test$(id)' })).toThrow(/address/);
+  });
+
+  it.each(['[::1]:8443', '[2001:db8::7]'])('an IPv6 address goes in, and comes out again: %s', (host) => {
+    expect(installHook(app, m, { ...at, host })).toBe('written');
+    expect(hasHook(app, m)).toBe(true);
+    expect(readFileSync(app.hook.path(m), 'utf8')).toContain(host);
+    expect(installHook(app, m, { ...at, host })).toBe('unchanged');
+    expect(removeHook(app, m)).toBe(true);
+    expect(existsSync(app.hook.path(m))).toBe(false);
+  });
+
+  it.each(['[::1]$(id)', '[::1" & x "]', '[a b]', '[::1]:8443 --env x', '["]'])('brackets do not let anything else in: %s', (host) => {
+    expect(() => installHook(app, m, { ...at, host })).toThrow(/address/);
   });
 
   it('names the environment and the company, so neither can follow a default', () => {
@@ -128,6 +142,20 @@ it("a plugin file somebody else wrote is left alone", () => {
 
 it('an app that reads a failed hook as a refusal gets a command that cannot fail', () => {
   for (const [id, app] of apps) expect(hookCommand(app, at).includes('|| exit 0')).toBe(id === 'copilot-cli');
+});
+
+it.skipIf(process.platform === 'win32').each(['sh', 'bash', 'zsh'])('%s hands an IPv6 address over as it is, whatever files are in the folder', (shell) => {
+  if (spawnSync(shell, ['-c', 'exit 0']).status !== 0) return;
+  // A bare [::1]:8443 is a pattern that matches this file, and with no match zsh runs nothing at all.
+  writeFileSync(path.join(m.home, '1:8443'), '');
+  const bin = path.join(m.home, 'bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'align'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env['PATH']}` };
+  for (const [, app] of jsonApps) {
+    const said = spawnSync(shell, ['-c', hookCommand(app, { ...at, host: '[::1]:8443' })], { cwd: m.home, env, encoding: 'utf8' }).stdout.split('\n');
+    expect(said[said.indexOf('--tool-call-host') + 1]).toBe('[::1]:8443');
+  }
 });
 
 it('an agent whose hook only has a Unix command is not offered on Windows', () => {

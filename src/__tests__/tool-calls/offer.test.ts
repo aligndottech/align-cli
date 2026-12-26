@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,15 +11,15 @@ let said: string[];
 beforeEach(() => { machine = { home: mkdtempSync(path.join(os.homedir(), 'offer-')), env: {} }; said = []; });
 const offer = (o: { answer?: boolean; interactive?: boolean; approve?: boolean; companyName?: string }) => {
   const ask = vi.fn(async () => o.answer);
-  return offerToolCallChecks(APPS, { machine, target: { env: 'prod', host: 'gw.test' }, companyName: o.companyName ?? 'Acme', print: (t) => void said.push(t), ask, interactive: o.interactive ?? true, ...(o.approve ? { approve: true } : {}) }).then((on) => ({ on, ask }));
+  return offerToolCallChecks(APPS, { machine, target: { env: 'prod', host: 'gw.test' }, companyName: o.companyName ?? 'Acme', print: (t) => void said.push(t), ask, interactive: o.interactive ?? true, ...(o.approve ? { approve: true } : {}) }).then((end) => ({ ...end, ask }));
 };
 const written = () => APPS.filter((a) => existsSync(a.hook.path(machine)));
 
 describe('the offer', () => {
   it.each([[false], [undefined]])('an answer of %s writes nothing', async (answer) => {
-    const { on, ask } = await offer(answer === undefined ? {} : { answer });
+    const { on, ask, ended } = await offer(answer === undefined ? {} : { answer });
     expect(ask).toHaveBeenCalledOnce();
-    expect([on, written()]).toEqual([[], []]);
+    expect([on, written(), ended]).toEqual([[], [], 'declined']);
   });
   it('names every file, the host and what is sent, before it asks', async () => {
     await offer({ answer: false });
@@ -53,7 +53,8 @@ describe('the offer', () => {
     expect(notYetOn(APPS, machine)).toEqual([]);
   });
   it('with nobody to ask, only --approve is a yes', async () => {
-    const { ask } = await offer({ interactive: false });
+    const { ask, ended } = await offer({ interactive: false });
+    expect(ended).toBe('nobody_to_ask');
     expect(ask).not.toHaveBeenCalled();
     expect(written()).toEqual([]);
     await offer({ interactive: false, approve: true });
@@ -61,8 +62,24 @@ describe('the offer', () => {
   });
   it('one agent that cannot be written does not stop the others', async () => {
     mkdirSync(APPS[0]!.hook.path(machine), { recursive: true });
-    const { on } = await offer({ answer: true });
+    const { on, failed } = await offer({ answer: true });
     expect(on).toHaveLength(APPS.length - 1);
+    expect(failed).toEqual([APPS[0]]);
     expect(said.join('\n')).toContain('not written');
+  });
+  it('a file that was left alone counts as not written', async () => {
+    const plugin = APPS.find((a) => a.hook.kind === 'file')!;
+    mkdirSync(path.dirname(plugin.hook.path(machine)), { recursive: true });
+    writeFileSync(plugin.hook.path(machine), '// mine');
+    expect((await offer({ answer: true })).failed).toEqual([plugin]);
+  });
+  it('a no does not say off about a check that is still on', async () => {
+    await offer({ answer: false });
+    expect(said.at(-1)).toContain('Left off');
+    await offer({ answer: true });
+    await offer({ answer: false });
+    expect(said.at(-1)).toContain('still on for');
+    expect(said.at(-1)).not.toContain('off');
+    expect(written()).toHaveLength(APPS.length);
   });
 });

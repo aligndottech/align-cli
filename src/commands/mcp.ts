@@ -816,9 +816,9 @@ Claude Code config (~/.claude.json or workspace .mcp.json):
       if (opts.checkToolCalls) {
         p.intro(commandIntro('align mcp --check-tool-calls'));
         const env = resolveEnv(opts.env);
-        const refused = await offerToolCallChecksFor({ env, approve: opts.approve });
-        p.outro(refused ?? 'Done.');
-        if (refused) process.exitCode = 1;
+        const end = await offerToolCallChecksFor({ env, approve: opts.approve });
+        p.outro(end.refused ?? end.said);
+        if (end.refused !== null) process.exitCode = 1;
         return;
       }
       if (opts.setup || opts.install) {

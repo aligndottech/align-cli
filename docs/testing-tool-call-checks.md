@@ -10,7 +10,9 @@ The steps use Claude Code and Linear. The other agents in that table follow the 
 
 - An Align team you can sign in to. These steps use the `preview` environment. For your normal one, leave
   `--env preview` out everywhere.
-- Linear already connected to the agent as an MCP server.
+- Linear already connected to the agent as an MCP server, at its own address: `https://mcp.linear.app`. A pause stops
+  calls to that address and no other. Check that your project's `.mcp.json` does not give the same server name another
+  address or a command, because then the address is not known and step 3 creates the issue.
 - A test team or project in Linear. **The writes are real.**
 - If your version has no `--check-tool-calls` yet, run it from a checkout of this repository. The agent has to find
   the same build, so install it: `npm ci && npm run build && npm pack && npm i -g ./aligndottech-cli-*.tgz`. To go back

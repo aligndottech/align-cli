@@ -288,10 +288,10 @@ const EMAIL_SHAPE = /^[^\s\p{C}]{3,254}$/u;
  * Every field that is saved or printed is checked for type and shape first, so a hostile server cannot save an object as a tenant
  * id or put escape sequences on the person's screen. Anything else is a string saying why, and nothing is saved.
  */
-export async function verifyToken(gatewayUrl: string, token: string): Promise<VerifiedIdentity | string> {
+export async function verifyToken(gatewayUrl: string, token: string, signal?: AbortSignal): Promise<VerifiedIdentity | string> {
   let raw: unknown;
   try {
-    raw = await createGatewayClient({ gatewayUrl, authToken: token, tenantId: null, mode: 'auth' }).whoami();
+    raw = await createGatewayClient({ gatewayUrl, authToken: token, tenantId: null, mode: 'auth' }, signal).whoami();
   } catch (e) {
     return `did not accept the new token (${visible(String((e as Error).message).slice(0, 120))}).`;
   }

@@ -10,15 +10,17 @@ import { visible } from '../share/visible.js';
  */
 
 const TIMEOUT_MS = 10_000;
-/** The shared gateway client has no timeout of its own, so each call it makes is raced against this. */
+/** The shared gateway client has no timeout of its own, so each call it makes is given this long. */
 const CLIENT_DEADLINE_MS = 15_000;
 const TIMED_OUT = Symbol('timed out');
 
-async function bounded<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+/** Work that has run out of time is also ended: a request left open keeps the process alive for minutes after the answer is printed. */
+async function bounded<T>(start: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const clock = new Promise<typeof TIMED_OUT>((resolve) => { timer = setTimeout(() => resolve(TIMED_OUT), ms); timer.unref?.(); });
+  const clock = new Promise<typeof TIMED_OUT>((resolve) => { timer = setTimeout(() => { resolve(TIMED_OUT); stop.abort(); }, ms); timer.unref?.(); });
   try {
-    return await Promise.race([work, clock]);
+    return await Promise.race([start(stop.signal), clock]);
   } finally {
     clearTimeout(timer);
   }
@@ -28,7 +30,7 @@ const waited = (ms: number): string => (ms >= 1000 ? `${Math.round(ms / 1000)} s
 
 /** `verifyToken` with a deadline: a server that accepts the connection and never answers ends in a refusal, not a hang. */
 export async function verifyBounded(gatewayUrl: string, token: string, ms: number = CLIENT_DEADLINE_MS): Promise<VerifiedIdentity | string> {
-  const r = await bounded(verifyToken(gatewayUrl, token), ms);
+  const r = await bounded((signal) => verifyToken(gatewayUrl, token, signal), ms);
   return r === TIMED_OUT ? `did not answer within ${waited(ms)} (${visible(new URL(gatewayUrl).host)}).` : r;
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -115,7 +117,7 @@ async function checkAgentTokenRaw(input: CheckAgentTokenInput): Promise<AgentTok
 
   // The same read an agent's align_ask makes (POST /decisions/smart-search). A read, so it changes nothing.
   try {
-    const found = await bounded(createGatewayClient({ gatewayUrl, authToken: token, tenantId: null, mode: 'auth' }).searchDecisions('what decisions have been made', 1), deadline);
+    const found = await bounded((signal) => createGatewayClient({ gatewayUrl, authToken: token, tenantId: null, mode: 'auth' }, signal).searchDecisions('what decisions have been made', 1), deadline);
     if (found === TIMED_OUT) return { ok: false, reason: `The token was accepted, but a read-only search with it did not answer within ${waited(deadline)}. It was not saved.` };
     // An answer with no results list is not the answer a search gives, so it is not a pass.
     if (!Array.isArray(found?.results)) return { ok: false, reason: 'The token was accepted, but the read-only search did not answer the way an Align gateway answers. It was not saved.' };

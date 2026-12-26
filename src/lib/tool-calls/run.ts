@@ -32,6 +32,11 @@ function printed(app: AppAdapter, answer: Answer): RunResult {
   return { output: out === null ? null : JSON.stringify(out) };
 }
 
+function stillSignedIn(d: RunDeps, cwd: string | undefined, late: string): boolean {
+  const to = d.destination(cwd);
+  return to !== null && lateFile(to.env) === late;
+}
+
 /**
  * One hook run: read the app's payload, decide whether to ask, ask, and answer in the app's own shape. It never throws, and every
  * way out except a clear "stop" lets the call go ahead.
@@ -72,10 +77,13 @@ export async function runToolCallCheck(appId: string, payloadText: string, d: Ru
     const request = requestFor(appId, call.toolUseId && call.sessionId ? call : { ...call, toolUseId: randomUUID() }, place.server);
     const answer = await ask({ gatewayUrl: to.env.gatewayUrl, token: to.env.authToken }, request, { ...(d.waitMs ? { waitMs: d.waitMs } : {}), ...(d.fetch ? { fetch: d.fetch } : {}) });
     const late = lateFile(to.env);
-    if (late) dropOld(path.dirname(late), (d.now ?? (() => new Date()))().getTime());
-    if (late && answer.kind === 'no_answer' && answer.later) keepLate(late, request, (d.now ?? (() => new Date()))());
+    const at = (d.now ?? (() => new Date()))();
+    const now = at.getTime();
+    if (late) dropOld(path.dirname(late), now);
+    // Read again: somebody who signed out while Align was being asked has had their notes removed, and gets no new one.
+    if (late && answer.kind === 'no_answer' && answer.later && stillSignedIn(d, call.cwd, late)) keepLate(late, request, at);
 
-    return { ...printed(app, answer), sendLate: answer.kind === 'verdict' && late !== null && hasLate(late) };
+    return { ...printed(app, answer), sendLate: answer.kind === 'verdict' && late !== null && hasLate(late, now) };
   } catch {
     // The error itself is said nowhere, because its text can quote the payload.
     return printed(app, { kind: 'broken' });

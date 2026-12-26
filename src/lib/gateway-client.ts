@@ -462,7 +462,7 @@ export class GatewayError extends Error {
   }
 }
 
-function buildHttpGatewayClient(env: EnvironmentConfig) {
+function buildHttpGatewayClient(env: EnvironmentConfig, signal?: AbortSignal) {
   const { gatewayUrl, authToken, tenantId } = env;
 
   /**
@@ -560,6 +560,7 @@ function buildHttpGatewayClient(env: EnvironmentConfig) {
     const { maxBytes, ...fetchOptions } = options;
     try {
       const res = await fetch(`${gatewayUrl}${path}`, {
+        ...(signal ? { signal } : {}),
         ...fetchOptions,
         // Identity is applied LAST so a caller passing its own `headers` cannot drop it. Every
         // other header stays caller-overridable, as before.
@@ -1113,7 +1114,8 @@ function buildHttpGatewayClient(env: EnvironmentConfig) {
   };
 }
 
-export function createGatewayClient(env: EnvironmentConfig): ReturnType<typeof buildHttpGatewayClient> {
+/** `signal` ends every request this client still has open. */
+export function createGatewayClient(env: EnvironmentConfig, signal?: AbortSignal): ReturnType<typeof buildHttpGatewayClient> {
   if (env.mode === 'local-embedded') {
     const local = createLocalGatewayClient(env.localDbPath ?? ':memory:');
     // Local mode implements the MCP-tool subset (capture, search, alignment, drift,
@@ -1134,5 +1136,5 @@ export function createGatewayClient(env: EnvironmentConfig): ReturnType<typeof b
       },
     }) as unknown as ReturnType<typeof buildHttpGatewayClient>;
   }
-  return buildHttpGatewayClient(env);
+  return buildHttpGatewayClient(env, signal);
 }

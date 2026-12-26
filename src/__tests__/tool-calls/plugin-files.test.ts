@@ -54,6 +54,33 @@ describe.skipIf(process.platform === 'win32')('OpenCode 2', () => {
     await hooks['execute.after']!(outer);
     expect(outer.result.content).toEqual([{ type: 'text', text: 'ok' }, { type: 'text', text: 'N.' }]);
   });
+  it('a failed script takes its note into the error, and none is left for the next script', async () => {
+    alignSays('{"note":"N."}');
+    const hooks = await plugin();
+    await hooks['execute.before']!(event());
+    const failed = { ...event(), codemode: false, tool: 'execute', status: 'error', error: { message: 'boom' } };
+    await hooks['execute.after']!(failed);
+    expect(failed.error.message).toBe('boom\n\nN.');
+    const next = { ...event(), codemode: false, tool: 'execute', result: { content: [] as unknown[] } };
+    await hooks['execute.after']!(next);
+    expect(next.result.content).toEqual([]);
+  });
+  it('a failed call takes its own note into the error', async () => {
+    alignSays('{"note":"N."}');
+    const hooks = await plugin();
+    await hooks['execute.before']!({ ...event(), codemode: false, id: 'direct' });
+    const failed = { ...event(), codemode: false, id: 'direct', status: 'error', error: { message: 'boom' } };
+    await hooks['execute.after']!(failed);
+    expect(failed.error.message).toBe('boom\n\nN.');
+  });
+  it('a script that was cut off, and so has no result, leaves no note for a later one', async () => {
+    alignSays('{"note":"N."}');
+    const hooks = await plugin();
+    await hooks['execute.before']!({ ...event(), messageID: 'first' });
+    const later = { ...event(), messageID: 'second', codemode: false, tool: 'execute', result: { content: [] as unknown[] } };
+    await hooks['execute.after']!(later);
+    expect(later.result.content).toEqual([]);
+  });
   it("the agent's own tools never start align", async () => {
     alignSays('{"stop":"No."}');
     await (await plugin())['execute.before']!({ tool: 'bash', info: { name: 'bash' }, input: {} });

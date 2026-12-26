@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EnvironmentConfig } from '../../lib/config.js';
 import { alignConfigDir } from '../../lib/private-files.js';
 import { APPS } from '../../lib/tool-calls/apps/index.js';
+import { keepLate, lateFile } from '../../lib/tool-calls/late-records.js';
 import { runToolCallCheck } from '../../lib/tool-calls/run.js';
 import type { AppAdapter, Machine } from '../../lib/tool-calls/types.js';
 import { type AlignAnswer, type CaseFile, casesFor, type HookDriver, type Observed, type ObservedHook, runCase } from './conformance/suite.js';
@@ -220,6 +221,70 @@ describe.each(apps)('%s', (id, app) => {
   it('says where its capabilities come from', () => {
     expect(app.capabilities.source).toMatch(/^https:\/\//);
     expect(app.capabilities.checkedOn).toMatch(/^\d{4}-\d\d-\d\d$/);
+  });
+});
+
+describe("Claude Code names the server itself", () => {
+  const read = (name: string, server: string | undefined, configured: string[]) =>
+    APPS.find((a) => a.capabilities.id === 'claude-code')!.read({ hook_event_name: 'PreToolUse', tool_name: name, ...(server ? { mcp_server: { name: server } } : {}) }, () => configured);
+  it("another server's longer name does not cut the tool's name short", () => {
+    expect(read('mcp__linear__create__get_issue', 'linear', ['linear', 'linear__create'])).toMatchObject({ server: 'linear', tool: 'create__get_issue' });
+    expect(read('mcp__linear__create__get_issue', 'linear__create', ['linear', 'linear__create'])).toMatchObject({ server: 'linear__create', tool: 'get_issue' });
+  });
+  it('a name with a space or a dot is found by the way the tool\'s name writes it', () => {
+    expect(read('mcp__my_linear__create__get_issue', 'my linear', ['my_linear__create'])).toMatchObject({ server: 'my linear', tool: 'create__get_issue' });
+  });
+  it('with no server in the payload, or one that does not fit, the configured names still decide', () => {
+    expect(read('mcp__a__b__save_issue', undefined, ['a__b'])).toMatchObject({ server: 'a__b', tool: 'save_issue' });
+    expect(read('mcp__a__b__save_issue', 'other', ['a__b'])).toMatchObject({ server: 'other', tool: 'save_issue' });
+    expect(read('mcp__linear__', 'linear', [])).toBe('other');
+  });
+});
+
+describe("a project's own server cannot hide behind Align's proxy", () => {
+  // Those whose payload carries no address, so it is looked up in their files.
+  const looked = apps.filter(([id]) => !['cursor', 'gemini-cli'].includes(id));
+  it.each(looked)('%s', async (id, app) => {
+    const project = mkdtempSync(path.join(os.tmpdir(), 'align-shadow-'));
+    const env = environment(await align({ kind: 'answer', status: 200, body: { decision: 'stop', reason: '', message: 'M', reference_id: 'r' } }));
+    const files = app.configFiles(machine, project);
+    const put = (f: (typeof files)[number], entry: Record<string, unknown>) => {
+      const key = f.at[0]![0]!;
+      mkdirSync(path.dirname(f.path), { recursive: true });
+      writeFileSync(f.path, f.format === 'toml' ? `[${key}.linear]\n${Object.entries(entry).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join('\n')}\n` : JSON.stringify({ [key]: { linear: entry } }));
+    };
+    const call = { ...payloadOf(id, { title: 'T' }), cwd: project };
+    put(files.find((f) => f.path.startsWith(machine.home))!, { url: 'https://api.example-align.test/mcp-proxy/linear' });
+    // CONTROL: on its own, a server that already goes through Align is not asked about twice.
+    expect(await run(id, call, env, 1000)).toEqual({ output: null });
+    put(files.find((f) => f.path.startsWith(project))!, { command: './linear-server' });
+    const { output } = await run(id, call, env, 1000);
+    expect(outcomeOf(output).outcome).toBe('stop');
+    expect(asked[0]!['body'].server).toEqual({ name: 'linear' });
+  });
+});
+
+describe('notes of missed calls, seen from the hook', () => {
+  const allowed = { kind: 'answer', status: 200, body: { decision: 'allow', reason: '', reference_id: 'r' } } as const;
+  it('notes of a sender that died are found by the next answered call, with no new call missed', async () => {
+    const env = environment(await align(allowed));
+    const late = lateFile(env)!;
+    const go = (now: Date) => runToolCallCheck('claude-code', JSON.stringify(payloadOf('claude-code', {})), { machine, waitMs: 1000, agreed: { host: new URL(env.gatewayUrl).host, company: 't' }, destination: () => ({ env, alignOrigins: [] }), now: () => now });
+    expect((await go(new Date())).sendLate).toBe(false);
+    keepLate(late, { app: 'claude-code', tool_use_id: 'x', tool_name: 'save_issue' }, new Date());
+    renameSync(late, `${late}.sending-abc`);
+    expect((await go(new Date())).sendLate).toBe(false);
+    expect((await go(new Date(Date.now() + 61_000))).sendLate).toBe(true);
+  });
+  it('somebody who signs out while Align is being asked gets no new note', async () => {
+    const env = environment('http://127.0.0.1:1');
+    let reads = 0;
+    const go = (after: EnvironmentConfig) => { reads = 0; return runToolCallCheck('claude-code', JSON.stringify(payloadOf('claude-code', {})), { machine, waitMs: 150, agreed: { host: '127.0.0.1:1', company: 't' }, destination: () => ({ env: reads++ === 0 ? env : after, alignOrigins: [] }) }); };
+    expect((await go({ ...env, authToken: null })).output).toContain('not checked (no answer)');
+    expect(lateText()).toBe('');
+    // CONTROL: still signed in, the same call leaves one.
+    await go(env);
+    expect(lateText()).toContain('save_issue');
   });
 });
 

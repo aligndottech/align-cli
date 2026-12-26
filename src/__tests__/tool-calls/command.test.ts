@@ -19,7 +19,9 @@ let closers: Array<() => void>;
 let asked: Array<Record<string, any>>;
 let auth: Array<string | undefined>;
 let company: string;
-beforeEach(() => { home = mkdtempSync(path.join(os.tmpdir(), 'align-tool-call-')); closers = []; asked = []; auth = []; company = 'A'; });
+/** Runs while Align is asked whose sign-in it is. */
+let meanwhile: () => void;
+beforeEach(() => { home = mkdtempSync(path.join(os.tmpdir(), 'align-tool-call-')); closers = []; asked = []; auth = []; company = 'A'; meanwhile = () => {}; });
 afterEach(() => closers.forEach((c) => c()));
 
 /** What `align login` leaves behind. */
@@ -49,6 +51,7 @@ async function align(answer: unknown): Promise<string> {
     let b = '';
     req.on('data', (d) => { b += d; });
     req.on('end', () => {
+      if (req.url === '/auth/me') meanwhile();
       if (req.url === '/auth/me') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ user: { id: 'u', email: 'a@b.test', role: 'member' }, tenant: { id: company, name: 'Acme' } }));
       auth.push(req.headers.authorization); asked.push(JSON.parse(b)); res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
     });
@@ -193,6 +196,54 @@ describe('align check --tool-call', { timeout: 60_000 }, () => {
     expect(auth).toHaveLength(1);
   });
 
+  it("a second sign-in that finishes first is not labelled with the first one's company", async () => {
+    const url = await align({});
+    const saved = () => (JSON.parse(readFileSync(path.join(home, '.align', 'config.json'), 'utf8')) as { environments: { prod: Record<string, unknown> } }).environments.prod;
+    save({ prod: { mode: 'auth', gatewayUrl: url, authToken: null, tenantId: null } });
+    meanwhile = () => save({ prod: { mode: 'auth', gatewayUrl: url, authToken: 'tok-B', tenantId: null } });
+    await hook(null, ['login', '--env', 'prod', '--token', 'tok-A'], '');
+    expect(saved()).toMatchObject({ authToken: 'tok-B', tenantId: null });
+    // CONTROL: alone, the company is saved with its own sign-in.
+    meanwhile = () => {};
+    await hook(null, ['login', '--env', 'prod', '--token', 'tok-A'], '');
+    expect(saved()).toMatchObject({ authToken: 'tok-A', tenantId: 'A' });
+  });
+
+  it('login --token sends nothing to a plain http address off this machine, and says so', async () => {
+    let connected = 0;
+    // An address of this machine that is not one of its loopback names, so a request would arrive here.
+    const lan = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === 'IPv4' && !a.internal)?.address;
+    const listener = createTcp((c) => { connected += 1; c.on('error', () => {}).destroy(); });
+    await new Promise<void>((ok) => listener.listen(0, '0.0.0.0', ok));
+    closers.push(() => listener.close());
+    const gatewayUrl = `http://${lan ?? '0.0.0.0'}:${(listener.address() as AddressInfo).port}`;
+    save({ prod: { mode: 'auth', gatewayUrl, authToken: null, tenantId: null } });
+    const r = await hook(null, ['login', '--env', 'prod', '--token', 'tok-B'], '');
+    expect(connected).toBe(0);
+    expect(r).toMatchObject({ code: 0 });
+    expect(r.out).toContain('Token saved for prod');
+    expect(r.out).toContain('not https');
+    // Still saved, as before: a gateway of one's own may be on plain http.
+    expect(allTextUnder(path.join(home, '.align'))).toContain('tok-B');
+  });
+
+  it.each([
+    ['login --token', ['login', '--env', 'prod', '--token', 'tok-A'], 'Token saved for prod'],
+    ['the offer', ['mcp', '--check-tool-calls', '--approve', '--env', 'prod'], 'Nothing was turned on'],
+  ])('%s ends soon after its time is up when Align accepts the connection and never answers', async (_what, args, said) => {
+    const open = new Set<unknown>();
+    const hole = createTcp((c) => { open.add(c); c.on('error', () => {}).on('close', () => open.delete(c)).resume(); });
+    await new Promise<void>((ok) => hole.listen(0, '127.0.0.1', ok));
+    closers.push(() => hole.close());
+    const gatewayUrl = `http://127.0.0.1:${(hole.address() as AddressInfo).port}`;
+    mkdirSync(path.join(home, '.claude'));
+    save({ prod: { mode: 'auth', gatewayUrl, authToken: 'tok-A', tenantId: null } });
+    const r = await hook(null, args, '');
+    expect(r.out).toContain(said);
+    // Three or five seconds of waiting, and a slow start. An open request would hold it for five minutes.
+    expect(r.ms).toBeLessThan(30_000);
+  });
+
   it('a hook that names no company, such as one a cloned repository carries, sends nothing', async () => {
     const url = await align({ decision: 'allow', reason: '', reference_id: 'r' });
     save({ prod: { mode: 'auth', gatewayUrl: url, authToken: 'tok-A', tenantId: 'A' } });
@@ -278,6 +329,8 @@ describe('align mcp --check-tool-calls', { timeout: 60_000 }, () => {
     expect(r.out).toContain(`Acme at ${new URL(url).host}`);
     expect(r.out).toMatch(/everything the agent put in the call/);
     expect(r.out).toContain('Nothing written');
+    expect(r.out).not.toContain('Done');
+    expect(r.code).toBe(1);
     expect(existsSync(settings())).toBe(false);
   });
   it('goes in with --approve, tied to one company, and --remove takes it out', async () => {
@@ -287,6 +340,28 @@ describe('align mcp --check-tool-calls', { timeout: 60_000 }, () => {
     const r = await mcp(['--remove']);
     expect(r.out).toContain('tool-call check removed');
     expect(existsSync(settings())).toBe(false);
+  });
+  it('turns nothing on when the sign-in changed while Align was asked whose it is', async () => {
+    meanwhile = () => signedIn({ authToken: 'tok-B' });
+    const r = await mcp(['--check-tool-calls', '--approve']);
+    expect(r.out).toContain('the sign-in changed while Align was asked');
+    expect(r.code).toBe(1);
+    expect(existsSync(settings())).toBe(false);
+  });
+  it('is not called done when nothing was written', async () => {
+    writeFileSync(settings(), '{ broken');
+    const r = await mcp(['--check-tool-calls', '--approve']);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('Nothing was turned on. Not written: Claude Code.');
+    expect(r.out).not.toContain('Done');
+    expect(readFileSync(settings(), 'utf8')).toBe('{ broken');
+  });
+  it('names the agent that was not written when another was', async () => {
+    writeFileSync(settings(), '{ broken');
+    mkdirSync(path.join(home, '.cursor'));
+    const r = await mcp(['--check-tool-calls', '--approve']);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Done, but not for Claude Code.');
   });
   it('is refused while the default is local mode, because nothing would be sent', async () => {
     save({ prod: { mode: 'auth', gatewayUrl: url, authToken: 'tok-A', tenantId: null } }, 'local');

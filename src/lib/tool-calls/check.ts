@@ -44,9 +44,15 @@ export function isThisMachine(address: string): boolean {
 /** Node was told not to check who it is talking to, so nothing is said to anybody but this machine. */
 const unverified = (address: string): boolean => process.env['NODE_TLS_REJECT_UNAUTHORIZED'] === '0' && !isThisMachine(address);
 
+/** The one rule for every request here that carries a sign-in. A string is why nothing may be sent. */
+export function whyNotSend(address: string): string | null {
+  if (!mayCarrySecrets(address)) return "Align's address here is not https";
+  return unverified(address) ? 'NODE_TLS_REJECT_UNAUTHORIZED=0 turns off the check of who answers' : null;
+}
+
 /** A redirect is refused rather than followed: it would hand the arguments to an address nobody chose. */
 export async function post(to: Destination, body: ToolCallCheckRequest, waitMs: number, doFetch: typeof fetch = fetch): Promise<{ status: number; body: unknown } | null> {
-  if (!mayCarrySecrets(to.gatewayUrl) || unverified(to.gatewayUrl)) return null;
+  if (whyNotSend(to.gatewayUrl) !== null) return null;
   const signal = AbortSignal.timeout(waitMs);
   try {
     const res = await doFetch(`${to.gatewayUrl.replace(/\/+$/, '')}/tool-call-check`, {
@@ -94,7 +100,7 @@ function verdictIn(body: unknown): Answer | null {
   const message = oneLine(b['message']);
   if ((decision === 'warn' || decision === 'stop') && !message) return null;
   const parts = b['not_checked_parts'];
-  if (parts !== undefined && (!Array.isArray(parts) || (decision === 'allow' && parts.length > 0))) return null;
+  if (parts !== undefined && (!Array.isArray(parts) || !parts.every((p) => typeof p === 'string') || (decision === 'allow' && parts.length > 0))) return null;
   const line = oneLine((b['rule'] as { line?: unknown } | null | undefined)?.line);
   return { kind: 'verdict', decision, ...(message ? { message } : {}), ...(line ? { line } : {}) };
 }
