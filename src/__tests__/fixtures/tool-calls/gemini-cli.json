@@ -1,0 +1,23 @@
+{
+  "_capture": {
+    "how": "Gemini CLI 0.58.0, gemini -p, a scripted stand-in for the model",
+    "date": "2026-12-24",
+    "note": "Values replaced with <removed>. Field names and nesting are as the app sent them."
+  },
+  "payload": {
+    "session_id": "<removed>",
+    "transcript_path": "<removed>",
+    "cwd": "/redacted/project",
+    "hook_event_name": "BeforeTool",
+    "timestamp": "<removed>",
+    "tool_name": "mcp_linear_save_issue",
+    "tool_input": {
+      "title": "<removed>"
+    },
+    "mcp_context": {
+      "server_name": "linear",
+      "tool_name": "save_issue",
+      "url": "http://127.0.0.1:41988/mcp"
+    }
+  }
+}

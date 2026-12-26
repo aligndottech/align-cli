@@ -4,6 +4,7 @@ import path from 'node:path';
 import { carriesLocalEnv, type OnForeign } from './foreign-env.js';
 import { alignServerEntry, type McpFormat } from './mcp-setup.js';
 import { hasSymlinkOnPath, recordedWrite, safeWriteJson, type SafeWriteOptions, safeWriteText } from './safe-config-write.js';
+import { WINDOWS_SHELL_SOURCE } from './windows-shell.js';
 
 // The deterministic auto-alignment layer. The MCP server already had
 // instructions (model discretion); these project-local, committed files make the
@@ -362,7 +363,8 @@ export function writePiProjectMcpConfig(cwd: string, env?: string, onForeign?: O
  * An npm global install on Windows exposes `align.cmd`, and a process spawn
  * resolves a `.cmd` only through a shell - Node's child_process refuses one outright. `cmd`
  * is a real executable, so `cmd /c align` launches and cmd resolves `align` -> `align.cmd`
- * through PATH + PATHEXT. Same form the MCP configs settled on.
+ * through PATH + PATHEXT. Same form the MCP configs settled on. cmd is started by absolute path, and is told not to look in
+ * the current folder, because that folder is a project somebody else can have written (windows-shell.ts).
  *
  * IT BRANCHES AT RUNTIME, NOT HERE. A generated plugin is a file that can be committed,
  * shared, or synced to a machine with a different OS than the one that generated it. Baking
@@ -376,8 +378,11 @@ export function writePiProjectMcpConfig(cwd: string, env?: string, onForeign?: O
 const PLUGIN_SPAWN_PREAMBLE = `// npm installs align.cmd on Windows, which a process spawn cannot resolve without a
 // shell. cmd is a real executable and resolves align.cmd through PATHEXT.
 const ALIGN_IS_WIN = process.platform === "win32";
-const ALIGN_BIN = ALIGN_IS_WIN ? "cmd" : "align";
-const ALIGN_PRE = ALIGN_IS_WIN ? ["/c", "align"] : [];`;
+// Neither a cmd.exe nor an align.cmd lying in the project folder may run.
+${WINDOWS_SHELL_SOURCE}
+const ALIGN_BIN = ALIGN_IS_WIN ? windowsShell() : "align";
+const ALIGN_PRE = ALIGN_IS_WIN ? ["/c", "align"] : [];
+const alignEnv = () => ({ ...process.env, NoDefaultCurrentDirectoryInExePath: "1" });`;
 
 export function piExtensionBody(env?: string): string {
   const envArgs = env && env !== 'prod' ? `, "--env", "${env}"` : '';
@@ -387,6 +392,7 @@ export function piExtensionBody(env?: string): string {
 // missing, slow or unhappy, the edit proceeds untouched.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 
 type PiEvent = { toolName?: string; toolCallId?: string; input?: unknown; content?: unknown[] };
 type PiContext = { sessionManager?: { getSessionId?: () => string | undefined } };
@@ -406,7 +412,7 @@ function askAlign(payload: unknown): Promise<Verdict | null> {
       const child = execFile(
         ALIGN_BIN,
         [...ALIGN_PRE, "check", "--advisory", "--format", "pi"${envArgs}],
-        { timeout: TIMEOUT_MS },
+        { timeout: TIMEOUT_MS, env: alignEnv() },
         (err, stdout) => {
           if (err || !stdout || !stdout.trim()) return resolve(null);
           try {
@@ -555,6 +561,7 @@ export function openCodePluginBody(env?: string): string {
 // back to the model. Non-blocking and fail-open by design: if align is missing, slow or
 // unhappy, the edit proceeds untouched.
 import { execFile } from "node:child_process";
+import { realpathSync } from "node:fs";
 
 const MUTATING_TOOLS = new Set(["edit", "write", "apply_patch"]);
 const TIMEOUT_MS = 10000;
@@ -569,7 +576,7 @@ function askAlign(payload) {
       const child = execFile(
         ALIGN_BIN,
         [...ALIGN_PRE, "check", "--advisory", "--format", "opencode"${envArgs}],
-        { timeout: TIMEOUT_MS },
+        { timeout: TIMEOUT_MS, env: alignEnv() },
         (err, stdout) => {
           if (err || !stdout || !stdout.trim()) return resolve(null);
           try {

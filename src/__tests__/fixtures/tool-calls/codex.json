@@ -1,0 +1,21 @@
+{
+  "_capture": {
+    "how": "Codex CLI 0.179.0, codex exec, local model through ollama",
+    "date": "2026-12-24",
+    "note": "Values replaced with <removed>. Field names and nesting are as the app sent them."
+  },
+  "payload": {
+    "session_id": "<removed>",
+    "turn_id": "<removed>",
+    "transcript_path": "<removed>",
+    "cwd": "/redacted/project",
+    "hook_event_name": "PreToolUse",
+    "model": "<removed>",
+    "permission_mode": "default",
+    "tool_name": "mcp__linear__save_issue",
+    "tool_input": {
+      "title": "<removed>"
+    },
+    "tool_use_id": "<removed>"
+  }
+}

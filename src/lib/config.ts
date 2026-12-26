@@ -7,7 +7,7 @@ import { STORABLE_PROVIDERS, type StoredProviderId } from './llm-providers.js';
 import { type ActiveScope, CONFLUENCE_PAGE_ID, type Narrowing, NOTION_ID, type StoredScope } from './scope-values.js';
 
 import { asDestinationName, type TeamDestinationName, validateDestinationName } from './destination-name.js';
-import { assertTransport } from './destination-trust.js';
+import { assertTransport, sameAddress } from './destination-trust.js';
 import { agentDestinationChange } from './agent-connect/agent-destination.js';
 import { alignConfigDir, ensurePrivateDir, tightenFile } from './private-files.js';
 import { defaultTokenVault, type TokenVault } from './token-store.js';
@@ -22,6 +22,8 @@ export interface EnvironmentConfig {
   gatewayUrl: string;
   authToken: string | null;
   tenantId: string | null;
+  /** The address that said the company is `tenantId`. ALIGN_GATEWAY_URL can name another one later, and the company is not true there. */
+  tenantGatewayUrl?: string;
   ngrokUrl?: string;
   mode: 'demo' | 'auth' | 'local-embedded';
   localDbPath?: string;
@@ -220,6 +222,7 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     askKeyOfferDismissed?: boolean;
     teamScopeDisclosedFor?: string[];
     shareDestination?: string;
+    toolCallNotesRemoved?: string;
     /** `align connect agents`, by agent destination name. */
     agentConnects?: Record<string, AgentConnectRecord>;
   }>({
@@ -352,14 +355,19 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     if (!base.authToken && process.env['ALIGN_TOKEN']) {
       base.authToken = process.env['ALIGN_TOKEN'];
     }
-    if (!base.tenantId && process.env['ALIGN_TENANT_ID']) {
-      base.tenantId = process.env['ALIGN_TENANT_ID'];
-    }
     if (process.env['ALIGN_GATEWAY_URL']) {
       base.gatewayUrl = process.env['ALIGN_GATEWAY_URL'];
     }
+    // Absent in a file an older version wrote: then nothing says it is wrong, and it is kept.
+    if (base.tenantGatewayUrl !== undefined && sameAddress(base.tenantGatewayUrl) !== sameAddress(base.gatewayUrl)) base.tenantId = null;
+    if (!base.tenantId && process.env['ALIGN_TENANT_ID']) {
+      base.tenantId = process.env['ALIGN_TENANT_ID'];
+    }
     return base;
   };
+  /** Where a company was just read. A team destination has one address of its own, which nothing overrides. */
+  const readAt = (env: EnvName): Pick<Partial<EnvironmentConfig>, 'tenantGatewayUrl'> =>
+    Object.hasOwn(DEFAULTS, env) ? { tenantGatewayUrl: heldEnvironment(env).gatewayUrl } : {};
   const agentRecord = (name: string): AgentConnectRecord | null => {
     const all = store.get('agentConnects') ?? {};
     return Object.hasOwn(all, name) ? all[name]! : null;
@@ -377,6 +385,15 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
       if (held.authToken && agentDestinationChange({ getAgentConnect: agentRecord }, env, held) !== null) return { ...held, authToken: null };
       return held;
     },
+    /** Every sign-in in the file, with the address its company was read at. Nothing from the shell: this says what is saved, not what is used. */
+    savedSignIns(): Array<Pick<EnvironmentConfig, 'gatewayUrl' | 'tenantId' | 'authToken'>> {
+      return Object.entries(getEnvs()).filter(([, e]) => Boolean(e)).map(([name, e]) => ({
+        gatewayUrl: e.tenantGatewayUrl ?? e.gatewayUrl ?? defaultGatewayUrlFor(name), tenantId: e.tenantId ?? null, authToken: e.authToken ?? null,
+      }));
+    },
+    /** Changes each time `align mcp --remove` takes the notes of missed tool calls away, so a process already at work can tell. */
+    getToolCallNotesRemoved(): string | null { return store.get('toolCallNotesRemoved') ?? null; },
+    markToolCallNotesRemoved() { store.set('toolCallNotesRemoved', randomUUID()); },
     /** The destination exactly as saved, with no agent guard: only code that compares it to the agent record should use it. */
     getHeldEnvironment: heldEnvironment,
     /** One write: a crash cannot leave a token saved without the gateway it belongs to. */
@@ -418,11 +435,27 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     clearShareDestination() { store.delete('shareDestination'); },
     setAuthToken(env: EnvName, token: string) {
       const envs = getEnvs();
-      store.set('environments', { ...envs, [env]: { ...(envs[env] ?? {}), authToken: token } });
+      const next: Partial<EnvironmentConfig> = { ...(envs[env] ?? {}), authToken: token };
+      // The company belongs to the token it was read with. Another token can be another company's, so whoever saves one sets it again.
+      if (heldEnvironment(env).authToken !== token) {
+        delete next.tenantId;
+        delete next.tenantGatewayUrl;
+      }
+      store.set('environments', { ...envs, [env]: next });
     },
     setTenantId(env: EnvName, tenantId: string) {
       const envs = getEnvs();
-      store.set('environments', { ...envs, [env]: { ...(envs[env] ?? {}), tenantId } });
+      store.set('environments', { ...envs, [env]: { ...(envs[env] ?? {}), tenantId, ...readAt(env) } });
+    },
+    /**
+     * The company, for the sign-in and the address it was read with, and no other. False, and nothing saved, when either changed while
+     * the server was asked: a second sign-in would otherwise be labelled with the first one's company.
+     */
+    setVerifiedTenantId(env: EnvName, read: Pick<EnvironmentConfig, 'authToken' | 'gatewayUrl'>, tenantId: string): boolean {
+      const envs = getEnvs();
+      if (!read.authToken || envs[env]?.authToken !== read.authToken || sameAddress(heldEnvironment(env).gatewayUrl) !== sameAddress(read.gatewayUrl)) return false;
+      store.set('environments', { ...envs, [env]: { ...envs[env], tenantId, ...readAt(env) } });
+      return true;
     },
     setNgrokUrl(url: string) {
       const envs = getEnvs();

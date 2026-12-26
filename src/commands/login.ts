@@ -1,12 +1,16 @@
+import { dropUnsendable } from '../lib/tool-calls/late-records.js';
+import { savedLateSignIns } from './tool-call.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import type { Command } from 'commander';
 import * as p from '@clack/prompts';
 import chalk from 'chalk';
+import { verifyBounded } from '../lib/agent-connect/agent-token.js';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { agentDestinationChange, agentsCommand, loginRefusalForAgentName } from '../lib/agent-connect/agent-destination.js';
 import { loginInteractive, saveTeamToken } from '../lib/login-flow.js';
 import { visible } from '../lib/share/visible.js';
+import { whyNotSend } from '../lib/tool-calls/check.js';
 import { commandIntro } from '../lib/brand.js';
 import { formatLoginExpiry } from '../lib/login-expiry.js';
 
@@ -45,7 +49,14 @@ export function registerLoginCommands(program: Command): void {
       }
       if (opts.token) {
         config.setAuthToken(envName, opts.token);
+        // Best effort: a server that does not answer now leaves the company unknown, never the old one.
+        // Saving a token never sent it before. So it is not sent now over an address anybody on the way can read, or to one that only a
+        // variable names, which a project or a wrapper can set. `align mcp --check-tool-calls` asks a person about such an address.
+        const unsafe = whyNotSend(env.gatewayUrl) ?? (process.env['ALIGN_GATEWAY_URL'] ? "Align's address comes from ALIGN_GATEWAY_URL here" : null);
+        const who = unsafe ?? (await verifyBounded(env.gatewayUrl, opts.token, 3_000).catch(() => 'did not answer'));
+        if (typeof who !== 'string') config.setVerifiedTenantId(envName, { authToken: opts.token, gatewayUrl: env.gatewayUrl }, who.tenantId);
         p.log.success(`Token saved for ${envName}`);
+        if (unsafe) p.log.info(`Nobody was asked whose token it is, because ${unsafe}.`);
         return;
       }
 
@@ -72,6 +83,7 @@ export function registerLoginCommands(program: Command): void {
       // A team destination keeps its entry (gateway, web app) and loses only the token, so `align login --env <name>` renews it.
       if (config.hasTeamDestination(envName)) config.clearTeamToken(envName);
       else config.clear(envName);
+      dropUnsendable(savedLateSignIns(config));
       console.log(chalk.green(`Logged out of ${envName}`));
     });
 

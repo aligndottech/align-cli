@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type FakeGateway, startFakeGateway } from '../../__tests__/helpers/fake-agent-gateway.js';
 import { checkAgentToken, findOwnAgentToken, revokeOwnToken } from '../agent-connect/agent-token.js';
@@ -115,6 +117,25 @@ describe('checkAgentToken', () => {
     if (!r.ok) expect(r.reason).toContain('did not answer within 150 ms');
     expect(Date.now() - started).toBeLessThan(2_000);
     gw.hangMe = false;
+  });
+
+  it.each([['/auth/me', 'did not answer within'], ['/decisions/smart-search', 'did not answer within']])('ends the request it gave up on, at %s, so nothing keeps the process alive', async (stuck, reason) => {
+    let closed = false;
+    const server = createServer((req, res) => {
+      if (req.url === stuck) return void res.on('close', () => { closed = true; });
+      const me = { user: { id: 'u', email: 'ana@acme.example', role: 'member' }, tenant: { id: 'tenant-acme', name: 'Acme' } };
+      const [status, body] = req.url === '/auth/me' ? [200, me] : [403, { error: 'forbidden', message: 'Not for an agent token.' }];
+      res.writeHead(status as number, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    try {
+      const r = await checkAgentToken({ gatewayUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: AGENT, own: null, deadlineMs: 300 });
+      expect(r).toMatchObject({ ok: false, reason: expect.stringContaining(reason) });
+      await expect.poll(() => closed).toBe(true);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it('never puts the token in any reason it returns', async () => {

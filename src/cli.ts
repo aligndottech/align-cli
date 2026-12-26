@@ -13,12 +13,12 @@ import { printRedactionNotice } from './lib/redaction-notice.js';
 const { version } = pkg;
 
 /**
- * `check --advisory` before Align is set up: the plugin hook runs it for people who never ran
+ * `check --advisory` or `check --tool-call` before Align is set up: a hook runs it for people who never ran
  * setup, and it must say nothing and write nothing. Opening the config store creates ~/.align,
  * so the root hooks that do it skip this run (and the gate in check.ts then sees an untouched home).
  */
 function isUnconfiguredAdvisory(actionCommand: Command): boolean {
-  return actionCommand.name() === 'check' && actionCommand.opts()['advisory'] === true && !isAlignSetUp(process.cwd());
+  return actionCommand.name() === 'check' && (actionCommand.opts()['advisory'] === true || actionCommand.opts()['toolCall'] !== undefined) && !isAlignSetUp(process.cwd());
 }
 
 /** Where every hidden command is documented; `align --help` points here instead of listing them. */

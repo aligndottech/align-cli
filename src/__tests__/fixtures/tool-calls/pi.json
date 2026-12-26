@@ -1,0 +1,16 @@
+{
+  "_capture": {
+    "how": "pi 1.2.0, pi -p, local model through ollama. The tool_call event as an extension receives it",
+    "date": "2026-12-24",
+    "note": "Values replaced with <removed>. Field names and nesting are as the app sent them."
+  },
+  "payload": {
+    "type": "tool_call",
+    "toolName": "mcp__linear__save_issue",
+    "toolCallId": "<removed>",
+    "parentToolCallId": "<removed>",
+    "input": {
+      "title": "<removed>"
+    }
+  }
+}

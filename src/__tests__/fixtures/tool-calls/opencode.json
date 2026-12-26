@@ -1,0 +1,38 @@
+{
+  "_capture": {
+    "how": "OpenCode 2.4.4, opencode run, local model through ollama. The execute.before event as a plugin receives it",
+    "date": "2026-12-24",
+    "note": "Values replaced with <removed>. Field names and nesting are as the app sent them."
+  },
+  "payload": {
+    "tool": "linear_save_issue",
+    "info": {
+      "name": "save_issue",
+      "options": {
+        "namespace": "linear",
+        "codemode": true
+      },
+      "input": {
+        "$schema": "<removed>",
+        "type": "<removed>",
+        "properties": {
+          "title": {
+            "type": "<removed>"
+          }
+        },
+        "required": [
+          "<removed>"
+        ]
+      },
+      "id": "<removed>"
+    },
+    "codemode": true,
+    "sessionID": "<removed>",
+    "agent": "<removed>",
+    "messageID": "<removed>",
+    "id": "<removed>",
+    "input": {
+      "title": "<removed>"
+    }
+  }
+}

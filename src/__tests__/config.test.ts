@@ -40,6 +40,31 @@ describe('config store', () => {
     expect(c.listTeamDestinationNames()).toEqual([]);
   });
 
+  it('a company is used only at the address that named it, however that address is written', () => {
+    const c = createConfigStore();
+    c.setAuthToken('prod', 't');
+    vi.stubEnv('ALIGN_GATEWAY_URL', 'https://own.test');
+    expect(c.setVerifiedTenantId('prod', { authToken: 't', gatewayUrl: 'https://own.test' }, 'B')).toBe(true);
+    for (const same of ['https://own.test', 'https://own.test/', 'https://OWN.test:443']) {
+      vi.stubEnv('ALIGN_GATEWAY_URL', same);
+      expect(c.getEnvironment('prod').tenantId, same).toBe('B');
+    }
+    for (const other of ['', 'https://other.test', 'http://own.test', 'https://own.test/other']) {
+      vi.stubEnv('ALIGN_GATEWAY_URL', other);
+      expect(c.getEnvironment('prod'), other).toMatchObject({ authToken: 't', tenantId: null });
+    }
+    expect(c.savedSignIns()).toEqual([{ gatewayUrl: 'https://own.test', tenantId: 'B', authToken: 't' }]);
+    // Another sign-in starts without a company, and without the address.
+    c.setAuthToken('prod', 't2');
+    expect(c.savedSignIns()).toEqual([{ gatewayUrl: 'https://api.align.tech', tenantId: null, authToken: 't2' }]);
+  });
+  it('a company saved by a version that kept no address is still used', () => {
+    const c = createConfigStore();
+    c.setAuthToken('prod', 't');
+    c.setTenantId('prod', 'A');
+    expect(c.getEnvironment('prod').tenantId).toBe('A');
+  });
+
   it('stores, reads and clears the chosen launch agent', () => {
     const c = createConfigStore();
     expect(c.getAgent()).toBeUndefined();

@@ -61,7 +61,7 @@ align connect adr-guard       Record which ADRs replaced which, from an ADR Guar
                               flags: --file --limit --env
 
 align check                   Check current changes against the decision graph (exit 1 = a conflict that refuses; a model-only verdict is a question and exits 0)
-                              flags: --env --all --hook --advisory --format --block-on-critical --adjudicate-deferred --refresh-local --ci --json --title --base --decisions-file --depth --resolve
+                              flags: --env --all --hook --advisory --format --tool-call --tool-call-host --tool-call-company --tool-calls-missed --block-on-critical --adjudicate-deferred --refresh-local --ci --json --title --base --decisions-file --depth --resolve
 align review                  same as align check
 
 align backlog <decision>      Turn a decision into one issue per task, created straight away in Linear, GitHub Issues or Jira (the first run asks where; later runs reuse it)
@@ -72,7 +72,7 @@ align share [ids]             Share ratified local decisions, and your judgement
 align push                    same as align share
 
 align mcp                     Run Align as an MCP server for any MCP-capable agent (Claude, Cursor, VS Code, Windsurf, Zed, Codex, Gemini, ...)
-                              flags: --env --setup --install --remove --created-before
+                              flags: --env --setup --install --remove --check-tool-calls --approve --created-before
 
 align agents                  List the coding agents Align works with: installed or not, how Align connects, how to install
                               flags: --json

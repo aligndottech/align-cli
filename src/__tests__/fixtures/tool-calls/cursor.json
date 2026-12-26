@@ -1,0 +1,26 @@
+{
+  "_capture": {
+    "how": "Cursor CLI 2026.11.17, cursor-agent -p, Cursor hosted model",
+    "date": "2026-12-24",
+    "note": "Values replaced with <removed>. Field names and nesting are as the app sent them."
+  },
+  "payload": {
+    "conversation_id": "<removed>",
+    "generation_id": "<removed>",
+    "model": "<removed>",
+    "tool_name": "save_issue",
+    "tool_input": "{\"title\": \"<removed>\"}",
+    "tool_use_id": "<removed>",
+    "mcp_server_name": "linear",
+    "mcp_server_url": "http://127.0.0.1:41988/mcp",
+    "url": "http://127.0.0.1:41988/mcp",
+    "session_id": "<removed>",
+    "hook_event_name": "beforeMCPExecution",
+    "cursor_version": "2026.11.17-f532c45",
+    "workspace_roots": [
+      "<removed>"
+    ],
+    "user_email": "<removed>",
+    "transcript_path": "<removed>"
+  }
+}
