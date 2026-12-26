@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { tightenFile } from './private-files.js';
@@ -9,12 +9,14 @@ import { createHash, randomUUID } from 'node:crypto';
  * back to the NEXT advisory hook invocation.
  *
  * The hook is retrieval-only inside its window - adjudication measured ~11s against a ~10s
- * host budget, and in local mode it is also the pipeline's only provider egress. So under
- * `--block-on-critical` the hook spawns a detached adjudicator and exits; the adjudicator
- * writes its verdict here; and the next PreToolUse reads it. A verdict names the exact
- * CHANGE it judged (see `changeIdentityHash` in commands/check.ts - tool, target file,
- * replaced text and new text, not the new text alone), because a deny must hit a RETRY of
- * the adjudicated change and nothing else.
+ * host budget, and in local mode it is also the pipeline's only provider egress. So when the
+ * verdict did not fit, the hook spawns a detached adjudicator and exits (by default, and always
+ * under `--block-on-critical`); the adjudicator writes its verdict here; and the next hook call
+ * reads it. Two readers, one store: the next PreToolUse proposing the SAME change reads it by
+ * CHANGE identity (see `changeIdentityHash` in commands/check.ts - tool, target file, replaced
+ * text and new text, not the new text alone) and may deny it under the flag; and the next hook
+ * call for the same FILE reads it by file (`unseenVerdictsFor`) and shows it once, as advice
+ * about the earlier change, which can never deny.
  *
  * Everything here is best-effort and fail-open, like advisory-dedup one file over: a
  * malformed store, a full disk or a lost race must never block an edit or error a hook.
@@ -77,11 +79,23 @@ export interface StoredVerdict {
    */
   adjudicated: boolean;
   conflicts: VerdictConflict[];
+  /**
+   * Set once this verdict has been shown to the agent as context on a later hook call (or was shown inline when it
+   * was computed). Advisory only: it never touches `blockableVerdictFor`, because a retry of the judged change must
+   * still be answered whatever was shown. Optional so an older writer's rows read as "not shown", and
+   * the schema number above stays put - an older CLI ignores the field rather than choking on it.
+   */
+  pickedUp?: boolean;
 }
+
+/** Which verdict, not just which change: the same change can be judged again while an earlier verdict is on its way out. */
+export type VerdictKey = Pick<StoredVerdict, 'contentHash' | 'ts'>;
 
 interface PendingMark {
   ts: number;
   contentHash: string;
+  /** Names the one worker that holds this slot, so only it gives the slot back. */
+  id?: string;
 }
 
 interface Store {
@@ -131,10 +145,20 @@ export function privateTmpDir(): string | null {
 }
 
 /**
- * Scoped by environment as well as directory: a verdict adjudicated against the prod graph
- * must not answer a proposal made after the user switched to `--local`. Same reasoning as
- * the change hash - the key has to be as specific as the thing it identifies.
+ * Who a stored verdict may be shown to: the environment, and the sign-in it was asked under. It holds decision titles
+ * and reasons that sign-in was allowed to read, so after a switch of account, or of `--local` for prod, it answers
+ * nothing. A hash, because the credential itself must not reach a file name or a payload. A renewed token counts as
+ * another sign-in: that costs one verdict, and the other way round would cost a leak.
  */
+export function verdictScope(
+  envName: string,
+  account: { gatewayUrl?: string; tenantId?: string | null; authToken?: string | null; localDbPath?: string },
+): string {
+  const who = JSON.stringify([account.gatewayUrl, account.tenantId, account.authToken, account.localDbPath].map((v) => v ?? null));
+  return `${envName}:${createHash('sha256').update(who).digest('hex').slice(0, 16)}`;
+}
+
+/** Scoped by `verdictScope` as well as directory: the key has to be as specific as the thing it identifies. */
 function storePath(cwd: string, envName: string): string | null {
   const dir = privateTmpDir();
   if (!dir) return null;
@@ -188,6 +212,7 @@ function toVerdict(raw: unknown): StoredVerdict | null {
     contentHash: r['contentHash'],
     adjudicated: r['adjudicated'] === true,
     conflicts,
+    ...(r['pickedUp'] === true ? { pickedUp: true } : {}),
   };
 }
 
@@ -196,7 +221,7 @@ function toPending(raw: unknown): PendingMark | null {
   const r = raw as Record<string, unknown>;
   if (typeof r['ts'] !== 'number' || !Number.isFinite(r['ts'])) return null;
   if (typeof r['contentHash'] !== 'string' || !r['contentHash']) return null;
-  return { ts: r['ts'], contentHash: r['contentHash'] };
+  return { ts: r['ts'], contentHash: r['contentHash'], ...(typeof r['id'] === 'string' ? { id: r['id'] } : {}) };
 }
 
 /**
@@ -233,18 +258,105 @@ function readStore(cwd: string, envName: string): Store {
  * symlink at the temp path makes the write FAIL rather than land on its target, and
  * `renameSync` then only ever moves a file we just created ourselves.
  */
-function writeStore(cwd: string, envName: string, store: Store): void {
+function writeStore(cwd: string, envName: string, store: Store): boolean {
   const file = storePath(cwd, envName);
-  if (!file) return;
+  if (!file) return false;
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tmp, JSON.stringify(store), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     renameSync(tmp, file);
+    return true;
   } catch {
     try {
       unlinkSync(tmp);
     } catch {
       // Nothing to clean up.
+    }
+    return false;
+  }
+}
+
+/**
+ * How long a writer waits for another one. A writer holds the lock for one small read and one small write, so a real
+ * wait is milliseconds; this bounds only a holder that is stuck. Past it the write goes ahead without the lock, as
+ * every write did before there was one: at worst a verdict is lost, never an edit held.
+ */
+const LOCK_WAIT_MS = 500;
+/**
+ * A lock older than this was left by a writer that died between taking and releasing it. Holders take milliseconds,
+ * so this is generous, and it is what a crashed holder costs the writers after it: each waits LOCK_WAIT_MS until then.
+ */
+const LOCK_STALE_MS = 2_000;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * `wx` takes the lock only when no one holds it, and writes this writer's token into it. False when it could not be
+ * taken in time.
+ *
+ * Breaking a stale lock is check-then-act: two writers that both saw it stale can both go on to write. That needs a
+ * dead holder and two writers in the same instant, and it ends where every write ended before there was a lock - a
+ * possible lost verdict, never a held edit - so it is accepted rather than paid for with a heavier lock.
+ */
+function takeLock(lock: string, token: string): boolean {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const fd = openSync(lock, 'wx', 0o600);
+      try {
+        writeFileSync(fd, token);
+      } finally {
+        closeSync(fd);
+      }
+      return true;
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'EEXIST') return false;
+    }
+    if (Date.now() >= deadline) return false;
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
+      else sleepSync(10);
+    } catch {
+      // Released, or broken by another writer, between the open and here: try again.
+    }
+  }
+}
+
+/**
+ * The one way to change the store. Every writer reads the whole store and writes it back, so two at once lose
+ * whichever wrote first: the detached adjudicator recording a verdict while the hook marks another one shown is the
+ * normal case, not an edge. The rename makes the file swap atomic; this lock makes read-change-write one step.
+ * `change` runs once the lock is held, so a clock it reads is never older than a row another writer has just added.
+ */
+function updateStore(cwd: string, envName: string, change: (store: Store) => void): void {
+  const file = storePath(cwd, envName);
+  if (!file) return;
+  withFileLock(`${file}.lock`, () => {
+    const store = readStore(cwd, envName);
+    change(store);
+    writeStore(cwd, envName, store);
+  });
+}
+
+/**
+ * Run `fn` holding the lock at `lock`, or without it once the wait runs out. Released only while it is still this
+ * writer's: a holder slower than LOCK_STALE_MS had its lock broken and taken by another writer, and must not remove
+ * that one. Exported for its tests.
+ */
+export function withFileLock(lock: string, fn: (held: boolean) => void): void {
+  const token = randomUUID();
+  const held = takeLock(lock, token);
+  try {
+    fn(held);
+  } finally {
+    if (held) {
+      try {
+        if (readFileSync(lock, 'utf8') === token) unlinkSync(lock);
+      } catch {
+        // Broken as stale by another writer, who released it: nothing left to release.
+      }
     }
   }
 }
@@ -286,19 +398,27 @@ export function recordVerdict(
   cwd: string,
   envName: string,
   verdict: StoredVerdict,
-  now: number = Date.now(),
+  now?: number,
+  /** The slot this check held (reserveAdjudication), given back with the verdict. Another worker's is never touched. */
+  reservation?: string,
 ): void {
-  const store = readStore(cwd, envName);
-  store.verdicts = [
-    verdict,
-    ...store.verdicts.filter(v => v.contentHash !== verdict.contentHash && fresh(v.ts, now, ttlFor(v))),
-  ].slice(0, MAX_STORED_VERDICTS);
-  // A landed verdict supersedes the pending marker that announced it was coming.
-  store.pending = store.pending.filter(
-    m => m.contentHash !== verdict.contentHash && fresh(m.ts, now, PENDING_TTL_MS),
-  );
-  writeStore(cwd, envName, store);
+  updateStore(cwd, envName, store => {
+    const at = now ?? Date.now();
+    store.verdicts = [
+      verdict,
+      ...store.verdicts.filter(v => v.contentHash !== verdict.contentHash && fresh(v.ts, at, ttlFor(v))),
+    ].slice(0, MAX_STORED_VERDICTS);
+    store.pending = store.pending.filter(
+      m => (reservation === undefined || m.id !== reservation) && fresh(m.ts, at, PENDING_TTL_MS),
+    );
+  });
 }
+
+const adjudicationExistsIn = (store: Store, contentHash: string, now: number): boolean =>
+  store.pending.some(m => m.contentHash === contentHash && fresh(m.ts, now, PENDING_TTL_MS))
+  || store.verdicts.some(v => v.contentHash === contentHash && fresh(v.ts, now, ttlFor(v)));
+
+const inFlightIn = (store: Store, now: number): number => store.pending.filter(m => fresh(m.ts, now, PENDING_TTL_MS)).length;
 
 /** True when a fresh adjudication of this exact change is already in flight or decided. */
 export function adjudicationExistsFor(
@@ -307,33 +427,75 @@ export function adjudicationExistsFor(
   contentHash: string,
   now: number = Date.now(),
 ): boolean {
-  const store = readStore(cwd, envName);
-  if (store.pending.some(m => m.contentHash === contentHash && fresh(m.ts, now, PENDING_TTL_MS))) {
-    return true;
-  }
-  return store.verdicts.some(v => v.contentHash === contentHash && fresh(v.ts, now, ttlFor(v)));
+  return adjudicationExistsIn(readStore(cwd, envName), contentHash, now);
 }
 
 /** How many adjudicators are currently believed to be running for this project. */
 export function inFlightAdjudications(cwd: string, envName: string, now: number = Date.now()): number {
-  return readStore(cwd, envName).pending.filter(m => fresh(m.ts, now, PENDING_TTL_MS)).length;
+  return inFlightIn(readStore(cwd, envName), now);
 }
 
 /**
- * Mark one change as being adjudicated. Per-change, not a single slot: two interleaved
- * edits used to evict each other's marker, so the debounce silently stopped covering the
- * exact case it exists for.
+ * Take one of the MAX_CONCURRENT_ADJUDICATIONS slots for this change, or null when they are all taken or the change is
+ * already being judged or decided. Asking and taking are one step under the lock: two hooks that both read "two
+ * running" would otherwise both start a third. So, unlike every other write here, it does nothing without the lock -
+ * a check that does not start costs a verdict, never an edit.
+ *
+ * Slots are per change, not a single one: two interleaved edits used to evict each other's marker, so the debounce
+ * silently stopped covering the exact case it exists for.
  */
-export function markAdjudicationPending(
+export function reserveAdjudication(cwd: string, envName: string, contentHash: string, now?: number): string | null {
+  const file = storePath(cwd, envName);
+  if (!file) return null;
+  let taken: string | null = null;
+  withFileLock(`${file}.lock`, (held) => {
+    if (!held) return;
+    const at = now ?? Date.now();
+    const store = readStore(cwd, envName);
+    if (adjudicationExistsIn(store, contentHash, at) || inFlightIn(store, at) >= MAX_CONCURRENT_ADJUDICATIONS) return;
+    const id = randomUUID();
+    store.pending = [{ ts: at, contentHash, id }, ...store.pending.filter(m => fresh(m.ts, at, PENDING_TTL_MS))];
+    if (writeStore(cwd, envName, store)) taken = id;
+  });
+  return taken;
+}
+
+/** Give a slot back, for a check that never started: it must not block a retry or count as running. */
+export function releaseAdjudication(cwd: string, envName: string, reservation: string): void {
+  updateStore(cwd, envName, store => {
+    store.pending = store.pending.filter(m => m.id !== reservation);
+  });
+}
+
+/**
+ * What the NEXT hook call shows the agent for this file: verdicts that finished after the hook window closed, were
+ * not shown yet, and are still within their lifetime. Same store and same file as `blockableVerdictFor`, read by a
+ * different key on purpose - the next edit is a different change, so the change identity cannot match, and the
+ * output it feeds is advisory context, never a deny. Newest first. An unadjudicated row (the check could not
+ * judge) is not a verdict and is never returned.
+ */
+export function unseenVerdictsFor(
   cwd: string,
   envName: string,
-  contentHash: string,
+  filePath: string,
   now: number = Date.now(),
-): void {
-  const store = readStore(cwd, envName);
-  store.pending = [
-    { ts: now, contentHash },
-    ...store.pending.filter(m => m.contentHash !== contentHash && fresh(m.ts, now, PENDING_TTL_MS)),
-  ].slice(0, MAX_STORED_VERDICTS);
-  writeStore(cwd, envName, store);
+): StoredVerdict[] {
+  return readStore(cwd, envName)
+    .verdicts.filter(v => v.filePath === filePath && v.adjudicated && !v.pickedUp && fresh(v.ts, now, VERDICT_TTL_MS))
+    .sort((a, b) => b.ts - a.ts);
+}
+
+/**
+ * Record that these verdicts reached the agent. Only the very ones it was shown: a newer verdict for the same change,
+ * recorded while the hook was writing its output, stays unseen. It runs after the output, so a verdict is shown at
+ * least once: two hooks at the same moment can both show it, and a hook that dies first leaves it for the next.
+ */
+export function markVerdictsPickedUp(cwd: string, envName: string, shown: readonly VerdictKey[], now?: number): void {
+  if (!shown.length) return;
+  updateStore(cwd, envName, store => {
+    const at = now ?? Date.now();
+    store.verdicts = store.verdicts
+      .filter(v => fresh(v.ts, at, ttlFor(v)))
+      .map(v => (shown.some(k => k.contentHash === v.contentHash && k.ts === v.ts) ? { ...v, pickedUp: true } : v));
+  });
 }

@@ -21,7 +21,7 @@ export default defineConfig({
     // L6: the launcher starts a detached `align sync` for a due source. No test may start a real one from a developer's own state directory.
     // No test may reach a real OS keychain (macOS Keychain, secret-tool, DPAPI): the token store stays on the config file unless a test injects a fake vault.
     // The edit hook starts a detached refresh of an imported local graph; only the tests of that refresh turn it back on.
-    env: { ALIGN_NO_SYNC: '1', ALIGN_AUTO_REFRESH: '0', ALIGN_NO_TRUSTED_BIN: '1', ALIGN_TOKEN_STORE: 'file', NODE_OPTIONS: nodeOptions },
+    env: { ALIGN_NO_SYNC: '1', ALIGN_AUTO_REFRESH: '0', ALIGN_HOOK_DEFERRED: 'off', ALIGN_NO_TRUSTED_BIN: '1', ALIGN_TOKEN_STORE: 'file', NODE_OPTIONS: nodeOptions },
     // No test may read or write the developer's real home folder (~/.claude, ~/.config/align-cli, ~/.local/state).
     // This points HOME at a temp folder before any test module is imported; see helpers/isolated-home.ts.
     setupFiles: ['src/__tests__/helpers/isolated-home.setup.ts'],
