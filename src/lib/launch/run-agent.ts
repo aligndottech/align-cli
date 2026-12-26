@@ -5,6 +5,7 @@ import type { LaunchSpec } from './adapters/claude-code.js';
 import { GIT_ENV_CONFIG_KEY } from '../git-safe-env.js';
 import { PROVIDER_ENV_VARS } from '../llm-providers.js';
 import { STARTUP_ENV } from '../startup-env.js';
+import { windowsShell } from '../windows-shell.js';
 
 export interface RunDeps {
   spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -55,7 +56,7 @@ export function winShimCommand(spec: Pick<LaunchSpec, 'bin' | 'args'>): { comman
     }
   });
   const line = [spec.bin, ...spec.args].map(winQuote).join(' ');
-  return { command: 'cmd.exe', args: ['/d', '/s', '/c', `"${line}"`] };
+  return { command: windowsShell(), args: ['/d', '/s', '/c', `"${line}"`] };
 }
 
 /**

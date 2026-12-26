@@ -84,7 +84,8 @@ describe('runAgent on win32', () => {
     const f = exiting(0);
     await runAgent({ ...spec, bin: 'C:\\npm\\claude.cmd', args: ['--resume', 'a b'] }, deps({ platform: 'win32', spawn: f.spawn }));
     const [cmd, args, opts] = f.spawnMock.mock.calls[0] as unknown as [string, string[], { windowsVerbatimArguments?: boolean }];
-    expect(cmd).toBe('cmd.exe');
+    // By absolute path: a bare cmd.exe is looked for in the project folder first.
+    expect(cmd).toMatch(/^[A-Z]:\\.*\\cmd\.exe$/i);
     expect(args.slice(0, 3)).toEqual(['/d', '/s', '/c']);
     expect(args[3]).toBe('""C:\\npm\\claude.cmd" "--resume" "a b""');
     expect(opts.windowsVerbatimArguments).toBe(true);

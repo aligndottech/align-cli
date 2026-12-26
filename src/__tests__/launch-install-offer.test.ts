@@ -60,7 +60,7 @@ describe('offerInstall: an npm installer', () => {
     const { d } = deps({ platform: 'win32', onPath: vi.fn(() => 'C:\\nodejs\\npm.cmd') });
     expect(await offerInstall(codex, d)).toBe('installed');
     expect(d.spawn).toHaveBeenCalledExactlyOnceWith(
-      'cmd.exe',
+      expect.stringMatching(/^[A-Z]:\\.*\\cmd\.exe$/i),
       ['/d', '/s', '/c', '""C:\\nodejs\\npm.cmd" "i" "-g" "@openai/codex""'],
       expect.objectContaining({ shell: false, stdio: 'inherit', windowsVerbatimArguments: true }),
     );
