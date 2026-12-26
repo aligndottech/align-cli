@@ -91,7 +91,11 @@ export function removeToolCallChecks(): number {
     }
   }
   // Last, and marked first: a hook or a sender already at work then writes nothing that stays.
-  createConfigStore().markToolCallNotesRemoved();
+  try {
+    createConfigStore().markToolCallNotesRemoved();
+  } catch {
+    // A config nobody can write is no reason to leave the notes.
+  }
   dropAll();
   return removed;
 }
