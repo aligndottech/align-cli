@@ -11,7 +11,7 @@
  *
  * Time is injected everywhere; no test sleeps.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,17 +21,19 @@ import { fileURLToPath } from 'node:url';
 import {
   adjudicationExistsFor,
   blockableVerdictFor,
-  clearAdjudicationPending,
   contentHashOf,
   inFlightAdjudications,
-  markAdjudicationPending,
   markVerdictsPickedUp,
   MAX_STORED_VERDICTS,
   PENDING_TTL_MS,
   recordVerdict,
+  releaseAdjudication,
+  reserveAdjudication,
   type StoredVerdict,
   unseenVerdictsFor,
   VERDICT_TTL_MS,
+  type VerdictKey,
+  verdictScope,
   withFileLock,
 } from '../lib/advisory-verdict.js';
 
@@ -57,6 +59,8 @@ function verdict(overrides: Partial<StoredVerdict> = {}): StoredVerdict {
     ...overrides,
   };
 }
+
+const key = (contentHash: string, ts = T0): VerdictKey => ({ contentHash, ts });
 
 /** Each test gets its own cwd key so stores cannot bleed between tests. */
 let seq = 0;
@@ -176,7 +180,7 @@ describe('blockable verdict lookup (change identity)', () => {
 describe('spawn dedup (pending markers)', () => {
   it('a fresh pending marker reports an adjudication in flight', () => {
     const cwd = track(freshCwd());
-    markAdjudicationPending(cwd, ENV, 'h-1', T0);
+    reserveAdjudication(cwd, ENV, 'h-1', T0);
 
     expect(adjudicationExistsFor(cwd, ENV, 'h-1', T0 + PENDING_TTL_MS)).toBe(true);
     expect(adjudicationExistsFor(cwd, ENV, 'h-1', T0 + PENDING_TTL_MS + 1)).toBe(false);
@@ -184,7 +188,7 @@ describe('spawn dedup (pending markers)', () => {
 
   it('a pending marker for OTHER content does not suppress this one', () => {
     const cwd = track(freshCwd());
-    markAdjudicationPending(cwd, ENV, 'h-1', T0);
+    reserveAdjudication(cwd, ENV, 'h-1', T0);
 
     expect(adjudicationExistsFor(cwd, ENV, 'h-2', T0 + 1_000)).toBe(false);
   });
@@ -193,8 +197,8 @@ describe('spawn dedup (pending markers)', () => {
   // silently removed the debounce for exactly the case it exists for.
   it('marking a SECOND change does not evict the first', () => {
     const cwd = track(freshCwd());
-    markAdjudicationPending(cwd, ENV, 'h-1', T0);
-    markAdjudicationPending(cwd, ENV, 'h-2', T0 + 10);
+    reserveAdjudication(cwd, ENV, 'h-1', T0);
+    reserveAdjudication(cwd, ENV, 'h-2', T0 + 10);
 
     expect(adjudicationExistsFor(cwd, ENV, 'h-1', T0 + 1_000)).toBe(true);
     expect(adjudicationExistsFor(cwd, ENV, 'h-2', T0 + 1_000)).toBe(true);
@@ -203,8 +207,8 @@ describe('spawn dedup (pending markers)', () => {
 
   it('in-flight count drops as markers age out', () => {
     const cwd = track(freshCwd());
-    markAdjudicationPending(cwd, ENV, 'h-1', T0);
-    markAdjudicationPending(cwd, ENV, 'h-2', T0 + PENDING_TTL_MS);
+    reserveAdjudication(cwd, ENV, 'h-1', T0);
+    reserveAdjudication(cwd, ENV, 'h-2', T0 + PENDING_TTL_MS);
 
     expect(inFlightAdjudications(cwd, ENV, T0 + PENDING_TTL_MS)).toBe(2);
     // h-1 is now stale, h-2 is not.
@@ -235,14 +239,64 @@ describe('spawn dedup (pending markers)', () => {
 
   // Read the raw store, not adjudicationExistsFor: past the marker TTL the verdict answers
   // either way, so the old assertion could not see whether the marker was cleared at all.
-  it('recording the verdict clears its own pending marker', () => {
+  it('recording the verdict gives back its own slot, and only its own', () => {
     const cwd = track(freshCwd());
-    markAdjudicationPending(cwd, ENV, 'h-1', T0);
-    expect(rawStore(cwd).pending).toHaveLength(1); // positive control: it was there
+    const mine = reserveAdjudication(cwd, ENV, 'h-1', T0)!;
+    const other = reserveAdjudication(cwd, ENV, 'h-2', T0);
+    expect(rawStore(cwd).pending).toHaveLength(2); // positive control: both were there
 
-    recordVerdict(cwd, ENV, verdict({ contentHash: 'h-1' }), T0 + 1_000);
+    recordVerdict(cwd, ENV, verdict({ contentHash: 'h-1' }), T0 + 1_000, mine);
 
-    expect(rawStore(cwd).pending).toEqual([]);
+    expect(rawStore(cwd).pending).toEqual([expect.objectContaining({ id: other })]);
+  });
+
+  it('a late worker does not free the slot of the one that took the same change over', () => {
+    const cwd = track(freshCwd());
+    const late = reserveAdjudication(cwd, ENV, 'h-1', T0)!;
+    const after = T0 + PENDING_TTL_MS + 1;
+    const second = reserveAdjudication(cwd, ENV, 'h-1', after)!;
+    expect(second).toBeTruthy();
+
+    releaseAdjudication(cwd, ENV, late);
+    recordVerdict(cwd, ENV, verdict({ contentHash: 'h-1', ts: after }), after, late);
+
+    expect(rawStore(cwd).pending).toEqual([expect.objectContaining({ id: second })]);
+  });
+
+  it('takes a slot only while one is free, and once per change', () => {
+    const cwd = track(freshCwd());
+    const ids = ['a', 'b', 'c', 'd'].map((h) => reserveAdjudication(cwd, ENV, h, T0));
+    expect(ids.map((id) => id !== null)).toEqual([true, true, true, false]);
+    releaseAdjudication(cwd, ENV, ids[0]!);
+    expect(reserveAdjudication(cwd, ENV, 'b', T0)).toBeNull();
+    expect(reserveAdjudication(cwd, ENV, 'd', T0)).not.toBeNull();
+  });
+
+  it('takes none without the lock: two hooks that both read "one free" must not both start', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict(), T0);
+    const lock = `${storeFileFor(cwd)}.lock`;
+    fs.writeFileSync(lock, 'another-writer', { flag: 'wx' });
+    try {
+      expect(reserveAdjudication(cwd, ENV, 'h-1', T0)).toBeNull();
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+    expect(reserveAdjudication(cwd, ENV, 'h-1', T0)).not.toBeNull(); // control: the lock was the only reason
+  });
+});
+
+describe('the scope a verdict is stored under', () => {
+  const me = { gatewayUrl: 'https://a.example.com', tenantId: 't', authToken: 'made-up' };
+
+  it('changes with the environment, the server, the tenant and the credential, and never holds the credential', () => {
+    const scopes = [
+      verdictScope('prod', me), verdictScope('preview', me), verdictScope('prod', { ...me, gatewayUrl: 'https://b.example.com' }),
+      verdictScope('prod', { ...me, tenantId: 'u' }), verdictScope('prod', { ...me, authToken: 'other' }), verdictScope('prod', { ...me, authToken: null }),
+    ];
+    expect(new Set(scopes).size).toBe(scopes.length);
+    expect(verdictScope('prod', { ...me })).toBe(scopes[0]);
+    expect(scopes.join()).not.toContain('made-up');
   });
 });
 
@@ -443,11 +497,22 @@ describe('pickup of a deferred verdict (unseenVerdictsFor)', () => {
     recordVerdict(cwd, ENV, verdict(), T0);
     recordVerdict(cwd, ENV, verdict({ contentHash: OTHER_HASH }), T0);
 
-    markVerdictsPickedUp(cwd, ENV, [HASH], T0 + 1_000);
+    markVerdictsPickedUp(cwd, ENV, [key(HASH)], T0 + 1_000);
 
     expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 2_000).map(v => v.contentHash)).toEqual([OTHER_HASH]);
     // The pickup is advisory context only. It must not use up the verdict the --block-on-critical retry answers from.
     expect(blockableVerdictFor(cwd, ENV, HASH, FILE, T0 + 2_000)?.conflicts).toHaveLength(1);
+  });
+
+  it('marks the verdict that was shown, not a newer one for the same change that replaced it meanwhile', () => {
+    const cwd = track(freshCwd());
+    recordVerdict(cwd, ENV, verdict(), T0);
+    const [read] = unseenVerdictsFor(cwd, ENV, FILE, T0 + 1_000);
+    recordVerdict(cwd, ENV, verdict({ ts: T0 + 2_000 }), T0 + 2_000);
+
+    markVerdictsPickedUp(cwd, ENV, [read!], T0 + 3_000);
+
+    expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 4_000).map(v => v.ts)).toEqual([T0 + 2_000]);
   });
 
   it('marking changes only the named verdicts', () => {
@@ -455,7 +520,7 @@ describe('pickup of a deferred verdict (unseenVerdictsFor)', () => {
     recordVerdict(cwd, ENV, verdict(), T0);
     recordVerdict(cwd, ENV, verdict({ contentHash: OTHER_HASH }), T0);
 
-    markVerdictsPickedUp(cwd, ENV, [OTHER_HASH], T0 + 1_000);
+    markVerdictsPickedUp(cwd, ENV, [key(OTHER_HASH)], T0 + 1_000);
 
     expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 2_000).map(v => v.contentHash)).toEqual([HASH]);
   });
@@ -463,7 +528,7 @@ describe('pickup of a deferred verdict (unseenVerdictsFor)', () => {
   it('a verdict re-recorded for the same change is unseen again (a fresh judgement is new information)', () => {
     const cwd = track(freshCwd());
     recordVerdict(cwd, ENV, verdict(), T0);
-    markVerdictsPickedUp(cwd, ENV, [HASH], T0 + 1_000);
+    markVerdictsPickedUp(cwd, ENV, [key(HASH)], T0 + 1_000);
     recordVerdict(cwd, ENV, verdict({ ts: T0 + 3_000 }), T0 + 3_000);
 
     expect(unseenVerdictsFor(cwd, ENV, FILE, T0 + 4_000)).toHaveLength(1);
@@ -479,7 +544,7 @@ describe('pickup of a deferred verdict (unseenVerdictsFor)', () => {
   it('keeps pickedUp through the store file, as a boolean only', () => {
     const cwd = track(freshCwd());
     recordVerdict(cwd, ENV, verdict(), T0);
-    markVerdictsPickedUp(cwd, ENV, [HASH], T0 + 1_000);
+    markVerdictsPickedUp(cwd, ENV, [key(HASH)], T0 + 1_000);
 
     expect((rawStore(cwd).verdicts?.[0] as { pickedUp?: unknown }).pickedUp).toBe(true);
     // A hand-edited store with a non-boolean must read as "not shown", never as truthy.
@@ -491,13 +556,13 @@ describe('pickup of a deferred verdict (unseenVerdictsFor)', () => {
 
   it('returns nothing, and does not throw, when there is no store at all', () => {
     expect(unseenVerdictsFor(freshCwd(), ENV, FILE, T0)).toEqual([]);
-    expect(() => markVerdictsPickedUp(freshCwd(), ENV, [HASH], T0)).not.toThrow();
+    expect(() => markVerdictsPickedUp(freshCwd(), ENV, [key(HASH)], T0)).not.toThrow();
   });
 });
 
 /**
  * Three writers share the store - the detached adjudicator (`recordVerdict`), the hook that starts one
- * (`markAdjudicationPending`) and the hook that shows one (`markVerdictsPickedUp`) - and each reads the whole store
+ * (`reserveAdjudication`) and the hook that shows one (`markVerdictsPickedUp`) - and each reads the whole store
  * and writes it back. An atomic rename makes the file swap safe, not the read-modify-write: a writer that read
  * before another wrote replaced the store with its stale copy, and the other writer's verdict was gone.
  *
@@ -517,16 +582,17 @@ describe('concurrent writers', () => {
     const a = verdict({ ts: now, contentHash: contentHashOf('a') });
     recordVerdict(cwd, ENV, a, now);
     const lock = `${storeFileFor(cwd)}.lock`;
-    fs.writeFileSync(lock, '', { flag: 'wx' });
     try {
       const b = verdict({ ts: now, contentHash: contentHashOf('b') });
       const marker = `${lock}.child-ready`;
-      // The child says when it is about to write, so the test releases the lock while the child is in its wait, not
-      // after a guessed startup time: a slow runner would otherwise release first and the test would check nothing.
+      const go = `${lock}.child-go`;
+      // Two steps, because a lock ages: taken before the child starts, a slow start-up makes it stale, and the child
+      // breaks it. So the child says it has loaded, the test takes the lock, and only then does the child write.
       const code = [
-        `import { writeFileSync } from 'node:fs';`,
+        `import { existsSync, writeFileSync } from 'node:fs';`,
         `import { recordVerdict } from ${JSON.stringify(MODULE)};`,
         `writeFileSync(${JSON.stringify(marker)}, '');`,
+        `while (!existsSync(${JSON.stringify(go)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);`,
         `recordVerdict(${JSON.stringify(cwd)}, ${JSON.stringify(ENV)}, ${JSON.stringify(b)});`,
       ].join('\n');
       const child = spawn(process.execPath, [TSX, '--eval', code], { env: process.env, stdio: 'ignore' });
@@ -534,12 +600,15 @@ describe('concurrent writers', () => {
       for (let i = 0; i < 1500 && !fs.existsSync(marker); i += 1) await new Promise((r) => setTimeout(r, 10));
       expect(fs.existsSync(marker)).toBe(true); // control: the child reached the write
       fs.rmSync(marker);
+      fs.writeFileSync(lock, '', { flag: 'wx' });
+      fs.writeFileSync(go, '');
       // A child that ignores the lock has read and written well inside this; one that waits is still inside its budget.
       await new Promise((r) => setTimeout(r, 100));
       const c = verdict({ ts: now, contentHash: contentHashOf('c') });
       fs.writeFileSync(storeFileFor(cwd), JSON.stringify({ pending: [], verdicts: [c, a] }));
       fs.unlinkSync(lock);
       expect(await exited).toBe(0);
+      fs.rmSync(go);
     } finally {
       fs.rmSync(lock, { force: true });
     }
@@ -561,12 +630,40 @@ describe('concurrent writers', () => {
     expect(fs.existsSync(lock)).toBe(false); // control: its own lock it does release
   });
 
-  it('a pending mark can be withdrawn, for a check that never started', () => {
+  it.each<[string, (cwd: string) => void]>([
+    ['recordVerdict', (cwd) => recordVerdict(cwd, ENV, verdict({ contentHash: 'mine', ts: Date.now() }))],
+    ['markVerdictsPickedUp', (cwd) => markVerdictsPickedUp(cwd, ENV, [key('none')])],
+    ['reserveAdjudication', (cwd) => { reserveAdjudication(cwd, ENV, 'mine'); }],
+  ])('%s keeps a row another writer added while it waited for the lock', (_name, write) => {
     const cwd = track(freshCwd());
-    markAdjudicationPending(cwd, ENV, HASH, T0);
-    markAdjudicationPending(cwd, ENV, contentHashOf('other'), T0);
+    recordVerdict(cwd, ENV, verdict({ ts: Date.now() })); // so the folder and the store are there
+    const lock = `${storeFileFor(cwd)}.lock`;
+    fs.writeFileSync(lock, 'another-writer', { flag: 'wx' });
+    // The other writer finishes during the wait: Atomics.wait is the only thing the waiting writer calls.
+    const wait = vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      const until = Date.now() + 5;
+      while (Date.now() < until); // so the row is newer than any clock read before the wait
+      const ts = Date.now();
+      fs.writeFileSync(storeFileFor(cwd), JSON.stringify({ pending: [{ ts, contentHash: 'theirs', id: 'x' }], verdicts: [verdict({ contentHash: 'theirs', ts })] }));
+      fs.unlinkSync(lock);
+      return 'timed-out';
+    });
+    try {
+      write(cwd);
+      expect(wait).toHaveBeenCalled(); // control: it did wait
+    } finally {
+      wait.mockRestore();
+    }
+    expect(JSON.stringify(rawStore(cwd).verdicts)).toContain('theirs');
+    expect(JSON.stringify(rawStore(cwd).pending)).toContain('theirs');
+  });
+
+  it('a slot can be given back, for a check that never started', () => {
+    const cwd = track(freshCwd());
+    const mine = reserveAdjudication(cwd, ENV, HASH, T0)!;
+    reserveAdjudication(cwd, ENV, contentHashOf('other'), T0);
     expect(inFlightAdjudications(cwd, ENV, T0)).toBe(2); // control
-    clearAdjudicationPending(cwd, ENV, HASH);
+    releaseAdjudication(cwd, ENV, mine);
     expect(adjudicationExistsFor(cwd, ENV, HASH, T0)).toBe(false);
     expect(inFlightAdjudications(cwd, ENV, T0)).toBe(1);
   });

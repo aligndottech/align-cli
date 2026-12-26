@@ -2,6 +2,7 @@ import { appendChatTrace, traceFilePath } from './llm-trace.js';
 import { charsForTokens, estimateTokens } from './token-estimate.js';
 import { type EvidenceDecision, renderEvidence } from './ask-evidence.js';
 import { configuredOllamaHost, ollamaBaseUrl } from './ollama-host.js';
+import { whyNotThisMachine } from './this-machine.js';
 import {
   LLM_PROVIDER_IDS,
   type LlmProviderId,
@@ -402,6 +403,36 @@ async function parseAdapterResponse<T>(
   return text ? { kind: 'answer', text } : { kind: 'failed', model, detail: 'empty response' };
 }
 
+/** Set once for a process that promised its model calls stay on this machine. Never unset: see onlyModelsOnThisMachine. */
+let staysHere = false;
+
+/**
+ * From here on, this process asks no model that is not on this machine. For the edit hook's on-by-default background
+ * check of a local graph: it was allowed to start because nothing hosted was configured, and a key saved a second
+ * later must not change where the edit goes. One way on purpose, and for the whole process, so no call inside the
+ * check (the judge, the classifiers, a fallback) has to remember to ask for it.
+ */
+export function onlyModelsOnThisMachine(): void {
+  staysHere = true;
+}
+
+/** Test seam: a process that made the promise never takes it back. */
+export function resetOnlyModelsOnThisMachine(): void {
+  staysHere = false;
+}
+
+/**
+ * Every request this file makes, so the promise above is kept in one place: loopback only, not through a proxy, and
+ * a redirect is an error, because following one would hand the prompt to another host. A refused request throws
+ * before anything is sent, and the chain reads it as a provider that is not there.
+ */
+async function send(url: string, init: Parameters<typeof fetch>[1], onlyHere = staysHere): Promise<Response> {
+  if (!onlyHere) return fetch(url, init);
+  const why = whyNotThisMachine(url);
+  if (why) throw new Error(`not asked, because this check only uses a model on this machine: ${why}`);
+  return fetch(url, { ...init, redirect: 'error' });
+}
+
 // OpenAI-compatible Chat Completions API (OpenAI, Groq, Mistral, xAI/Grok, and any
 // ALIGN_LLM_BASE_URL endpoint - OpenRouter, Together, DeepSeek, LM Studio, vLLM, ...).
 async function tryOpenAiCompatible(
@@ -419,7 +450,7 @@ async function tryOpenAiCompatible(
   const limitMs = timeoutMs ?? resolveLlmTimeoutMs(endpoint);
   let res: Response;
   try {
-    res = await fetch(endpoint, {
+    res = await send(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -456,7 +487,7 @@ async function tryAnthropic(
   const anthropicTimeoutMs = resolveLlmTimeoutMs(endpoint);
   let res: Response;
   try {
-    res = await fetch(endpoint, {
+    res = await send(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -497,7 +528,7 @@ async function tryGemini(
   const geminiTimeoutMs = resolveLlmTimeoutMs('https://generativelanguage.googleapis.com');
   let res: Response;
   try {
-    res = await fetch(
+    res = await send(
       `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${key}`,
       {
         method: 'POST',
@@ -758,7 +789,7 @@ export async function resolveOllamaWindow(host: string, model: string): Promise<
 
   let data: { model_info?: Record<string, unknown> };
   try {
-    const res = await fetch(`${host}/api/show`, {
+    const res = await send(`${host}/api/show`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model }),
@@ -804,16 +835,20 @@ function ollamaHost(): string {
   return ollamaBaseUrl();
 }
 
+/** Ollama answers a cloud model from its own servers. Its listing says so, whatever the model was renamed to. */
+interface OllamaModelRow { name: string; remote_host?: string; remote_model?: string }
+const runsElsewhere = (m: OllamaModelRow): boolean => Boolean(m.remote_host || m.remote_model) || /[:-]cloud$/i.test(m.name);
+
 /**
  * The /api/tags probe is discovery, not a model answering: every way it can fail (not
  * running, no models, nothing recognised) means "no usable model here".
  */
-async function discoverOllamaModel(host: string): Promise<{ ok: true; model: string } | { ok: false; outcome: AdapterOutcome }> {
+async function discoverOllamaModel(host: string, onlyHere = staysHere): Promise<{ ok: true; model: string } | { ok: false; outcome: AdapterOutcome }> {
   try {
-    const tagsRes = await fetch(`${host}/api/tags`, { signal: AbortSignal.timeout(2000) });
+    const tagsRes = await send(`${host}/api/tags`, { signal: AbortSignal.timeout(2000) }, onlyHere);
     if (!tagsRes.ok) return { ok: false, outcome: { kind: 'unavailable', detail: 'tags probe failed' } };
-    const tags = await tagsRes.json() as { models?: Array<{ name: string }> };
-    const models = (tags.models ?? []).map(m => m.name);
+    const tags = await tagsRes.json() as { models?: OllamaModelRow[] };
+    const models = (tags.models ?? []).filter(m => !(onlyHere && runsElsewhere(m))).map(m => m.name);
     // ALIGN_OLLAMA_MODEL wins, then the model saved by `align ai --provider ollama --model`
     // (same rule as every hosted provider, via modelFor), then the auto-pick.
     const named = process.env['ALIGN_OLLAMA_MODEL'] || undefined;
@@ -845,6 +880,10 @@ async function discoverOllamaModel(host: string): Promise<{ ok: true; model: str
           ? { kind: 'unavailable', detail: choice.reason, unrecognisedModels: models }
           : { kind: 'unavailable', detail: choice.reason },
       };
+    }
+    // A model named by the user is taken on trust elsewhere. Here it must be one Ollama lists as its own.
+    if (onlyHere && !models.some(m => m === choice.model || m === `${choice.model}:latest`)) {
+      return { ok: false, outcome: { kind: 'failed', model: choice.model, detail: 'Ollama does not list this as a model that runs on this machine' } };
     }
     return { ok: true, model: choice.model };
   } catch (err) {
@@ -884,7 +923,7 @@ async function tryOllama(
 
   let res: Response;
   try {
-    res = await fetch(`${host}/api/chat`, {
+    res = await send(`${host}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1097,26 +1136,6 @@ export function unusedExportedKeys(): Array<{ id: LlmProviderId; envVar: string 
 }
 
 /**
- * Is this URL on THIS machine: loopback only. Stricter than `isLocalEndpoint`, which also counts a private network
- * (a 10.x address, a `.local` name), because that is the right answer for "how long to wait" and the wrong one for
- * "does the edit leave the machine": a company LLM proxy on 10.x is somebody else's server.
- */
-function isThisMachine(url: string): boolean {
-  let host: string;
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
-  if (host === 'localhost' || host.endsWith('.localhost') || host === '::1') return true;
-  // Docker and podman name the machine the container runs on by these.
-  if (host === 'host.docker.internal' || host === 'host.containers.internal') return true;
-  const v4 = /^(\d{1,3})\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.exec(host);
-  return v4 !== null && Number(v4[1]) === 127;
-}
-
-/**
  * Would a chat call leave this machine? True when any credential the chain would try (usable ones only, in the
  * same walk as `runChat`) is not a custom endpoint on this machine. Local Ollama is last in the chain and is not a
  * credential, so it never counts. The edit hook's background check asks this in local mode before it starts one:
@@ -1126,18 +1145,18 @@ function isThisMachine(url: string): boolean {
  * unavailable Ollama falls through to it, and the edit would go there.
  */
 export function hostedProviderConfigured(): boolean {
-  const customHere = isThisMachine(process.env['ALIGN_LLM_BASE_URL'] ?? '');
+  const customHere = whyNotThisMachine(process.env['ALIGN_LLM_BASE_URL'] ?? '') === null;
   return credentials(resolution()).some((c) => c.usable && !(c.id === 'custom' && customHere));
 }
 
 /**
  * Is a server listening at this OpenAI-compatible base URL? Any HTTP reply counts, a 401 or a 404 included: the
  * question is whether the call would reach a server, not whether this unauthenticated request is allowed. Only a
- * refused connection or the 2s cap says no. Same cap as the Ollama probe, because the edit hook waits on it.
+ * refused connection, a redirect or the 2s cap says no. Same cap as the Ollama probe, because the edit hook waits on it.
  */
 async function endpointAnswers(baseUrl: string): Promise<boolean> {
   try {
-    await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, { signal: AbortSignal.timeout(2000) });
+    await send(`${baseUrl.replace(/\/+$/, '')}/models`, { signal: AbortSignal.timeout(2000) }, true);
     return true;
   } catch {
     return false;
@@ -1148,13 +1167,13 @@ async function endpointAnswers(baseUrl: string): Promise<boolean> {
 export async function localModelReachable(): Promise<boolean> {
   // Ollama is last in the chain and takes over when anything before it is unavailable, so a custom endpoint here
   // does not excuse an OLLAMA_HOST that names another machine: a stopped local server would fall through to it.
-  if (!isThisMachine(ollamaHost())) return false;
+  if (whyNotThisMachine(ollamaHost()) !== null) return false;
   // A custom endpoint here counts only when it answers: a stopped one falls through to Ollama, as the chain does.
   // Both are asked at once and the first yes wins, so the hook waits at most one 2s cap, not one after the other.
   const custom = process.env['ALIGN_LLM_BASE_URL'] ?? '';
   const probes = [
-    isThisMachine(custom) ? endpointAnswers(custom) : Promise.resolve(false),
-    probeOllama().then((m) => m !== null, () => false),
+    whyNotThisMachine(custom) === null ? endpointAnswers(custom) : Promise.resolve(false),
+    discoverOllamaModel(ollamaHost(), true).then((d) => d.ok, () => false),
   ];
   return new Promise<boolean>((resolve) => {
     let left = probes.length;

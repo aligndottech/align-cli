@@ -355,12 +355,16 @@ What this costs and where it goes:
   no hosted provider key is configured (exported or saved with `align ai`) and a model on this machine
   can answer: a running Ollama with a model, or an `ALIGN_LLM_BASE_URL` on this machine. A model on
   another machine does not count, your own network included, and neither does an `OLLAMA_HOST` that names
-  another machine. The hook looks for the model first, so it only says a check started when one can.
+  another machine or a model Ollama runs in its cloud. The hook looks for the model first, so it only says
+  a check started when one can. The check then holds itself to this machine: a key you save while it runs is
+  not used, a redirect is refused, and so is a proxy that would carry the request away. What a server on
+  this machine does with a request after that is up to that server.
   The cost there is your own machine's time. With a hosted key configured, a local-graph edit gets no background check
   unless you pass `--block-on-critical`, which is the explicit opt-in to your provider.
 - **A verdict can be missed**: it is only shown on a later edit to the same file, it expires after 15
-  minutes, and it is keyed on the project and the file, not on the agent session. An edit with no next
-  edit gets no answer.
+  minutes, and it is keyed on the project, the file and who you are signed in as, not on the agent session.
+  A verdict asked for under one sign-in is not shown under another, or after the token is renewed. An edit
+  with no next edit gets no answer. Two hooks running at the same moment can both show the same one.
 
 ## Blocking is opt-in, everywhere
 

@@ -23,15 +23,18 @@ import {
   adjudicationExistsFor,
   adjudicationPayloadPath,
   blockableVerdictFor,
-  clearAdjudicationPending,
   contentHashOf,
   inFlightAdjudications,
-  markAdjudicationPending,
   markVerdictsPickedUp,
   MAX_CONCURRENT_ADJUDICATIONS,
+  PENDING_TTL_MS,
   recordVerdict,
+  releaseAdjudication,
+  reserveAdjudication,
   unseenVerdictsFor,
   type VerdictConflict,
+  type VerdictKey,
+  verdictScope,
 } from '../lib/advisory-verdict.js';
 import { CHECK_DEPTHS, type CheckDepth } from '../lib/check-depth.js';
 import { gitHead, lastCheckFor, writeLastCheck } from '../lib/curation/last-check.js';
@@ -51,7 +54,7 @@ import { mayRefuse } from '../lib/conflict-severity.js';
 import { importedHead, staleGraphLine } from '../lib/import-head.js';
 import { runLocalRefresh, startLocalRefresh } from '../lib/local-refresh.js';
 import { conflictBullet, deferredEligible, deferredEnabled, earlierVerdictNote } from '../lib/hook-deferred.js';
-import { hostedProviderConfigured, localModelReachable } from '../lib/local-llm.js';
+import { hostedProviderConfigured, localModelReachable, onlyModelsOnThisMachine } from '../lib/local-llm.js';
 
 // The hook budget on EVERY host is <=10s (Claude Code HOOK_TIMEOUT_SECONDS, and the 10s
 // execFile timeout in the pi and OpenCode shims). Adjudication measured ~11s whenever
@@ -607,16 +610,18 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     };
     // Verdicts that finished after an earlier edit's window, picked up below and carried in the output of whichever
     // answer goes out. Empty until then, so a deny that comes first (secret, rule, a retry's verdict) consumes none.
-    let earlierShown: string[] = [];
+    let earlierShown: VerdictKey[] = [];
     // An inline verdict stored for a --block-on-critical retry, once it is in the output of this call.
-    let inlineShown: string | null = null;
+    let inlineShown: VerdictKey | null = null;
+    // Whose verdicts these are (verdictScope). Set with the environment's sign-in, before any verdict is read or written.
+    let scope: string = envName;
     // A host with no channel for this event (Gemini's BeforeTool, Cursor's and Copilot's pre-edit hooks) gets nothing,
     // and then nothing is spent: a verdict is marked shown only once it was written out, so the next call still has it.
     const emit = (output: unknown | null): void => {
       if (output !== null) {
         process.stdout.write(`${format === 'text' ? output : JSON.stringify(output)}\n`);
         const shown = [...(renderOpts.earlierVerdict ? earlierShown : []), ...(inlineShown ? [inlineShown] : [])];
-        if (shown.length) markVerdictsPickedUp(process.cwd(), envName, shown);
+        if (shown.length) markVerdictsPickedUp(process.cwd(), scope, shown);
       }
     };
 
@@ -683,6 +688,7 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
 
     const envConfig = config.getEnvironment(envName);
     renderOpts.localScores = envConfig.mode === 'local-embedded';
+    scope = verdictScope(envName, envConfig);
     const client = createGatewayClient(envConfig);
     openClient = client as { close?: () => void };
 
@@ -749,7 +755,7 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     const filePath = identity.filePath;
     const contentHash = pre ? identityHashOf(identity) : null;
     if (opts.blockOnCritical && contentHash) {
-      const verdict = blockableVerdictFor(cwd, envName, contentHash, filePath);
+      const verdict = blockableVerdictFor(cwd, scope, contentHash, filePath);
       if (verdict && verdict.conflicts.length) {
         // buildAdvisoryOutput decides blocking: deny only on pre + flag + a CRITICAL
         // conflict (its own tested contract). Warnings surface as context.
@@ -765,7 +771,7 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
           emit(rendered);
           // Shown now, so the next edit to this file does not repeat it as an "earlier" check. The verdict stays in the
           // store for the retry itself: marking it shown never touches blockableVerdictFor.
-          markVerdictsPickedUp(cwd, envName, [verdict.contentHash]);
+          markVerdictsPickedUp(cwd, scope, [verdict]);
           process.exit(0);
         }
       }
@@ -784,10 +790,10 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // different change), so it can inform and never deny. After every deny above, so none of those consumes it.
     if (deferredOn && filePath) {
       // The hash of the change in front of the agent, so a verdict about this very change is not called an earlier one.
-      const note = earlierVerdictNote(filePath, unseenVerdictsFor(cwd, envName, filePath), identityHashOf(identity));
+      const note = earlierVerdictNote(filePath, unseenVerdictsFor(cwd, scope, filePath), identityHashOf(identity));
       if (note) {
         renderOpts.earlierVerdict = note.text;
-        earlierShown = note.hashes;
+        earlierShown = note.shown;
       }
     }
 
@@ -884,8 +890,9 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // change already judged critical, never the first attempt (the render below is
     // non-blocking). The same record stops the next edit of this content adjudicating again.
     if (pre && opts.blockOnCritical && contentHash && judged) {
-      recordVerdict(cwd, envName, {
-        ts: Date.now(),
+      const ts = Date.now();
+      recordVerdict(cwd, scope, {
+        ts,
         filePath: identity.filePath,
         contentHash,
         adjudicated: true,
@@ -893,7 +900,7 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
       });
       // Marked shown by `emit` once it is in the output, so the next call does not repeat it as an "earlier" verdict.
       // A host whose pre-edit hook prints nothing leaves it unseen, and its PostToolUse shows it. The retry reads it either way.
-      inlineShown = contentHash;
+      inlineShown = { contentHash, ts };
     }
 
     // When the verdict did not fit the window, the proposed content is still worth the slow
@@ -915,8 +922,12 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // answer. Asked here, in the hook, so the output never says a check started when its child would find nothing to
     // call. The probe is at most two localhost requests at once (a custom endpoint here, and Ollama), each capped at 2s,
     // and only runs when everything cheaper has already said yes.
+    // A cheap look first, so a change already being judged, or a full house, costs no probe. The slot itself is taken in
+    // spawnDeferredAdjudication, in one step with this same question, because another hook can ask it at the same moment.
+    const free = pre && contentHash !== null && !adjudicationExistsFor(cwd, scope, contentHash)
+      && inFlightAdjudications(cwd, scope) < MAX_CONCURRENT_ADJUDICATIONS;
     let localModelOnly = false;
-    if (!viaFlag && deferredOn && envName === 'local' && fresh.length && verdict.kind === 'not_requested' && !hostedProviderConfiguredSafe()) {
+    if (free && !viaFlag && deferredOn && envName === 'local' && fresh.length && verdict.kind === 'not_requested' && !hostedProviderConfiguredSafe()) {
       localModelOnly = await localModelReachableSafe();
     }
     const startable = viaFlag
@@ -928,12 +939,8 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
           freshCount: fresh.length,
           localModelOnly,
         });
-    let started = false;
-    if (pre && contentHash && startable && !adjudicationExistsFor(cwd, envName, contentHash)) {
-      if (inFlightAdjudications(cwd, envName) < MAX_CONCURRENT_ADJUDICATIONS) {
-        started = spawnDeferredAdjudication({ identity, context, cwd, contentHash, origin: viaFlag ? 'flag' : 'default' }, envName);
-      }
-    }
+    const started = free && startable
+      && spawnDeferredAdjudication({ identity, context, cwd, contentHash, scope, origin: viaFlag ? 'flag' : 'default' }, envName);
     // Said only when a check really started AND its verdict can come back (the pickup is on). With the pickup off the
     // flag still checks for its retry, and this hook must not promise a next-edit message that will not come.
     renderOpts.deferredStarted = started && deferredOn;
@@ -1169,9 +1176,10 @@ type AdvisoryConflict = NonNullable<AlignmentResult['conflicts']>[number];
 /**
  * Ceiling on one deferred adjudication. Generous next to the ~11s a real check takes,
  * because this is a backstop against a stalled gateway rather than a latency budget - the
- * hook has already returned, so nobody is waiting on it.
+ * hook has already returned, so nobody is waiting on it. Shorter than its slot lasts, start-up and probe
+ * included, so a slow check never runs beside the one that took its slot over.
  */
-const ADJUDICATION_TIMEOUT_MS = 120_000;
+const ADJUDICATION_TIMEOUT_MS = PENDING_TTL_MS - 15_000;
 
 interface AdjudicationPayload {
   identity: ChangeIdentity;
@@ -1179,6 +1187,10 @@ interface AdjudicationPayload {
   cwd: string;
   /** Carried so the child can re-derive it and refuse a payload it does not match. */
   contentHash: string;
+  /** The sign-in the hook ran under (verdictScope, a hash). The child asks nothing under another one. Absent from an older CLI. */
+  scope?: string;
+  /** The slot the hook took for this check, given back with the verdict. */
+  reservation?: string;
   /**
    * Who asked. `flag` is `--block-on-critical`, the explicit opt-in that may use whatever provider is configured.
    * `default` is the on-by-default check, which in local mode must not send the edit to a hosted provider, so the
@@ -1193,15 +1205,29 @@ interface AdjudicationPayload {
  * through `ps`. Fail-open like everything else on the advisory path - a spawn that cannot
  * happen costs a verdict, never an edit.
  */
-function spawnDeferredAdjudication(payload: AdjudicationPayload, envName: EnvName): boolean {
+function spawnDeferredAdjudication(payload: AdjudicationPayload & { scope: string }, envName: EnvName): boolean {
+  const { cwd, scope } = payload;
+  let reservation: string | null = null;
+  let file: string | null = null;
+  // The check did not start: give the slot back so a retry can take it, and remove the payload (the proposed source).
+  const abandon = (): false => {
+    if (reservation) releaseAdjudication(cwd, scope, reservation);
+    try {
+      if (file) unlinkSync(file);
+    } catch {
+      // Already gone, or never written.
+    }
+    return false;
+  };
   try {
+    reservation = reserveAdjudication(cwd, scope, payload.contentHash);
+    if (!reservation) return false;
     // 0600, inside our own 0700 directory, under an unguessable name. The file holds the
     // user's proposed source, and on a shared Linux /tmp the old predictable 0644 path was
     // both readable by other uids and pre-plantable as a symlink.
-    const file = adjudicationPayloadPath(payload.contentHash);
-    if (!file) return false;
-    writeFileSync(file, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    markAdjudicationPending(payload.cwd, envName, payload.contentHash);
+    file = adjudicationPayloadPath(payload.contentHash);
+    if (!file) return abandon();
+    writeFileSync(file, JSON.stringify({ ...payload, reservation }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     // process.argv[1] is this CLI's own entry point, however it was installed. The env
     // travels on argv and NOT in the payload, so there is one writer of it rather than a
     // serialised copy nothing reads.
@@ -1214,30 +1240,13 @@ function spawnDeferredAdjudication(payload: AdjudicationPayload, envName: EnvNam
     // ENOENT/EMFILE/EAGAIN - the event goes unhandled and takes the hook down with it.
     // Nothing reaches the event loop before process.exit(0) today, which means this listener
     // is invisible protection: it exists so that adding any await above stays safe.
-    child.on('error', () => {
-      try {
-        unlinkSync(file);
-      } catch {
-        // The child may already have taken it.
-      }
-    });
+    child.on('error', abandon);
     child.unref();
     // No pid: the launch failed, and the reason arrives later on 'error', after this hook has exited. Not a started
-    // check: the hook does not say one is running, the pending mark is withdrawn so a retry can start one, and the
-    // payload (the proposed source) is removed here because the listener above will not get to run.
-    if (child.pid === undefined) {
-      clearAdjudicationPending(payload.cwd, envName, payload.contentHash);
-      try {
-        unlinkSync(file);
-      } catch {
-        // Already gone.
-      }
-      return false;
-    }
-    return true;
+    // check, so the hook must not say one is running, and the listener above will not get to run.
+    return child.pid === undefined ? abandon() : true;
   } catch {
-    // Best-effort: the pending marker (if written) expires on its own.
-    return false;
+    return abandon();
   }
 }
 
@@ -1289,8 +1298,16 @@ async function runDeferredAdjudication(payloadFile: string, env: EnvName): Promi
     // The on-by-default check re-asks the egress question here, because the configuration can change between the hook
     // and this process, and because a local model has to exist to be asked: without one this would load the embedding
     // model and find nothing to call. The flag's own check keeps its meaning and skips this.
-    if (envName === 'local' && payload.origin === 'default' && (hostedProviderConfiguredSafe() || !(await localModelReachable()))) return;
-    const client = createGatewayClient(createConfigStore().getEnvironment(envName));
+    if (envName === 'local' && payload.origin === 'default') {
+      // First, and for the whole process: a key saved after the two questions below must not decide where the edit goes.
+      onlyModelsOnThisMachine();
+      if (hostedProviderConfiguredSafe() || !(await localModelReachable())) return;
+    }
+    const envConfig = createConfigStore().getEnvironment(envName);
+    const scope = verdictScope(envName, envConfig);
+    // Signed in as someone else since the hook ran: the edit was not theirs to send, nor the answer theirs to read.
+    if (payload.scope !== undefined && payload.scope !== scope) return;
+    const client = createGatewayClient(envConfig);
     // The cloud client passes no AbortSignal, so a stalled gateway would keep this detached
     // process alive on undici's defaults with nothing watching it. Bound it here.
     const result = await Promise.race([
@@ -1307,15 +1324,15 @@ async function runDeferredAdjudication(payloadFile: string, env: EnvName): Promi
     // nothing to judge or stopped before judging: recording them as adjudicated would later be shown as "found no conflict".
     const adjudicated = result.status === 'aligned' || result.status === 'conflicting' || result.status === 'question';
     const conflicts = result.status === 'conflicting' || result.status === 'question' ? (result.conflicts ?? []) : [];
-    recordVerdict(payload.cwd, envName, {
+    recordVerdict(payload.cwd, scope, {
       ts: Date.now(),
       filePath: payload.identity.filePath,
       contentHash: payload.contentHash,
       adjudicated,
       conflicts,
-    });
+    }, undefined, payload.reservation);
   } catch {
-    // Fail open: no verdict. The pending marker expires (PENDING_TTL_MS) and a later hook
+    // Fail open: no verdict. The slot runs out (PENDING_TTL_MS) and a later hook
     // invocation may spawn a fresh attempt.
   } finally {
     // In a `finally` so EVERY path exits 0, the early returns above included. Sitting after

@@ -56,7 +56,7 @@ vi.mock('../lib/advisory-dedup.js', () => ({
 
 const mockBlockableVerdictFor = vi.fn<(...args: unknown[]) => StoredVerdict | null>(() => null);
 const mockAdjudicationExistsFor = vi.fn(() => false);
-const mockMarkAdjudicationPending = vi.fn();
+const mockReserve = vi.fn<(...a: unknown[]) => string | null>(() => 'slot-1');
 const mockRecordVerdict = vi.fn();
 const mockInFlight = vi.fn(() => 0);
 const PAYLOAD_PATH = '/tmp/align-test/adjudicate-abc.json';
@@ -64,7 +64,7 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   ...(await importOriginal<typeof AdvisoryVerdictModule>()),
   blockableVerdictFor: (...a: unknown[]) => mockBlockableVerdictFor(...a),
   adjudicationExistsFor: () => mockAdjudicationExistsFor(),
-  markAdjudicationPending: (...a: unknown[]) => mockMarkAdjudicationPending(...a),
+  reserveAdjudication: (...a: unknown[]) => mockReserve(...a),
   recordVerdict: (...a: unknown[]) => mockRecordVerdict(...a),
   inFlightAdjudications: () => mockInFlight(),
   adjudicationPayloadPath: () => PAYLOAD_PATH,
@@ -209,7 +209,7 @@ describe('the verdict answers a retry (the DoD path)', () => {
   it('looks the verdict up by change identity AND target file, never by file alone', async () => {
     await runCheck(['--advisory', '--block-on-critical']);
 
-    expect(mockBlockableVerdictFor).toHaveBeenCalledWith(process.cwd(), 'prod', PRE_HASH, 'src/db.ts');
+    expect(mockBlockableVerdictFor).toHaveBeenCalledWith(process.cwd(), expect.stringMatching(/^prod:/), PRE_HASH, 'src/db.ts');
   });
 
   it('the same text in a DIFFERENT file is a different key', async () => {
@@ -300,7 +300,7 @@ describe('spawning the deferred adjudicator', () => {
     // spawn reports failure asynchronously, so the try/catch cannot see it. Without a
     // listener an ENOENT/EMFILE takes the hook down with it.
     expect(mockOn).toHaveBeenCalledWith('error', expect.any(Function));
-    expect(mockMarkAdjudicationPending).toHaveBeenCalledWith(process.cwd(), 'prod', PRE_HASH);
+    expect(mockReserve).toHaveBeenCalledWith(process.cwd(), expect.stringMatching(/^prod:/), PRE_HASH);
     // The payload travels by file, never argv: proposed content can be any size and any shape.
     const written = mockWriteFileSync.mock.calls.map(c => String(c[1])).join('');
     expect(written).toContain(PROPOSED);
@@ -310,7 +310,7 @@ describe('spawning the deferred adjudicator', () => {
     await runCheck(['--advisory']);
 
     expect(mockSpawn).not.toHaveBeenCalled();
-    expect(mockMarkAdjudicationPending).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
   });
 
   it('never spawns when a fresh adjudication for this content already exists', async () => {
@@ -333,7 +333,7 @@ describe('spawning the deferred adjudicator', () => {
 
     expect(mockSpawn).not.toHaveBeenCalled();
     // Losing a verdict is the cost; the edit still goes through with its context.
-    expect(mockMarkAdjudicationPending).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
   });
 
   it('spawns while under the cap', async () => {

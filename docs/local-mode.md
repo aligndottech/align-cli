@@ -52,7 +52,8 @@ Worth knowing before you point it at work content.
     240-character excerpt instead.
   - `align check` and the MCP tool `align_check_alignment` send the proposed change, cut only to
     fit your model's context window, paired with one retrieved decision at a time.
-  - The editor hook never does by default. It's retrieval only, provider or no provider. Adding
+  - The editor hook never does by default. It lists related decisions, and checks an edit in the
+    background only with a model on this machine ([Agent hooks](agent-hooks.md#what-the-default-edit-hook-does)). Adding
     `--block-on-critical` to your hook line opts that hook into background adjudication on the
     same terms as `align check`, roughly once per edit where retrieval found something.
 - Ollama runs on your own machine by default, so those calls stay local, unless you've pointed

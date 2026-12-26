@@ -130,6 +130,7 @@ describe('earlierVerdictNote', () => {
   it('lists a decision once when two verdicts name it, and counts clean ones beside conflicts', () => {
     const note = earlierVerdictNote('src/db.ts', [verdict(), verdict({ contentHash: 'h2' }), verdict({ contentHash: 'h3', conflicts: [] })]) ?? '';
     expect(note.match(/Use Postgres for persistence/g)).toHaveLength(1);
+    expect(note).toContain('(found for 2 changes)');
     expect(note).toContain('1 other earlier check of this file found no conflict');
   });
 
@@ -142,14 +143,14 @@ describe('earlierVerdictNote', () => {
 
   it('reports as shown only the verdicts whose conflicts were all listed, so an unlisted one is shown next time', () => {
     const out = earlierVerdictNoteFull('src/db.ts', many);
-    expect(out?.hashes).toEqual(['h0', 'h1', 'h2', 'h3', 'h4']);
+    expect(out?.shown.map((v) => v.contentHash)).toEqual(['h0', 'h1', 'h2', 'h3', 'h4']);
     expect(out?.text).not.toContain('more not listed'); // nothing is dropped silently: the rest wait for the next call
   });
 
   it('a verdict with several conflicts that would cross the cap is held back whole', () => {
     const wide = verdict({ contentHash: 'wide', conflicts: Array.from({ length: 4 }, (_, i) => ({ decision_id: `w-${i}`, title: `Wide ${i}`, reason: 'r', severity: 'warning' as const })) });
     const out = earlierVerdictNoteFull('src/db.ts', [many[0]!, many[1]!, wide]);
-    expect(out?.hashes).toEqual(['h0', 'h1']);
+    expect(out?.shown.map((v) => v.contentHash)).toEqual(['h0', 'h1']);
     expect(out?.text).not.toContain('Wide 0');
   });
 
@@ -161,20 +162,20 @@ describe('earlierVerdictNote', () => {
     expect(out?.text).not.toContain('Wider 5');
     expect(out?.text).toContain('2 more conflicts from that check are not listed');
     // Marked shown, so the next call reaches the verdict behind it instead of holding this one back forever.
-    expect(out?.hashes).toEqual(['wider']);
+    expect(out?.shown.map((v) => v.contentHash)).toEqual(['wider']);
   });
 
   it('a wide verdict behind a listed one waits for the next call, where it is listed first', () => {
     const wider = verdict({ contentHash: 'wider', conflicts: Array.from({ length: 6 }, (_, i) => ({ decision_id: `x-${i}`, title: `Wider ${i}`, reason: 'r', severity: 'warning' as const })) });
-    expect(earlierVerdictNoteFull('src/db.ts', [many[0]!, wider])?.hashes).toEqual(['h0']);
+    expect(earlierVerdictNoteFull('src/db.ts', [many[0]!, wider])?.shown.map((v) => v.contentHash)).toEqual(['h0']);
     const next = earlierVerdictNoteFull('src/db.ts', [wider]);
-    expect(next?.hashes).toEqual(['wider']);
+    expect(next?.shown.map((v) => v.contentHash)).toEqual(['wider']);
     expect(next?.text).toContain('1 more conflict from that check is not listed');
   });
 
   it('clean verdicts are always counted and reported as shown, beside a full list', () => {
     const out = earlierVerdictNoteFull('src/db.ts', [...many.slice(0, 5), verdict({ contentHash: 'clean', conflicts: [] })]);
-    expect(out?.hashes).toContain('clean');
+    expect(out?.shown.map((v) => v.contentHash)).toContain('clean');
     expect(out?.text).toContain('1 other earlier check of this file found no conflict');
   });
 
@@ -191,6 +192,20 @@ describe('earlierVerdictNote', () => {
     expect(note).toContain('this same change');
     expect(note).toContain('EARLIER change to src/db.ts');
     expect(note).toContain('Keep the audit log append-only');
+  });
+
+  it('a decision both changes go against is listed for each: one warning would hide that the earlier edit needs a look too', () => {
+    const out = earlierVerdictNoteFull('src/db.ts', [verdict({ contentHash: 'same' }), verdict({ contentHash: 'other' })], 'same');
+    expect(out?.text.match(/Use Postgres for persistence/g)).toHaveLength(2);
+    const [, afterEarlier] = out!.text.split('EARLIER change to src/db.ts');
+    expect(afterEarlier).toContain('Use Postgres for persistence');
+    expect(out?.shown.map((v) => v.contentHash)).toEqual(['same', 'other']);
+  });
+
+  it('a second listing counts towards the cap, so a verdict that no longer fits waits and is not reported as shown', () => {
+    const five = Array.from({ length: 5 }, (_, i) => ({ decision_id: `d-${i}`, title: `Decision ${i}`, reason: 'r', severity: 'warning' as const }));
+    const out = earlierVerdictNoteFull('src/db.ts', [verdict({ contentHash: 'same', conflicts: five }), verdict({ contentHash: 'other', conflicts: [five[0]!] })], 'same');
+    expect(out?.shown.map((v) => v.contentHash)).toEqual(['same']);
   });
 
   it('a clean verdict for the same change says so in its own words', () => {

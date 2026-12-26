@@ -27,10 +27,11 @@ import { contentHashOf, type StoredVerdict } from '../lib/advisory-verdict.js';
 
 const mockCheckAlignment = vi.fn();
 let mockEnvName = 'prod';
+let mockMode = 'auth';
 
 vi.mock('../lib/config.js', () => ({
   createConfigStore: vi.fn(() => ({
-    getEnvironment: vi.fn(() => ({ gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode: 'auth' })),
+    getEnvironment: vi.fn(() => ({ gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode: mockMode })),
   })),
 }));
 vi.mock('../lib/resolve-env.js', () => ({
@@ -55,16 +56,20 @@ vi.mock('../lib/advisory-dedup.js', () => ({
 
 const mockHosted = vi.fn(() => false);
 const mockReachable = vi.fn(() => Promise.resolve(true));
+const mockOnlyHere = vi.fn();
 vi.mock('../lib/local-llm.js', async (importOriginal) => ({
   ...(await importOriginal<typeof LocalLlmModule>()),
   hostedProviderConfigured: () => mockHosted(),
   localModelReachable: () => mockReachable(),
+  onlyModelsOnThisMachine: () => mockOnlyHere(),
 }));
 
 const mockBlockableVerdictFor = vi.fn<(...args: unknown[]) => StoredVerdict | null>(() => null);
 const mockAdjudicationExistsFor = vi.fn(() => false);
-const mockMarkAdjudicationPending = vi.fn();
-const mockClearPending = vi.fn();
+const mockReserve = vi.fn<(...a: unknown[]) => string | null>(() => 'slot-1');
+const mockRelease = vi.fn();
+/** The scope every store call is made under: the environment and a hash of the sign-in. */
+const PROD = expect.stringMatching(/^prod:[0-9a-f]{16}$/) as string;
 const mockRecordVerdict = vi.fn();
 const mockInFlight = vi.fn(() => 0);
 const mockUnseen = vi.fn<(...args: unknown[]) => StoredVerdict[]>(() => []);
@@ -74,8 +79,8 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   ...(await importOriginal<typeof AdvisoryVerdictModule>()),
   blockableVerdictFor: (...a: unknown[]) => mockBlockableVerdictFor(...a),
   adjudicationExistsFor: () => mockAdjudicationExistsFor(),
-  markAdjudicationPending: (...a: unknown[]) => mockMarkAdjudicationPending(...a),
-  clearAdjudicationPending: (...a: unknown[]) => mockClearPending(...a),
+  reserveAdjudication: (...a: unknown[]) => mockReserve(...a),
+  releaseAdjudication: (...a: unknown[]) => mockRelease(...a),
   recordVerdict: (...a: unknown[]) => mockRecordVerdict(...a),
   inFlightAdjudications: () => mockInFlight(),
   adjudicationPayloadPath: () => mockPayloadPath,
@@ -163,6 +168,7 @@ beforeEach(() => {
   vi.stubEnv('ALIGN_HOOK_DEFERRED', undefined); // the default under test; the suite-wide setting is "off"
   vi.stubEnv('ALIGN_HOOK_VERDICT_DEADLINE_MS', undefined);
   mockEnvName = 'prod';
+  mockMode = 'auth';
   mockPayloadPath = '/tmp/align-test/adjudicate-abc.json';
   mockHosted.mockReturnValue(false);
   mockReachable.mockResolvedValue(true);
@@ -188,8 +194,8 @@ describe('starting the background check by default', () => {
     expect(cmd).toBe(process.execPath);
     expect(args).toEqual([process.argv[1], 'check', '--adjudicate-deferred', '/tmp/align-test/adjudicate-abc.json', '--env', 'prod']);
     expect(opts).toEqual({ detached: true, stdio: 'ignore' });
-    expect(mockMarkAdjudicationPending).toHaveBeenCalledWith(process.cwd(), 'prod', PRE_HASH);
-    expect(payloadWritten()).toMatchObject({ contentHash: PRE_HASH, origin: 'default', identity: { filePath: FILE, text: PROPOSED } });
+    expect(mockReserve).toHaveBeenCalledWith(process.cwd(), PROD, PRE_HASH);
+    expect(payloadWritten()).toMatchObject({ contentHash: PRE_HASH, origin: 'default', scope: PROD, reservation: 'slot-1', identity: { filePath: FILE, text: PROPOSED } });
     // Positive control: this is the titles-and-UNVERIFIED output, so the claim below is about THIS output.
     expect(stdout).toContain('UNVERIFIED');
     expect(stdout).toContain('Use Postgres for persistence');
@@ -238,9 +244,18 @@ describe('starting the background check by default', () => {
 
     expect(capped.stdout).toContain('UNVERIFIED');
     expect(mockSpawn).not.toHaveBeenCalled();
-    expect(mockMarkAdjudicationPending).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
     expect(capped.stdout).not.toContain('keeps running');
     expect(stdout).toContain('keeps running');
+  });
+
+  it('a slot another hook took between the look and the start: nothing starts, and nothing is claimed', async () => {
+    mockReserve.mockReturnValueOnce(null);
+    const { stdout } = await runTimedOut(['--advisory']);
+    expect(mockReserve).toHaveBeenCalledTimes(1); // control: the look said there was room
+    expect(mockSpawn).not.toHaveBeenCalled();
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+    expect(stdout).not.toContain('keeps running');
   });
 
   it('a change already pending or decided is not started twice', async () => {
@@ -254,6 +269,7 @@ describe('starting the background check by default', () => {
     mockPayloadPath = null;
     const { stdout } = await runTimedOut(['--advisory']);
     expect(mockSpawn).not.toHaveBeenCalled();
+    expect(mockRelease).toHaveBeenCalledWith(process.cwd(), PROD, 'slot-1');
     expect(stdout).toContain('UNVERIFIED');
     expect(stdout).not.toContain('keeps running');
   });
@@ -270,7 +286,7 @@ describe('starting the background check by default', () => {
     expect(failed.stdout).not.toContain('keeps running');
     // Nothing is running, so nothing may say it is: the pending mark would block a retry and take an in-flight slot,
     // and the payload holds the proposed source. The 'error' listener that would remove it never runs before exit.
-    expect(mockClearPending).toHaveBeenCalledWith(process.cwd(), 'prod', PRE_HASH);
+    expect(mockRelease).toHaveBeenCalledWith(process.cwd(), PROD, 'slot-1');
     expect(mockUnlinkSync).toHaveBeenCalledWith('/tmp/align-test/adjudicate-abc.json');
   });
 });
@@ -284,7 +300,7 @@ describe('the opt-out', () => {
 
     expect(stdout).toContain('UNVERIFIED'); // control: the hook ran the old way
     expect(mockSpawn).not.toHaveBeenCalled();
-    expect(mockMarkAdjudicationPending).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
     expect(mockUnseen).not.toHaveBeenCalled();
     expect(stdout).not.toContain('EARLIER');
   });
@@ -331,7 +347,7 @@ describe('--block-on-critical is unchanged', () => {
     expect(stdout).toContain('Use Postgres for persistence'); // control: it reached the agent
     expect(mockRecordVerdict).toHaveBeenCalledTimes(1);
     expect((mockRecordVerdict.mock.calls[0] as unknown[])[2]).toMatchObject({ contentHash: PRE_HASH });
-    expect(mockMarkPickedUp).toHaveBeenCalledWith(process.cwd(), 'prod', [PRE_HASH]);
+    expect(mockMarkPickedUp).toHaveBeenCalledWith(process.cwd(), PROD, [expect.objectContaining({ contentHash: PRE_HASH })]);
   });
 
   it.each([['gemini'], ['cursor'], ['copilot']])('an inline verdict a %s pre-edit hook cannot print stays unseen, for the PostToolUse to show', async (format) => {
@@ -365,7 +381,7 @@ describe('a local graph', () => {
 
     expect(stdout).toContain('Use Postgres for persistence'); // it ran
     expect(mockSpawn).not.toHaveBeenCalled();
-    expect(mockMarkAdjudicationPending).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
     expect(stdout).not.toContain('background check');
     // No hosted provider is a precondition for even looking for a local model.
     expect(mockReachable).not.toHaveBeenCalled();
@@ -378,7 +394,7 @@ describe('a local graph', () => {
     expect(stdout).toContain('Use Postgres for persistence'); // it ran
     expect(mockReachable).toHaveBeenCalledTimes(1); // control: it did look
     expect(mockSpawn).not.toHaveBeenCalled();
-    expect(mockMarkAdjudicationPending).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
     expect(stdout).not.toContain('background check');
   });
 
@@ -419,7 +435,7 @@ describe('the pickup on the next call for the same file', () => {
     const { exitCode, stdout } = await runCheck(['--advisory']);
 
     expect(exitCode).toBe(0);
-    expect(mockUnseen).toHaveBeenCalledWith(process.cwd(), 'prod', FILE);
+    expect(mockUnseen).toHaveBeenCalledWith(process.cwd(), PROD, FILE);
     expect(stdout).toContain('EARLIER change to src/db.ts');
     expect(stdout).toContain('not the change you are making now');
     expect(stdout).toContain('Keep the audit log append-only');
@@ -428,7 +444,7 @@ describe('the pickup on the next call for the same file', () => {
     // It rides in the SAME hook output as the current edit's own answer (one JSON object on one line).
     expect(stdout.trim().split('\n')).toHaveLength(1);
     expect(stdout).toContain('no conflict'); // the current edit's own verdict is still there
-    expect(mockMarkPickedUp).toHaveBeenCalledWith(process.cwd(), 'prod', [EARLIER.contentHash]);
+    expect(mockMarkPickedUp).toHaveBeenCalledWith(process.cwd(), PROD, [{ contentHash: EARLIER.contentHash, ts: EARLIER.ts }]);
   });
 
   it('is advice even with --block-on-critical: only a retry of the judged change can deny', async () => {
@@ -446,14 +462,14 @@ describe('the pickup on the next call for the same file', () => {
 
     expect(stdout).toContain('"permissionDecision":"deny"');
     expect(mockUnseen).not.toHaveBeenCalled(); // the retry path answered; the pickup was not consulted
-    expect(mockMarkPickedUp).toHaveBeenCalledWith(process.cwd(), 'prod', [PRE_HASH]);
+    expect(mockMarkPickedUp).toHaveBeenCalledWith(process.cwd(), PROD, [expect.objectContaining({ contentHash: PRE_HASH })]);
   });
 
   it('a retry whose context the host cannot carry (Gemini warning verdict) is not marked: nothing was shown', async () => {
     mockBlockableVerdictFor.mockReturnValue({ ...EARLIER, contentHash: PRE_HASH, conflicts: [{ ...EARLIER.conflicts[0]!, severity: 'warning' }] });
     gateway(never);
     await runTimedOut(['--advisory', '--block-on-critical', '--format', 'gemini']);
-    expect(mockMarkPickedUp).not.toHaveBeenCalledWith(process.cwd(), 'prod', [PRE_HASH]);
+    expect(mockMarkPickedUp).not.toHaveBeenCalledWith(process.cwd(), PROD, [expect.objectContaining({ contentHash: PRE_HASH })]);
   });
 
   it('the same change proposed again, without the flag, is answered as "this same change", not as an earlier one', async () => {
@@ -464,7 +480,7 @@ describe('the pickup on the next call for the same file', () => {
     expect(stdout).toContain('this same change');
     expect(stdout).not.toContain('EARLIER');
     expect(stdout).toContain('Keep the audit log append-only');
-    expect(mockMarkPickedUp).toHaveBeenCalledWith(process.cwd(), 'prod', [PRE_HASH]);
+    expect(mockMarkPickedUp).toHaveBeenCalledWith(process.cwd(), PROD, [expect.objectContaining({ contentHash: PRE_HASH })]);
   });
 
   it('is delivered even when nothing related was found for the current edit', async () => {
@@ -476,6 +492,23 @@ describe('the pickup on the next call for the same file', () => {
     expect(stdout).toContain('Keep the audit log append-only');
     expect(stdout).not.toContain('Tell the user in one line which of these you checked'); // nothing was checked against anything
     expect(mockMarkPickedUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the one-line report again when an earlier verdict rides with weak matches only', async () => {
+    const WEAK = { ...RELATED, relevant_decisions: [{ id: 'd-1', title: 'Use Postgres for persistence', summary: 's', similarity: 0.1 }] };
+    const LINE = 'Tell the user in one line which of these you checked';
+    mockMode = 'local-embedded';
+    mockEnvName = 'local';
+    mockReachable.mockResolvedValue(false);
+    gateway(never, WEAK);
+    const quiet = await runCheck(['--advisory']);
+    expect(quiet.stdout).toContain('Use Postgres for persistence'); // control: weak matches alone stay quiet
+    expect(quiet.stdout).not.toContain(LINE);
+
+    mockUnseen.mockReturnValue([EARLIER]);
+    const withVerdict = await runCheck(['--advisory']);
+    expect(withVerdict.stdout).toContain('Keep the audit log append-only');
+    expect(withVerdict.stdout).toContain(LINE);
   });
 
   it('is delivered when the current edit\'s related decisions were all shown already', async () => {
@@ -504,7 +537,7 @@ describe('the pickup on the next call for the same file', () => {
 
     const { stdout } = await runCheck(['--advisory']);
 
-    expect(mockUnseen).toHaveBeenCalledWith(process.cwd(), 'prod', FILE);
+    expect(mockUnseen).toHaveBeenCalledWith(process.cwd(), PROD, FILE);
     expect(stdout).toContain('"hookEventName":"PostToolUse"');
     expect(stdout).toContain('EARLIER change');
   });
@@ -557,6 +590,22 @@ describe('the adjudicator (child) in local mode', () => {
     await runCheck(['--adjudicate-deferred', FILE_ARG, '--env', 'local']);
     expect(mockCheckAlignment).toHaveBeenCalledWith(PROPOSED, FILE, {});
     expect(mockRecordVerdict).toHaveBeenCalledTimes(1);
+    // Before it asks whether anything is hosted, so a key saved right after that question changes nothing.
+    expect(mockOnlyHere).toHaveBeenCalledTimes(1);
+    expect(mockOnlyHere.mock.invocationCallOrder[0]!).toBeLessThan(mockHosted.mock.invocationCallOrder[0]!);
+  });
+
+  it('gives back the slot it was handed, under the sign-in it ran as', async () => {
+    mockReadFileSync.mockReturnValue(payload({ origin: 'default', reservation: 'slot-7' }));
+    await runCheck(['--adjudicate-deferred', FILE_ARG, '--env', 'local']);
+    expect(mockRecordVerdict).toHaveBeenCalledWith('/repo', expect.stringMatching(/^local:/), expect.anything(), undefined, 'slot-7');
+  });
+
+  it('asks nothing when the sign-in is not the one the hook ran under', async () => {
+    mockReadFileSync.mockReturnValue(payload({ origin: 'flag', scope: 'local:someone-else' }));
+    await runCheck(['--adjudicate-deferred', FILE_ARG, '--env', 'local']);
+    expect(mockCheckAlignment).not.toHaveBeenCalled();
+    expect(mockRecordVerdict).not.toHaveBeenCalled();
   });
 
   it('...but not when a hosted provider has been configured since it was started', async () => {
@@ -580,6 +629,7 @@ describe('the adjudicator (child) in local mode', () => {
     mockHosted.mockReturnValue(true);
     await runCheck(['--adjudicate-deferred', FILE_ARG, '--env', 'local']);
     expect(mockCheckAlignment).toHaveBeenCalledTimes(1);
+    expect(mockOnlyHere).not.toHaveBeenCalled();
   });
 
   it('a payload with no origin (written by an older CLI) is a flag-origin check', async () => {

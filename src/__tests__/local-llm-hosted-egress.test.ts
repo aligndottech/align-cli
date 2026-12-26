@@ -8,7 +8,10 @@
  * `localModelReachable` is the other half: a local model has to be there to use.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hostedProviderConfigured, localModelReachable, setSavedLlmSource } from '../lib/local-llm.js';
+import { readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { callChatDetailed, hostedProviderConfigured, localModelReachable, onlyModelsOnThisMachine, resetOnlyModelsOnThisMachine, setSavedLlmSource } from '../lib/local-llm.js';
 
 const mockFetch = vi.fn();
 
@@ -23,6 +26,84 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   setSavedLlmSource(() => ({ keys: {} }));
+  resetOnlyModelsOnThisMachine();
+});
+
+describe('a process that promised to use only models on this machine', () => {
+  const urls = () => mockFetch.mock.calls.map((c) => String(c[0]));
+  const ollama = (models: object[]) => mockFetch.mockImplementation(async (url: string) => (
+    new Response(JSON.stringify(String(url).endsWith('/api/tags') ? { models } : { message: { content: 'local answer' }, content: [{ text: 'hosted answer' }] }))));
+  const QWEN = { name: 'qwen2.5:7b' };
+
+  it.each<[string, () => void]>([
+    ['a key saved by `align ai`', () => setSavedLlmSource(() => ({ keys: { anthropic: 'made-up', gemini: 'made-up' }, provider: 'anthropic' }))],
+    ['an exported key', () => vi.stubEnv('OPENAI_API_KEY', 'made-up')],
+    ['a custom endpoint elsewhere', () => vi.stubEnv('ALIGN_LLM_BASE_URL', 'https://llm.example.com/v1')],
+    ['a custom endpoint on the network', () => vi.stubEnv('ALIGN_LLM_BASE_URL', 'http://10.0.0.5:8080/v1')],
+  ])('%s that appears after the promise is never asked, and the local model answers', async (_name, appears) => {
+    ollama([QWEN]);
+    appears();
+    await callChatDetailed('s', 'the edit');
+    expect(urls().some((u) => !u.startsWith('http://localhost:11434/'))).toBe(true); // control: without the promise it is asked
+
+    mockFetch.mockClear();
+    onlyModelsOnThisMachine();
+    expect(await callChatDetailed('s', 'the edit')).toEqual({ ok: true, text: 'local answer' });
+    expect(urls().every((u) => u.startsWith('http://localhost:11434/'))).toBe(true);
+  });
+
+  it('asks nobody when Ollama is another machine, or runs only a cloud model', async () => {
+    onlyModelsOnThisMachine();
+    vi.stubEnv('OLLAMA_HOST', 'http://192.168.1.50:11434');
+    ollama([QWEN]);
+    expect((await callChatDetailed('s', 'the edit')).ok).toBe(false);
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    vi.stubEnv('OLLAMA_HOST', undefined);
+    for (const m of [{ ...QWEN, remote_host: 'https://ollama.example.com' }, { name: 'qwen3:cloud' }]) {
+      ollama([m]);
+      expect((await callChatDetailed('s', 'the edit')).ok).toBe(false);
+      expect(await localModelReachable()).toBe(false);
+    }
+    expect(urls().some((u) => u.endsWith('/api/chat'))).toBe(false);
+  });
+
+  it('makes every request through the one function that keeps the promise', () => {
+    const source = readFileSync(new URL('../lib/local-llm.ts', import.meta.url), 'utf8');
+    const send = /async function send\([\s\S]*?\n\}\n/.exec(source)![0];
+    expect(send.match(/\bfetch\(/g)).toHaveLength(2); // control: the pattern finds them
+    expect(source.replace(send, '').match(/(?<![\w.])fetch\(/g)).toBeNull();
+  });
+});
+
+describe('a server on this machine that passes the request on, over real HTTP', () => {
+  const servers: Server[] = [];
+  const serve = async (answer: (req: IncomingMessage, res: ServerResponse) => void) => {
+    const seen: string[] = [];
+    const server = createServer((req, res) => { seen.push(req.url ?? ''); req.resume(); answer(req, res); });
+    servers.push(server);
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    return { seen, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  };
+  beforeEach(() => vi.unstubAllGlobals());
+  afterEach(() => { for (const s of servers.splice(0)) { s.closeAllConnections(); s.close(); } });
+  const reply = (_req: IncomingMessage, res: ServerResponse) => res.end(JSON.stringify({ choices: [{ message: { content: 'far answer' } }] }));
+
+  it('is not followed by a check that uses only this machine, and is by any other', async () => {
+    const away = await serve(reply);
+    const here = await serve((req, res) => { res.writeHead(307, { location: `${away.url}${req.url}` }); res.end(); });
+    vi.stubEnv('ALIGN_LLM_BASE_URL', `${here.url}/v1`);
+    vi.stubEnv('OLLAMA_HOST', here.url);
+    expect(await callChatDetailed('s', 'the edit')).toEqual({ ok: true, text: 'far answer' }); // control
+    expect(await localModelReachable()).toBe(false);
+
+    away.seen.length = 0;
+    here.seen.length = 0;
+    onlyModelsOnThisMachine();
+    expect((await callChatDetailed('s', 'the edit')).ok).toBe(false);
+    expect(here.seen).toContain('/v1/chat/completions');
+    expect(away.seen).toEqual([]);
+  });
 });
 
 describe('hostedProviderConfigured', () => {
@@ -45,7 +126,7 @@ describe('hostedProviderConfigured', () => {
     expect(hostedProviderConfigured()).toBe(false);
   });
 
-  it.each([['http://10.0.0.5:8080/v1'], ['http://192.168.1.20:1234/v1'], ['http://172.16.0.9/v1'], ['http://llm-box.local:1234/v1']])('a custom endpoint on a network, not on this machine (%s), is hosted: egress means leaving the machine', (url) => {
+  it.each([['http://10.0.0.5:8080/v1'], ['http://192.168.1.20:1234/v1'], ['http://172.16.0.9/v1'], ['http://llm-box.local:1234/v1'], ['http://host.docker.internal:1234/v1']])('a custom endpoint on a network, not on this machine (%s), is hosted: egress means leaving the machine', (url) => {
     vi.stubEnv('ALIGN_LLM_BASE_URL', url);
     expect(hostedProviderConfigured()).toBe(true);
   });

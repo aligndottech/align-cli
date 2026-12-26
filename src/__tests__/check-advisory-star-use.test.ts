@@ -54,7 +54,7 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   ...(await importOriginal<typeof AdvisoryVerdictModule>()),
   blockableVerdictFor: () => null,
   adjudicationExistsFor: () => false,
-  markAdjudicationPending: vi.fn(),
+  reserveAdjudication: () => 'slot-1',
   recordVerdict: (...a: unknown[]) => mockRecordVerdict(...a),
   inFlightAdjudications: () => 0,
   adjudicationPayloadPath: () => '/tmp/align-test/adjudicate-abc.json',

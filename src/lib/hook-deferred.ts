@@ -1,4 +1,4 @@
-import type { StoredVerdict, VerdictConflict } from './advisory-verdict.js';
+import type { StoredVerdict, VerdictConflict, VerdictKey } from './advisory-verdict.js';
 import { mayRefuse } from './conflict-severity.js';
 import { decisionLinkFor } from './decision-links.js';
 
@@ -85,11 +85,12 @@ const flatPath = (p: string): string => p.replace(/[\u0000-\u001f\u007f-\u009f\u
 export interface EarlierNote {
   text: string;
   /** The verdicts whose conflicts were all in `text`. Only these may be marked shown: one that was cut off waits for the next call. */
-  hashes: string[];
+  shown: VerdictKey[];
 }
 
 interface Tally {
-  conflicts: VerdictConflict[];
+  /** By decision, with how many of the changes behind this block it was found for. */
+  conflicts: Map<string, { conflict: VerdictConflict; changes: number }>;
   clean: number;
   /** Conflicts of a verdict wider than the cap that were not listed. */
   unlisted: number;
@@ -107,14 +108,16 @@ interface Tally {
  * reported as shown, so it appears on the next call instead of being dropped. A verdict wider than the cap on its own
  * can never fit, so when it comes first it is listed up to the cap, the rest are counted, and it is reported as shown:
  * held back, it would hold back every verdict behind it until it expired.
+ *
+ * A decision is listed once per block, never once overall: one that both the current change and an earlier one go
+ * against needs two answers, and dropping the second would mark that verdict shown when it was not.
  */
 export function earlierVerdictNote(filePath: string, verdicts: StoredVerdict[], currentHash?: string): EarlierNote | null {
   if (!verdicts.length) return null;
   const file = flatPath(filePath);
-  const seen = new Set<string>();
-  const hashes: string[] = [];
-  const same: Tally = { conflicts: [], clean: 0, unlisted: 0 };
-  const earlier: Tally = { conflicts: [], clean: 0, unlisted: 0 };
+  const shown: VerdictKey[] = [];
+  const same: Tally = { conflicts: new Map(), clean: 0, unlisted: 0 };
+  const earlier: Tally = { conflicts: new Map(), clean: 0, unlisted: 0 };
   let listed = 0;
   let full = false;
   const ordered = [...verdicts.filter((v) => currentHash !== undefined && v.contentHash === currentHash), ...verdicts.filter((v) => currentHash === undefined || v.contentHash !== currentHash)];
@@ -123,35 +126,40 @@ export function earlierVerdictNote(filePath: string, verdicts: StoredVerdict[], 
     const tally = currentHash !== undefined && v.contentHash === currentHash ? same : earlier;
     if (v.conflicts.length === 0) {
       tally.clean += 1;
-      hashes.push(v.contentHash);
+      shown.push({ contentHash: v.contentHash, ts: v.ts });
       continue;
     }
-    const fresh = v.conflicts.filter((c) => !seen.has(c.decision_id || c.title));
+    const own = new Map(v.conflicts.map((c) => [c.decision_id || c.title, c]));
+    const fresh = [...own].filter(([key]) => !tally.conflicts.has(key));
     if (listed + fresh.length > MAX_NOTE_CONFLICTS && listed > 0) {
       full = true;
       continue;
     }
-    const shown = fresh.slice(0, MAX_NOTE_CONFLICTS);
-    for (const c of shown) seen.add(c.decision_id || c.title);
-    tally.conflicts.push(...shown);
-    tally.unlisted += fresh.length - shown.length;
-    listed += shown.length;
-    hashes.push(v.contentHash);
+    for (const key of own.keys()) {
+      const known = tally.conflicts.get(key);
+      if (known) known.changes += 1;
+    }
+    const fitting = fresh.slice(0, MAX_NOTE_CONFLICTS);
+    for (const [key, conflict] of fitting) tally.conflicts.set(key, { conflict, changes: 1 });
+    tally.unlisted += fresh.length - fitting.length;
+    listed += fitting.length;
+    shown.push({ contentHash: v.contentHash, ts: v.ts });
   }
   const lines: string[] = [];
-  if (same.conflicts.length) {
-    lines.push(`Align decision graph: the background check of this same change to ${file} has finished:`, ...same.conflicts.map(conflictBullet));
+  const bullets = (t: Tally) => [...t.conflicts.values()].map(({ conflict, changes }) => `${conflictBullet(conflict)}${changes > 1 ? ` (found for ${changes} changes)` : ''}`);
+  if (same.conflicts.size) {
+    lines.push(`Align decision graph: the background check of this same change to ${file} has finished:`, ...bullets(same));
     if (same.unlisted) lines.push(unlistedLine(same.unlisted));
   } else if (same.clean) {
     lines.push(`Align decision graph: the background check of this same change to ${file} has finished and found no conflict.`);
   }
-  if (earlier.conflicts.length) {
-    lines.push(`Align decision graph: a check that did not fit the hook window for an EARLIER change to ${file} has finished. This is about that earlier change, not the change you are making now:`, ...earlier.conflicts.map(conflictBullet));
+  if (earlier.conflicts.size) {
+    lines.push(`Align decision graph: a check that did not fit the hook window for an EARLIER change to ${file} has finished. This is about that earlier change, not the change you are making now:`, ...bullets(earlier));
     if (earlier.unlisted) lines.push(unlistedLine(earlier.unlisted));
     if (earlier.clean) lines.push(`${earlier.clean} other earlier check${earlier.clean > 1 ? 's' : ''} of this file found no conflict.`);
   } else if (earlier.clean) {
     lines.push(`Align decision graph: the check that did not fit the hook window for an EARLIER change to ${file} has finished and found no conflict. That is about the earlier change, not the change you are making now.`);
   }
-  if (same.conflicts.length || earlier.conflicts.length) lines.push('This is advice and blocks nothing. Check whether the change each one is about still honours these decisions.');
-  return lines.length ? { text: lines.join('\n'), hashes } : null;
+  if (same.conflicts.size || earlier.conflicts.size) lines.push('This is advice and blocks nothing. Check whether the change each one is about still honours these decisions.');
+  return lines.length ? { text: lines.join('\n'), shown } : null;
 }

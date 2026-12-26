@@ -66,7 +66,7 @@ vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   ...(await importOriginal<typeof AdvisoryVerdictModule>()),
   blockableVerdictFor: () => null,
   adjudicationExistsFor: () => false,
-  markAdjudicationPending: vi.fn(),
+  reserveAdjudication: () => 'slot-1',
   recordVerdict: (...a: unknown[]) => mockRecordVerdict(...a),
   inFlightAdjudications: () => 0,
   adjudicationPayloadPath: () => '/tmp/align-test/adjudicate-abc.json',
@@ -359,8 +359,8 @@ describe('--block-on-critical keeps its meaning', () => {
     expect(stdout).toContain('Use Postgres for persistence');
     expect(stdout).not.toContain('deny');
     expect(mockRecordVerdict).toHaveBeenCalledTimes(1);
-    const [, env, verdict] = mockRecordVerdict.mock.calls[0] as [string, string, StoredVerdict];
-    expect(env).toBe('prod');
+    const [, scope, verdict] = mockRecordVerdict.mock.calls[0] as [string, string, StoredVerdict];
+    expect(scope).toMatch(/^prod:/);
     expect(verdict).toMatchObject({ filePath: FILE, contentHash: HASH, adjudicated: true });
     expect(verdict.conflicts[0]).toMatchObject({ decision_id: 'd-1', severity: 'critical' });
     // The verdict is in hand, so there is nothing for a background adjudicator to do.
