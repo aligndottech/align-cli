@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { EnvironmentConfig } from '../config.js';
 import { appById } from './apps/index.js';
 import { type Answer, ask, requestFor, sayFor } from './check.js';
-import { dropOld, hasLate, keepLate, lateFile, type Wanted } from './late-records.js';
+import { dropOld, hasLate, keepLate, lateSignIn, type Wanted } from './late-records.js';
 import { addressesIn, isReadOnly, placeOf, serverNamesIn } from './service.js';
 import type { AppAdapter, Machine } from './types.js';
 
@@ -73,10 +73,10 @@ export async function runToolCallCheck(appId: string, payloadText: string, d: Ru
     // An app's own id is only unique within its session, so with no session a new one is made.
     const request = requestFor(appId, call.toolUseId && call.sessionId ? call : { ...call, toolUseId: randomUUID() }, place.server);
     const answer = await ask({ gatewayUrl: to.env.gatewayUrl, token: to.env.authToken }, request, { ...(d.waitMs ? { waitMs: d.waitMs } : {}), ...(d.fetch ? { fetch: d.fetch } : {}) });
-    const late = lateFile(to.env);
+    const late = lateSignIn(to.env);
     const at = (d.now ?? (() => new Date()))();
     const now = at.getTime();
-    if (late) dropOld(path.dirname(late), now, d.wanted);
+    if (late) dropOld(path.dirname(late), now);
     if (late && answer.kind === 'no_answer' && answer.later) keepLate(late, request, at, d.wanted);
 
     return { ...printed(app, answer), sendLate: answer.kind === 'verdict' && late !== null && hasLate(late, now) };

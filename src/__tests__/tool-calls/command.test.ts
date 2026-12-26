@@ -1,13 +1,13 @@
 /** The whole command, as an agent runs it: a child process, a payload on stdin, and nothing but the answer on stdout. */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { type AddressInfo, createServer as createTcp } from 'node:net';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ASK_MS } from '../../lib/tool-calls/check.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -118,8 +118,9 @@ describe('align check --tool-call', { timeout: 60_000 }, () => {
     const url = await align({ decision: 'allow', reason: '', reference_id: 'r' });
     // The record belongs to the address it was made for, so point it at the new one the way the same address coming back would.
     const dir = path.join(home, '.align', 'tool-calls');
-    const { lateFile } = await import('../../lib/tool-calls/late-records.js');
-    writeFileSync(path.join(dir, path.basename(lateFile({ gatewayUrl: url, tenantId: 't1', authToken: 'tok-MARKER' }))), readFileSync(path.join(dir, readdirSync(dir)[0]!)));
+    const { lateSignIn } = await import('../../lib/tool-calls/late-records.js');
+    const [made] = readdirSync(dir);
+    renameSync(path.join(dir, made!), path.join(dir, `${path.basename(lateSignIn({ gatewayUrl: url, tenantId: 't1', authToken: 'tok-MARKER' })!)}${made!.slice(16)}`));
     await hook(url);
     await expect.poll(() => asked.length, { timeout: 20_000 }).toBe(2);
     expect(asked[1]).toMatchObject({ tool_use_id: 'u1', late: { called_at: expect.any(String) } });
@@ -212,20 +213,16 @@ describe('align check --tool-call', { timeout: 60_000 }, () => {
     expect(saved()).toMatchObject({ authToken: 'tok-A', tenantId: 'A' });
   });
 
-  it('a company is not said to belong to an address that never named it', async () => {
+  it('login --token does not send the sign-in to an address only a variable names, and still saves it', async () => {
     const url = await align({});
+    let reached = 0;
+    meanwhile = () => { reached += 1; };
     save({ prod: { mode: 'auth', authToken: null } });
-    await hook(null, ['login', '--env', 'prod', '--token', 'tok-A'], '', { ALIGN_GATEWAY_URL: url });
-    const { createConfigStore } = await import('../../lib/config.js');
-    const { alignConfigDir } = await import('../../lib/private-files.js');
-    mkdirSync(alignConfigDir(), { recursive: true });
-    writeFileSync(path.join(alignConfigDir(), 'config.json'), readFileSync(path.join(home, '.align', 'config.json')));
-    const config = createConfigStore();
-    expect(config.getEnvironment('prod')).toMatchObject({ authToken: 'tok-A', tenantId: null });
-    vi.stubEnv('ALIGN_GATEWAY_URL', url);
-    expect(config.getEnvironment('prod')).toMatchObject({ gatewayUrl: url, tenantId: 'A' });
-    vi.unstubAllEnvs();
-    config.clear('prod');
+    const r = await hook(null, ['login', '--env', 'prod', '--token', 'tok-A'], '', { ALIGN_GATEWAY_URL: url });
+    expect(reached).toBe(0);
+    expect(r.out).toContain('Token saved for prod');
+    expect(r.out).toContain('ALIGN_GATEWAY_URL');
+    expect(allTextUnder(path.join(home, '.align'))).toContain('tok-A');
   });
 
   it('login --token sends nothing to a plain http address off this machine, and says so', async () => {
@@ -301,54 +298,49 @@ describe('align check --tool-call', { timeout: 60_000 }, () => {
 describe('notes of missed calls', { timeout: 60_000 }, () => {
   const dir = () => path.join(home, '.align', 'tool-calls');
   const days = (n: number) => new Date(Date.now() - n * 86_400_000);
-  const note = (file: string, id: string, at: Date) => {
+  const note = (signIn: string, id: string, at: Date): string => {
     mkdirSync(dir(), { recursive: true });
-    writeFileSync(path.join(dir(), file), `${JSON.stringify({ app: 'claude-code', session_id: 's', tool_use_id: id, tool_name: 'save_issue', late: { called_at: at.toISOString() } })}\n`, { flag: 'a' });
+    const name = `${path.basename(signIn)}-${at.getTime()}-abc.json`;
+    writeFileSync(path.join(dir(), name), JSON.stringify({ app: 'claude-code', session_id: 's', tool_use_id: id, tool_name: 'save_issue', late: { called_at: at.toISOString() } }));
+    utimesSync(path.join(dir(), name), at, at);
+    return name;
   };
-  const earlier = '0123456789abcdef.jsonl';
+  const earlier = '0123456789abcdef';
 
   it('an old one is gone after the next answered call, though there is nothing to send', async () => {
     const url = await align({ decision: 'allow', reason: '', reference_id: 'r' });
     note(earlier, 'OLD', days(40));
-    utimesSync(path.join(dir(), earlier), days(40), days(40));
-    // Of another sign-in that is still saved, so the newer one can still be sent some day.
-    const { lateFile } = await import('../../lib/tool-calls/late-records.js');
-    const at = (token: string) => ({ mode: 'auth', gatewayUrl: url, authToken: token, tenantId: 't1' });
-    const other = path.basename(lateFile({ gatewayUrl: url, tenantId: 't1', authToken: 'tok-B' })!);
-    note(other, 'OLD', days(40));
-    note(other, 'NEW', days(1));
-    save({ prod: at('tok-A'), preview: at('tok-B') });
-    await hook(null, hookArgs(url));
-    expect(readdirSync(dir())).toEqual([other]);
-    expect(allTextUnder(dir())).toContain('NEW');
-    expect(allTextUnder(dir())).not.toContain('OLD');
+    const recent = note(earlier, 'NEW', days(1));
+    await hook(url);
+    expect(readdirSync(dir())).toEqual([recent]);
   });
 
   it('logout removes the ones that can no longer be sent, and keeps those of another sign-in', async () => {
     const at = (token: string) => ({ mode: 'auth', gatewayUrl: 'https://gw.test', authToken: token, tenantId: 't1' });
     save({ prod: at('tok-A'), preview: at('tok-B') });
-    const { lateFile } = await import('../../lib/tool-calls/late-records.js');
-    const [a, b] = ['tok-A', 'tok-B'].map((t) => path.basename(lateFile({ gatewayUrl: 'https://gw.test', tenantId: 't1', authToken: t })!));
-    for (const file of [a!, b!, earlier]) note(file, 'x', days(1));
+    const { lateSignIn } = await import('../../lib/tool-calls/late-records.js');
+    const [a, b] = ['tok-A', 'tok-B'].map((t) => path.basename(lateSignIn({ gatewayUrl: 'https://gw.test', tenantId: 't1', authToken: t })!));
+    const [, kept] = [a!, b!, earlier].map((signIn) => note(signIn, 'x', days(1)));
     expect(await hook(null, ['logout', '--env', 'prod'], '')).toMatchObject({ code: 0 });
-    expect(readdirSync(dir())).toEqual([b]);
+    expect(readdirSync(dir())).toEqual([kept]);
   });
 
   it('logout keeps those of another sign-in when the shell names some other address for Align', async () => {
-    const { lateFile } = await import('../../lib/tool-calls/late-records.js');
+    const { lateSignIn } = await import('../../lib/tool-calls/late-records.js');
     const at = (token: string) => ({ mode: 'auth', gatewayUrl: 'https://gw.test', authToken: token, tenantId: 't1' });
     save({ prod: at('tok-A'), preview: at('tok-B') });
-    const b = path.basename(lateFile({ gatewayUrl: 'https://gw.test', tenantId: 't1', authToken: 'tok-B' })!);
-    note(b, 'x', days(1));
+    const b = path.basename(lateSignIn({ gatewayUrl: 'https://gw.test', tenantId: 't1', authToken: 'tok-B' })!);
+    const kept = note(b, 'x', days(1));
     await hook(null, ['logout', '--env', 'prod'], '', { ALIGN_GATEWAY_URL: 'https://other.test' });
-    expect(readdirSync(dir())).toEqual([b]);
+    expect(readdirSync(dir())).toEqual([kept]);
   });
 
   it("a person whose Align is only named in the shell keeps notes too, and another sign-in's logout leaves them", async () => {
     const url = await align({});
-    save({ prod: { mode: 'auth', authToken: null }, preview: { mode: 'auth', gatewayUrl: url, authToken: 'tok-B', tenantId: 't1' } });
-    const shell = { ALIGN_GATEWAY_URL: url };
-    await hook(null, ['login', '--env', 'prod', '--token', 'tok-A'], '', shell);
+    // What a sign-in with that variable set leaves behind.
+    save({ prod: { mode: 'auth', authToken: 'tok-A', tenantId: 'A', tenantGatewayUrl: url }, preview: { mode: 'auth', gatewayUrl: url, authToken: 'tok-B', tenantId: 't1' } });
+    // The same address, written with a closing slash.
+    const shell = { ALIGN_GATEWAY_URL: `${url}/` };
     status = 503;
     expect((await hook(null, [...hostArgs(url), '--tool-call-company', 'A'], undefined, shell)).out).toContain('no answer');
     expect(readdirSync(dir())).toHaveLength(1);
@@ -420,6 +412,14 @@ describe('align mcp --check-tool-calls', { timeout: 60_000 }, () => {
     expect(r.out).toContain('the sign-in changed while Align was asked');
     expect(r.code).toBe(1);
     expect(existsSync(settings())).toBe(false);
+  });
+  it('sends the sign-in to no address that only a variable names, when nobody is there to see it', async () => {
+    let reached = 0;
+    meanwhile = () => { reached += 1; };
+    const r = await mcp(['--check-tool-calls'], { ALIGN_GATEWAY_URL: url });
+    expect(reached).toBe(0);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('a person has to see it first');
   });
   it('is not called done when nothing was written', async () => {
     writeFileSync(settings(), '{ broken');

@@ -7,7 +7,8 @@ import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const said = vi.hoisted(() => [] as string[]);
-vi.mock('@clack/prompts', () => ({ log: { info: (t: string) => void said.push(t), success: () => {}, warn: () => {} }, confirm: async () => false, isCancel: () => false }));
+const asked = vi.hoisted(() => [] as string[]);
+vi.mock('@clack/prompts', () => ({ log: { info: (t: string) => void said.push(t), success: () => {}, warn: () => {} }, confirm: async (o: { message: string }) => { asked.push(o.message); return false; }, isCancel: () => false }));
 const { offerToolCallChecksFor } = await import('../../commands/tool-call-offer.js');
 const { createConfigStore } = await import('../../lib/config.js');
 
@@ -31,4 +32,21 @@ it.each([
   mkdirSync(path.join(os.homedir(), '.claude'), { recursive: true });
   expect(await offerToolCallChecksFor({ env: 'acme' as never, quiet: true, interactive: true })).toMatchObject({ refused: null });
   expect(said.filter((t) => t.includes('Align can also check a tool call'))).toHaveLength(asks);
+});
+
+it('an address that only a variable names is shown before the sign-in goes there, and a no sends nothing', async () => {
+  let reached = 0;
+  const server = createServer((_req, res) => { reached += 1; res.end('{}'); });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  close.push(() => { server.closeAllConnections(); server.close(); });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  createConfigStore().setAuthToken('prod', 'tok');
+  mkdirSync(path.join(os.homedir(), '.claude'), { recursive: true });
+  vi.stubEnv('ALIGN_GATEWAY_URL', url);
+  asked.length = 0;
+  const end = await offerToolCallChecksFor({ env: 'prod', interactive: true });
+  vi.unstubAllEnvs();
+  expect(asked).toEqual([expect.stringContaining(new URL(url).host)]);
+  expect(end).toEqual({ refused: null, said: 'Nothing changed, and nothing was sent.' });
+  expect(reached).toBe(0);
 });

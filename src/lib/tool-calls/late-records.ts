@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs';
+import { readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { alignConfigDir, ensurePrivateDir, tightenFile } from '../private-files.js';
+import { sameAddress } from '../destination-trust.js';
+import { alignConfigDir, ensurePrivateDir } from '../private-files.js';
 import { type Destination, post, worthSendingAgain } from './check.js';
 import type { LateRecordRequest, LiveCheckRequest } from './wire.js';
 
@@ -9,162 +10,105 @@ import type { LateRecordRequest, LiveCheckRequest } from './wire.js';
  * Calls that went ahead while Align gave no answer, kept so the team can see the gap later. A record says that Align did not stop
  * a call, and to which tool. It does not say that the tool ran: the person can still refuse the call in the agent. It never holds
  * the arguments, the sign-in or a full address, and it is readable by this user only.
+ *
+ * One file per note, dated by the call. Hooks, senders and a sign-out all work in this folder at once, with no lock:
+ * - a sender takes a note by renaming it, and a rename has one winner. Nothing is ever added to a file somebody else can take.
+ * - a note goes back by the same rename, which does nothing when the note is gone. Nothing taken away comes back.
+ * - every process removes only the note it holds itself.
  */
 
 /**
- * May notes of this file be on the disk: its sign-in is still saved, and nobody took the notes away since this process started.
+ * May this sign-in have notes on the disk: it is still saved, and nobody took the notes away since this process started.
  *
- * Several processes write here while a person signs out. So whoever takes notes away first changes what this answers and then
- * deletes, and whoever writes one asks this after writing. Whichever order they run in, one of the two sees the other's work.
+ * Whoever takes notes away first changes what this answers and then deletes. Whoever writes or renames one asks this afterwards.
+ * Whichever order they run in, one of the two sees the other's work.
  */
-export type Wanted = (file: string) => boolean;
+export type Wanted = (signIn: string) => boolean;
 
-const MAX_BYTES = 64 * 1024;
+/** About 64 KB. After that the gap is long enough to be known by other ways. */
+const MAX_NOTES = 250;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** Far longer than one request, which is all that a sender does with a note it has taken. */
 const ABANDONED_MS = 60_000;
 const SEND_MS = 5_000;
 
 export const lateDir = (): string => path.join(alignConfigDir(), 'tool-calls');
 
 /**
- * One file per destination, company and sign-in, so a record is only ever sent as the person who made the call. The name holds a
- * short hash, never the sign-in. Signing in again starts a new file: the old records are lost rather than sent as somebody else's.
+ * Where the notes of one destination, company and sign-in start, so a record is only ever sent as the person who made the call. The
+ * name holds a short hash, never the sign-in. After another sign-in the old records are lost rather than sent as somebody else's.
  * null: the company or the sign-in is not known, so nothing is kept.
  */
-export function lateFile(where: { gatewayUrl: string; tenantId: string | null; authToken: string | null }): string | null {
+export function lateSignIn(where: { gatewayUrl: string; tenantId: string | null; authToken: string | null }): string | null {
   if (!where.tenantId || !where.authToken) return null;
-  const key = createHash('sha256').update(JSON.stringify([where.gatewayUrl, where.tenantId, where.authToken])).digest('hex').slice(0, 16);
-  return path.join(lateDir(), `${key}.jsonl`);
+  const key = createHash('sha256').update(JSON.stringify([sameAddress(where.gatewayUrl), where.tenantId, where.authToken])).digest('hex').slice(0, 16);
+  return path.join(lateDir(), key);
 }
 
-const sizeOf = (file: string): number => {
+/** `<sign-in>-<time of the call>-<random>.json`, and `.sending-<random>` behind it while a sender has it. */
+const NOTE = /^([0-9a-f]{16})-\d+-[0-9a-f]+\.json(\.sending-[0-9a-f]+)?$/;
+
+/** The notes in the folder, oldest call first. */
+function notesIn(dir: string): Array<{ full: string; signIn: string; taken: boolean }> {
   try {
-    return statSync(file).size;
+    return readdirSync(dir).sort().flatMap((name) => {
+      const m = NOTE.exec(name);
+      return m ? [{ full: path.join(dir, name), signIn: path.join(dir, m[1]!), taken: m[2] !== undefined }] : [];
+    });
   } catch {
-    return 0;
-  }
-};
-
-/** Every file of one sign-in: its notes, and those a sender has taken. */
-function dropSignIn(file: string): void {
-  for (const name of noteFiles(path.dirname(file)).filter((n) => n.startsWith(path.basename(file)))) {
-    try {
-      unlinkSync(path.join(path.dirname(file), name));
-    } catch {
-      // Gone already.
-    }
+    return [];
   }
 }
 
-/** The only place a note is written. Asked after the write, never before: see `Wanted`. */
-function put(file: string, records: readonly LateRecordRequest[], wanted: Wanted): void {
-  appendFileSync(file, records.map((r) => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 });
-  if (!wanted(file)) dropSignIn(file);
+function drop(full: string): void {
+  try {
+    unlinkSync(full);
+  } catch {
+    // Gone already.
+  }
 }
 
 /** Best effort: a record that cannot be kept must not touch the call. The fields are named one by one, so nothing else can slip in. */
-export function keepLate(file: string, r: LiveCheckRequest, at: Date, wanted: Wanted): void {
+export function keepLate(signIn: string, r: LiveCheckRequest, at: Date, wanted: Wanted): void {
   const record: LateRecordRequest = {
     app: r.app, session_id: r.session_id ?? null, tool_use_id: r.tool_use_id, tool_name: r.tool_name,
     ...(r.server ? { server: r.server } : {}), late: { called_at: at.toISOString() },
   };
+  const dir = path.dirname(signIn);
   try {
-    dropOld(path.dirname(file), at.getTime(), wanted);
-    if (!ensurePrivateDir(path.dirname(file)) || sizeOf(file) > MAX_BYTES) return;
-    put(file, [record], wanted);
-    tightenFile(file);
+    dropOld(dir, at.getTime());
+    if (!ensurePrivateDir(dir) || notesIn(dir).filter((n) => n.signIn === signIn).length >= MAX_NOTES) return;
+    const full = `${signIn}-${at.getTime()}-${randomBytes(6).toString('hex')}.json`;
+    try {
+      writeFileSync(full, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
+      utimesSync(full, at, at);
+    } finally {
+      if (!wanted(signIn)) drop(full);
+    }
   } catch {
     // A full or read-only disk loses the record, not the work.
   }
 }
 
-/** Notes a sender took and never finished. A sender still at work is not one: it has touched its file within the minute. */
-function leftBehind(file: string, now: number): string[] {
-  const dir = path.dirname(file);
-  try {
-    return readdirSync(dir).filter((name) => name.startsWith(`${path.basename(file)}.sending-`)).map((name) => path.join(dir, name))
-      .filter((full) => now - (statSync(full, { throwIfNoEntry: false })?.ctimeMs ?? now) > ABANDONED_MS);
-  } catch {
-    return [];
-  }
-}
+/** Notes nobody holds: new ones, and those a sender took and never finished, which nothing else would ever send. */
+const waiting = (signIn: string, now: number): string[] =>
+  notesIn(path.dirname(signIn)).filter((n) => {
+    if (n.signIn !== signIn) return false;
+    // A rename changes ctime, and leaves the date of the call alone.
+    return !n.taken || now - (statSync(n.full, { throwIfNoEntry: false })?.ctimeMs ?? now) > ABANDONED_MS;
+  }).map((n) => n.full);
 
-/** Is there anything to send: new notes, or those of a sender that died, which nothing else would ever send. */
-export const hasLate = (file: string, now: number = Date.now()): boolean => sizeOf(file) > 0 || leftBehind(file, now).length > 0;
+export const hasLate = (signIn: string, now: number = Date.now()): boolean => waiting(signIn, now).length > 0;
 
-const readRecords = (file: string): LateRecordRequest[] =>
-  readFileSync(file, 'utf8').split('\n').flatMap((l) => {
-    try {
-      return l ? [JSON.parse(l) as LateRecordRequest] : [];
-    } catch {
-      return [];
-    }
-  });
-
-/** Take the file by renaming it, so two senders never send the same records and a new record is never lost. */
-function claim(file: string, now: number): string[] {
-  const mine: string[] = [];
-  const take = (from: string): void => {
-    const to = `${file}.sending-${randomBytes(6).toString('hex')}`;
-    try {
-      renameSync(from, to);
-      mine.push(to);
-    } catch {
-      // Someone else has it, or there is none.
-    }
-  };
-  const abandoned = leftBehind(file, now);
-  take(file);
-  abandoned.forEach(take);
-  return mine;
-}
-
-const NOTE_FILE = /^[0-9a-f]{16}\.jsonl/;
-
-const noteFiles = (dir: string): string[] => {
-  try {
-    return readdirSync(dir).filter((name) => NOTE_FILE.test(name));
-  } catch {
-    return [];
-  }
-};
-
-const tooOld = (r: LateRecordRequest, now: number): boolean => !(now - Date.parse(r.late?.called_at) < MAX_AGE_MS);
-
-/**
- * Take away every note past its age, of this sign-in or an earlier one. A file that still has newer notes is taken by renaming it,
- * and those are written back, so a note added meanwhile is not lost. Those of a sign-in that is not saved could never be sent.
- */
-export function dropOld(dir: string, now: number, wanted: Wanted): void {
-  for (const name of noteFiles(dir)) {
-    const full = path.join(dir, name);
-    try {
-      if (now - statSync(full).mtimeMs > MAX_AGE_MS) unlinkSync(full);
-      // Any of them, not the first: a sender puts older notes back behind newer ones. A file a sender has taken is its own to finish.
-      else if (name.endsWith('.jsonl') && readRecords(full).some((r) => tooOld(r, now))) {
-        const taken = `${full}.sending-${randomBytes(6).toString('hex')}`;
-        renameSync(full, taken);
-        const keep = readRecords(taken).filter((r) => !tooOld(r, now));
-        if (keep.length > 0) put(full, keep, wanted);
-        unlinkSync(taken);
-      }
-    } catch {
-      // Tried again next time.
-    }
-  }
+/** Take away every note past its age, of this sign-in or any other. */
+export function dropOld(dir: string, now: number): void {
+  for (const { full } of notesIn(dir)) if (now - (statSync(full, { throwIfNoEntry: false })?.mtimeMs ?? now) > MAX_AGE_MS) drop(full);
 }
 
 /** After a sign-out has been saved: a note is only ever sent under its own sign-in, so those of no saved sign-in are taken away. */
 export function dropUnsendable(saved: ReadonlyArray<string | null>): void {
-  const keep = saved.flatMap((file) => (file ? [path.basename(file)] : []));
-  for (const name of noteFiles(lateDir())) {
-    if (keep.some((k) => name.startsWith(k))) continue;
-    try {
-      unlinkSync(path.join(lateDir(), name));
-    } catch {
-      // Gone already.
-    }
-  }
+  const keep = new Set(saved.flatMap((signIn) => (signIn ? [path.basename(signIn)] : [])));
+  for (const n of notesIn(lateDir())) if (!keep.has(path.basename(n.signIn))) drop(n.full);
 }
 
 export function dropAll(): void {
@@ -175,54 +119,47 @@ export function dropAll(): void {
   }
 }
 
-/** False once the file is gone. Touching it also says that this sender is at work, however long the sending takes. */
-function stillThere(part: string): boolean {
+/** Rename a note. False when it is gone or somebody else has it, or when the sign-in is gone, and then the note goes too. */
+function move(from: string, to: string, signIn: string, wanted: Wanted): boolean {
   try {
-    const at = new Date();
-    utimesSync(part, at, at);
-    return true;
+    renameSync(from, to);
   } catch {
     return false;
   }
+  if (wanted(signIn)) return true;
+  drop(to);
+  return false;
 }
 
+const read = (full: string): LateRecordRequest | null => {
+  try {
+    return JSON.parse(readFileSync(full, 'utf8')) as LateRecordRequest;
+  } catch {
+    return null;
+  }
+};
+
 /**
- * Send what was kept. Records are put back when Align still does not answer, and dropped when it says they are not wanted.
- *
- * `wanted` is asked before each record, so a sign-out reaches a sender already at work. One request already on its way still arrives.
+ * Send what was kept, one note at a time. A note is put back when Align still does not answer, and dropped when Align says it is not
+ * wanted. A sign-out stops this at the next note. One request already on its way still arrives.
  */
-export async function sendLate(file: string, to: Destination, opts: { wanted: Wanted; fetch?: typeof fetch; now?: number }): Promise<number> {
+export async function sendLate(signIn: string, to: Destination, opts: { wanted: Wanted; fetch?: typeof fetch; now?: number }): Promise<number> {
   const now = opts.now ?? Date.now();
-  const { wanted } = opts;
   let sent = 0;
-  dropOld(path.dirname(file), now, wanted);
-  for (const part of claim(file, now)) {
-    const records = readRecords(part).filter((r) => !tooOld(r, now));
-    let kept = records.length;
-    for (const [i, r] of records.entries()) {
-      if (!wanted(file) || !stillThere(part)) break;
-      const res = await post(to, r, SEND_MS, opts.fetch);
-      // A sign-in that fails today can work tomorrow, so that keeps the record too.
-      if (res === null || res.status === 401 || res.status === 403 || worthSendingAgain(res.status)) {
-        kept = i;
-        break;
-      }
-      if (res.status === 200) sent += 1;
+  dropOld(path.dirname(signIn), now);
+  for (const from of waiting(signIn, now)) {
+    const name = from.replace(/\.sending-[0-9a-f]+$/, '');
+    const mine = `${name}.sending-${randomBytes(6).toString('hex')}`;
+    if (!move(from, mine, signIn, opts.wanted)) continue;
+    const record = read(mine);
+    const res = record ? await post(to, record, SEND_MS, opts.fetch) : { status: 400 };
+    // A sign-in that fails today can work tomorrow, so that keeps the record too.
+    if (res === null || res.status === 401 || res.status === 403 || worthSendingAgain(res.status)) {
+      move(mine, name, signIn, opts.wanted);
+      break;
     }
-    // The file can have been taken just as a sign-out swept the folder, and missed by it.
-    if (!wanted(file)) {
-      dropSignIn(file);
-      return sent;
-    }
-    if (!stillThere(part)) continue;
-    try {
-      const back = records.slice(kept);
-      if (back.length > 0) put(file, back, wanted);
-      unlinkSync(part);
-    } catch {
-      // Left for the next sender.
-    }
-    if (kept < records.length) break;
+    if (res.status === 200) sent += 1;
+    drop(mine);
   }
   return sent;
 }

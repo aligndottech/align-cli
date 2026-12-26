@@ -6,7 +6,7 @@ import { resolveEnv } from '../lib/resolve-env.js';
 import { isAlignSetUp } from '../lib/setup-state.js';
 import { fetchApart } from '../lib/tool-calls/ask-apart.js';
 import { ASK_MS } from '../lib/tool-calls/check.js';
-import { lateFile, sendLate, type Wanted } from '../lib/tool-calls/late-records.js';
+import { lateSignIn, sendLate, type Wanted } from '../lib/tool-calls/late-records.js';
 import { runToolCallCheck } from '../lib/tool-calls/run.js';
 import { upChildCommand } from './up.js';
 
@@ -44,15 +44,15 @@ function destination(env: EnvName | undefined, agreed: Agreed): { wanted: Wanted
 
 type ConfigStore = ReturnType<typeof createConfigStore>;
 
-/** The file of each saved sign-in's notes. */
-export const savedLateFiles = (config: ConfigStore): Array<string | null> => config.savedSignIns().map(lateFile);
+/** Where the notes of each saved sign-in are. */
+export const savedLateSignIns = (config: ConfigStore): Array<string | null> => config.savedSignIns().map(lateSignIn);
 
 /** Made before Align is asked, because it compares with what was saved then. A config that cannot be read keeps nothing. */
 export function notesWanted(config: ConfigStore): Wanted {
   const removed = config.getToolCallNotesRemoved();
-  return (file) => {
+  return (signIn) => {
     try {
-      return config.getToolCallNotesRemoved() === removed && savedLateFiles(config).includes(file);
+      return config.getToolCallNotesRemoved() === removed && savedLateSignIns(config).includes(signIn);
     } catch {
       return false;
     }
@@ -77,7 +77,7 @@ export async function runToolCallHook(app: string, env: EnvName | undefined, agr
     const result = await runToolCallCheck(app, await readHookText(), {
       machine: { home: os.homedir(), env: process.env },
       agreed,
-      wanted: (file) => wanted(file),
+      wanted: (signIn) => wanted(signIn),
       fetch: fetchApart(ASK_MS),
       destination: () => {
         // Never set up on this machine, for example a hook a company pushed. Say so, and create nothing.
@@ -109,8 +109,8 @@ export async function sendMissedToolCalls(env: EnvName | undefined): Promise<voi
   try {
     const found = destination(env, {});
     const to = found?.env;
-    const file = to && lateFile(to);
-    if (to && file && to.mode === 'auth' && to.authToken) await sendLate(file, { gatewayUrl: to.gatewayUrl, token: to.authToken }, { wanted: found.wanted });
+    const signIn = to && lateSignIn(to);
+    if (to && signIn && to.mode === 'auth' && to.authToken) await sendLate(signIn, { gatewayUrl: to.gatewayUrl, token: to.authToken }, { wanted: found.wanted });
   } catch {
     // Kept for the next time.
   }

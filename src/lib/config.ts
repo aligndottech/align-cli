@@ -7,7 +7,7 @@ import { STORABLE_PROVIDERS, type StoredProviderId } from './llm-providers.js';
 import { type ActiveScope, CONFLUENCE_PAGE_ID, type Narrowing, NOTION_ID, type StoredScope } from './scope-values.js';
 
 import { asDestinationName, type TeamDestinationName, validateDestinationName } from './destination-name.js';
-import { assertTransport } from './destination-trust.js';
+import { assertTransport, sameAddress } from './destination-trust.js';
 import { agentDestinationChange } from './agent-connect/agent-destination.js';
 import { alignConfigDir, ensurePrivateDir, tightenFile } from './private-files.js';
 import { defaultTokenVault, type TokenVault } from './token-store.js';
@@ -359,7 +359,7 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
       base.gatewayUrl = process.env['ALIGN_GATEWAY_URL'];
     }
     // Absent in a file an older version wrote: then nothing says it is wrong, and it is kept.
-    if (base.tenantGatewayUrl !== undefined && base.tenantGatewayUrl !== base.gatewayUrl) base.tenantId = null;
+    if (base.tenantGatewayUrl !== undefined && sameAddress(base.tenantGatewayUrl) !== sameAddress(base.gatewayUrl)) base.tenantId = null;
     if (!base.tenantId && process.env['ALIGN_TENANT_ID']) {
       base.tenantId = process.env['ALIGN_TENANT_ID'];
     }
@@ -453,7 +453,7 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
      */
     setVerifiedTenantId(env: EnvName, read: Pick<EnvironmentConfig, 'authToken' | 'gatewayUrl'>, tenantId: string): boolean {
       const envs = getEnvs();
-      if (!read.authToken || envs[env]?.authToken !== read.authToken || heldEnvironment(env).gatewayUrl !== read.gatewayUrl) return false;
+      if (!read.authToken || envs[env]?.authToken !== read.authToken || sameAddress(heldEnvironment(env).gatewayUrl) !== sameAddress(read.gatewayUrl)) return false;
       store.set('environments', { ...envs, [env]: { ...envs[env], tenantId, ...readAt(env) } });
       return true;
     },

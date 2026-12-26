@@ -5,6 +5,7 @@ import { verifyBounded } from '../lib/agent-connect/agent-token.js';
 import { onlySavedSignIn, worksElsewhere } from './tool-call.js';
 import { dropAll } from '../lib/tool-calls/late-records.js';
 import { CLIENT_IDENTITY_HEADERS } from '../lib/gateway-client.js';
+import { describeHost } from '../lib/destination-trust.js';
 import { whyNotSend } from '../lib/tool-calls/check.js';
 import { appsHere, removeHook } from '../lib/tool-calls/install.js';
 import { notYetOn, offerToolCallChecks } from '../lib/tool-calls/offer.js';
@@ -44,6 +45,13 @@ export async function offerToolCallChecksFor(o: { env: EnvName; agents?: string[
   if (apps.length === 0) return refuse('No agent this works with was found on this machine.');
   const interactive = o.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
   if (o.quiet && !interactive) return ended('');
+  // The sign-in goes to this address before the offer is shown. A setup run has already used it, and here nobody has seen it yet.
+  if (process.env['ALIGN_GATEWAY_URL'] && !o.quiet) {
+    if (!interactive) return refuse('Nothing was turned on. Align\'s address comes from ALIGN_GATEWAY_URL here, so a person has to see it first. Run this in a terminal.');
+    const where = describeHost(new URL(env.gatewayUrl).host);
+    const yes = await p.confirm({ message: `Align's address comes from ALIGN_GATEWAY_URL: ${where.text}. ${where.warning ? `${where.warning} ` : ''}Send your sign-in there to see which company it belongs to?`, initialValue: false });
+    if (yes !== true) return ended('Nothing changed, and nothing was sent.');
+  }
   // Setup offers only what works: an Align without the check would leave every call "not checked".
   if (o.quiet && (await lacksTheCheck(env.gatewayUrl, env.authToken))) return ended('');
   // Asked now, because the hook is tied to the company this sign-in belongs to.

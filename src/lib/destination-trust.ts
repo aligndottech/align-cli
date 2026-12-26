@@ -14,6 +14,16 @@ export class TransportError extends Error {
   }
 }
 
+/** One spelling for one server, to compare two addresses by: no closing slash, the host in lower case, no default port. */
+export function sameAddress(raw: string): string {
+  try {
+    const u = new URL(raw);
+    return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return raw;
+  }
+}
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1']);
 
 /**

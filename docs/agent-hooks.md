@@ -450,7 +450,7 @@ Align has **one second**. Then the call goes ahead and is called "not checked", 
 hook added about 0.25 seconds of its own, plus the time Align took. With an Align that never answers it added 1.3
 seconds. That start-up cost also applies to MCP calls that turn out not to need asking.
 
-A call that went ahead that way is noted in `~/.align/tool-calls/`, in a file only you can read, and reported the next
+A call that went ahead that way is noted in `~/.align/tool-calls/`, in files only you can read, and reported the next
 time Align answers, so your team can see the gap. It is only ever reported under the sign-in that made the call. The note holds the agent, the tool, the server's name and host, the ids and
 the time. It says that Align did not stop the call. It does not say that the tool ran, because you can still refuse the
 call in the agent. It never holds what was in the call, or your sign-in. Notes older than 7 days are not sent, and are removed at

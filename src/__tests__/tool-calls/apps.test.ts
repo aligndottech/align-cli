@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EnvironmentConfig } from '../../lib/config.js';
 import { alignConfigDir } from '../../lib/private-files.js';
 import { APPS } from '../../lib/tool-calls/apps/index.js';
-import { keepLate, lateFile } from '../../lib/tool-calls/late-records.js';
+import { keepLate, lateSignIn } from '../../lib/tool-calls/late-records.js';
 import { runToolCallCheck } from '../../lib/tool-calls/run.js';
 import type { AppAdapter, Machine } from '../../lib/tool-calls/types.js';
 import { type AlignAnswer, type CaseFile, casesFor, type HookDriver, type Observed, type ObservedHook, runCase } from './conformance/suite.js';
@@ -66,7 +66,7 @@ const run = (id: string, payload: unknown, env: EnvironmentConfig, waitMs = 150)
 const lateText = (): string => {
   try {
     const dir = path.join(alignConfigDir(), 'tool-calls');
-    return readdirSync(dir).map((f) => readFileSync(path.join(dir, f), 'utf8')).join('');
+    return readdirSync(dir).map((f) => `${readFileSync(path.join(dir, f), 'utf8')}\n`).join('');
   } catch {
     return '';
   }
@@ -268,11 +268,13 @@ describe('notes of missed calls, seen from the hook', () => {
   const allowed = { kind: 'answer', status: 200, body: { decision: 'allow', reason: '', reference_id: 'r' } } as const;
   it('notes of a sender that died are found by the next answered call, with no new call missed', async () => {
     const env = environment(await align(allowed));
-    const late = lateFile(env)!;
+    const late = lateSignIn(env)!;
     const go = (now: Date) => runToolCallCheck('claude-code', JSON.stringify(payloadOf('claude-code', {})), { machine, waitMs: 1000, wanted: () => true, agreed: { host: new URL(env.gatewayUrl).host, company: 't' }, destination: () => ({ env, alignOrigins: [] }), now: () => now });
     expect((await go(new Date())).sendLate).toBe(false);
     keepLate(late, { app: 'claude-code', tool_use_id: 'x', tool_name: 'save_issue' }, new Date(), () => true);
-    renameSync(late, `${late}.sending-abc`);
+    const dir = path.dirname(late);
+    const [name] = readdirSync(dir);
+    renameSync(path.join(dir, name!), path.join(dir, `${name}.sending-abc`));
     expect((await go(new Date())).sendLate).toBe(false);
     expect((await go(new Date(Date.now() + 61_000))).sendLate).toBe(true);
   });
