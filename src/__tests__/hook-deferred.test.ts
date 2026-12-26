@@ -202,6 +202,14 @@ describe('earlierVerdictNote', () => {
     expect(out?.shown.map((v) => v.contentHash)).toEqual(['same', 'other']);
   });
 
+  it('a verdict that names one decision twice lists it once, as it first said it', () => {
+    const twice = (['critical', 'warning'] as const).map((severity) => ({ decision_id: 'd-1', title: 'T', reason: severity, severity, basis: 'program' as const }));
+    const note = earlierVerdictNote('src/db.ts', [verdict({ conflicts: twice })]) ?? '';
+    expect(note).toContain('[critical] T');
+    expect(note).not.toContain('[warning] T');
+    expect(note).not.toContain('found for');
+  });
+
   it('a second listing counts towards the cap, so a verdict that no longer fits waits and is not reported as shown', () => {
     const five = Array.from({ length: 5 }, (_, i) => ({ decision_id: `d-${i}`, title: `Decision ${i}`, reason: 'r', severity: 'warning' as const }));
     const out = earlierVerdictNoteFull('src/db.ts', [verdict({ contentHash: 'same', conflicts: five }), verdict({ contentHash: 'other', conflicts: [five[0]!] })], 'same');

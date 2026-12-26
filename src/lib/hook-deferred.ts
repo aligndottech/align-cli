@@ -129,7 +129,8 @@ export function earlierVerdictNote(filePath: string, verdicts: StoredVerdict[], 
       shown.push({ contentHash: v.contentHash, ts: v.ts });
       continue;
     }
-    const own = new Map(v.conflicts.map((c) => [c.decision_id || c.title, c]));
+    const own = new Map<string, VerdictConflict>();
+    for (const c of v.conflicts) if (!own.has(c.decision_id || c.title)) own.set(c.decision_id || c.title, c);
     const fresh = [...own].filter(([key]) => !tally.conflicts.has(key));
     if (listed + fresh.length > MAX_NOTE_CONFLICTS && listed > 0) {
       full = true;
