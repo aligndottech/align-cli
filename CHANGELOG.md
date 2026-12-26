@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.98.0](https://github.com/aligndottech/align-cli/compare/cli-v0.97.0...cli-v0.98.0) (2026-12-26)
+
+
+### Features
+
+* align look-back, which merged PRs may go against decisions of their day ([#806](https://github.com/aligndottech/align-cli/issues/806)) ([83a2a99](https://github.com/aligndottech/align-cli/commit/83a2a992fc056d70555df9315637cba467061752))
+* **check:** ask Align before an agent's MCP tool call, for seven agents ([#807](https://github.com/aligndottech/align-cli/issues/807)) ([30bc5b3](https://github.com/aligndottech/align-cli/commit/30bc5b354ea7a20daa6b7ab409a53f7eb98b4148))
+* **check:** the edit hook checks in the background by default and shows the verdict on the next edit ([#799](https://github.com/aligndottech/align-cli/issues/799)) ([5ee6204](https://github.com/aligndottech/align-cli/commit/5ee6204093ec7cab534fc96c66558a0036711cf2))
+
 ## [0.97.0](https://github.com/aligndottech/align-cli/compare/cli-v0.96.1...cli-v0.97.0) (2026-12-25)
 
 
