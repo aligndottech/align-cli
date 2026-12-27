@@ -53,7 +53,10 @@ describe('the local MCP tool list leads with the check', () => {
     expect(names).toContain('align_share_status');
     expect(names).toContain('align_stale_code');
     expect(names).toContain('align_backlog');
-    expect(names).toHaveLength(19);
+    // Archive and restore were appended (both writes, offered only to a person's API token).
+    expect(names).toContain('align_archive_decision');
+    expect(names).toContain('align_restore_decision');
+    expect(names).toHaveLength(21);
   });
 });
 
