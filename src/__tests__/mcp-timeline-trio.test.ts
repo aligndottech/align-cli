@@ -165,11 +165,12 @@ describe('the timeline trio is dispatched', () => {
 });
 
 describe('the published surface', () => {
-  it('registers 19 tools: the 8 that existed, the trio, align_backfill (L3), align_sync (L5), align_scope (L4), align_mark (LM), align_share (L9) and align_share_status, align_backlog and align_stale_code', () => {
+  it('registers 21 tools: the 8 that existed, the trio, align_backfill (L3), align_sync (L5), align_scope (L4), align_mark (LM), align_share (L9) and align_share_status, align_backlog, align_stale_code, and archive and restore', () => {
     const names = TOOL_SCHEMAS.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length);
     expect([...names].sort()).toEqual(
       [
+        'align_archive_decision',
         'align_ask',
         'align_backfill',
         'align_backlog',
@@ -183,6 +184,7 @@ describe('the published surface', () => {
         'align_get_related_decisions',
         'align_get_topic_timeline',
         'align_mark',
+        'align_restore_decision',
         'align_scope',
         'align_search',
         'align_share',
@@ -193,11 +195,11 @@ describe('the published surface', () => {
     );
   });
 
-  it('keeps the write set at the known eight (L3 align_backfill, L5 align_sync, L4 align_scope, LM align_mark, L9 align_share, align_share_status): all three trio tools are READS', () => {
+  it('keeps the write set at the known list (archive and restore joined it): all three trio tools are READS', () => {
     const writes = TOOL_SCHEMAS.filter((t) => t.annotations?.readOnlyHint === false)
       .map((t) => t.name)
       .sort();
-    expect(writes).toEqual(['align_backfill', 'align_backlog', 'align_capture', 'align_check_drift', 'align_mark', 'align_scope', 'align_share', 'align_share_status', 'align_sync']);
+    expect(writes).toEqual(['align_archive_decision', 'align_backfill', 'align_backlog', 'align_capture', 'align_check_drift', 'align_mark', 'align_restore_decision', 'align_scope', 'align_share', 'align_share_status', 'align_sync']);
   });
 
   /**

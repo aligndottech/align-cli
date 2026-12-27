@@ -34,6 +34,8 @@ export interface EnvironmentConfig {
   /** Team destinations: the org name the SERVER claimed. Display only, never an identity. */
   orgNameClaimed?: string;
   joinedAt?: string;
+  /** Set in memory by `align mcp`, never saved: `align connect agents` made this destination, so its token is limited to reading. */
+  agentDestination?: boolean;
 }
 
 /**

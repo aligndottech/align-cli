@@ -38,6 +38,8 @@ and there is a section for them below.
 | `align_share` | Local only. Asks to share one ratified decision with your team. It returns an approval link for you to open; the agent cannot approve it |
 | `align_share_status` | Local only. Finishes a share once you have approved it |
 | `align_backlog` | Turns a decision into issues in your own Linear, GitHub Issues or Jira, in two steps. The first call returns a plan (tracker, destination, task titles) and a token and creates nothing; the agent shows you the plan. After you say yes, the second call passes only that token and creates exactly those tasks, once. It asks the agent to ask you when the destination is unclear, remembers the destination per repo, and takes no token or key: it uses the connection you made with `align connect`. Details in [commands.md](commands.md#turn-a-decision-into-issues-align-backlog) |
+| `align_archive_decision` | Team graph with your own API token only. Not offered on a destination `align connect agents` made (its token only reads), or with `--created-before`. Takes a decision nobody has confirmed out of use: one that is live or in conflict, at most 50 an hour. A confirmed rule is refused. `align_restore_decision` undoes it. If the Align server does not confirm it supports this, nothing is changed and the agent is told |
+| `align_restore_decision` | Same conditions. Puts back a decision an agent archived for you, if nothing has been done to it since |
 
 New to Align? [Your first session](first-session.md) has three prompts that show what these tools do.
 

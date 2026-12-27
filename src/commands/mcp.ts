@@ -26,6 +26,7 @@ import { runSyncTool, SYNC_TOOL, SYNC_TOOL_SCHEMA } from '../lib/mcp-sync.js';
 import { runShareTool, SHARE_STATUS_TOOL, SHARE_TOOL, SHARE_TOOL_SCHEMA, type ShareToolContext } from '../lib/mcp/share-tool.js';
 import { runStale } from '../lib/stale-run.js';
 import { runShareStatusTool, SHARE_STATUS_TOOL_SCHEMA } from '../lib/mcp/share-status-tool.js';
+import { ARCHIVE_TOOL, ARCHIVE_TOOL_SCHEMA, offersArchiveTools, RESTORE_TOOL, RESTORE_TOOL_SCHEMA, runArchiveTool } from '../lib/mcp/archive-tool.js';
 import { MARK_TOOL, MARK_TOOL_SCHEMA, type MarkToolContext, runMarkTool } from '../lib/mcp/mark-tool.js';
 import { BACKLOG_TOOL, BACKLOG_TOOL_SCHEMA, type BacklogToolContext, runBacklogTool } from '../lib/mcp/backlog-tool.js';
 import { agentIdFrom } from '../lib/mcp/tool-rules.js';
@@ -154,6 +155,9 @@ export function instructionsFor(env: EnvironmentConfig): string {
  * - Cloud-only tools omitted in local-embedded mode: align_get_decision_timeline (its local
  *   client has no getDecisionTimeline implementation, so the Proxy stub always throws).
  *
+ * - Archive and restore omitted unless the server holds a person's API token and is not frozen
+ *   (archive-tool.ts).
+ *
  * dispatchTool still routes every tool in TOOL_SCHEMAS so a direct tools/call on a hidden
  * tool returns the mode's honest error rather than "Unknown tool".
  */
@@ -169,7 +173,8 @@ const TOPIC_TIMELINE_DISAMBIGUATION = ` Not to be confused with ${DECISION_TIMEL
  * description, and capture/check tools are unambiguous - editing them would be churn that makes
  * a future diff harder to read for no gain in disambiguation.
  */
-export function toolSchemasFor(env: EnvironmentConfig): typeof TOOL_SCHEMAS {
+export function toolSchemasFor(env: EnvironmentConfig, createdBefore?: string): typeof TOOL_SCHEMAS {
+  const archives = offersArchiveTools(env, createdBefore);
   const local = env.mode === 'local-embedded';
   // Local-embedded search reports a decision as superseded only when a
   // supersedes link exists (one a person recorded with `align mark ... replaces`, or a typed
@@ -185,7 +190,8 @@ export function toolSchemasFor(env: EnvironmentConfig): typeof TOOL_SCHEMAS {
     : ` Searches the hosted Align graph at ${env.gatewayUrl}.`;
   return TOOL_SCHEMAS.filter((tool) =>
     local ? !CLOUD_ONLY_TOOLS.has(tool.name) : !LOCAL_ONLY_HIDDEN_IN_CLOUD.has(tool.name),
-  ).map((tool) => {
+  )
+    .filter((tool) => archives || (tool.name !== ARCHIVE_TOOL && tool.name !== RESTORE_TOOL)).map((tool) => {
     if (tool.name === 'align_ask' || tool.name === 'align_search') {
       return { ...tool, description: tool.description + suffix };
     }
@@ -347,6 +353,9 @@ async function dispatchToolRaw(
     // Completes a request the gateway says the PERSON approved, once; otherwise read-only (share-status-tool.ts).
     case SHARE_STATUS_TOOL:
       return runShareStatusTool(args, env, toolCtx);
+    case ARCHIVE_TOOL:
+    case RESTORE_TOOL:
+      return runArchiveTool(name, args, client, env, createdBefore);
     case 'align_stale_code':
       return (await runStale(env, env.mode === 'local-embedded' ? null : (client as never), { cwd: process.cwd(), includeAi: args?.['include_ai'] === true })).result;
     case 'align_check_alignment': {
@@ -507,6 +516,11 @@ export function createCallToolHandler(
     });
     return { content: [{ type: 'text', text }] };
   };
+}
+
+/** Installs the ListTools handler on `server`: what this server offers for `env`. */
+export function wireListTools(server: Server, env: EnvironmentConfig, createdBefore?: string): void {
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolSchemasFor(env, createdBefore) }));
 }
 
 /**
@@ -724,6 +738,8 @@ export const TOOL_SCHEMAS = [
       properties: { include_ai: { type: 'boolean', description: 'Also use AI-suggested supersedes links nobody confirmed (labelled in the result)' } },
     },
   },
+  ARCHIVE_TOOL_SCHEMA,
+  RESTORE_TOOL_SCHEMA,
 ];
 
 /**
@@ -832,7 +848,8 @@ Claude Code config (~/.claude.json or workspace .mcp.json):
       // `align local start` is routed there rather than at an anonymous cloud gateway -
       // otherwise the agent's very first call 401s. A logged-in user is never redirected.
       // A machine with nothing set up serves the local graph too, not an anonymous cloud gateway.
-      const { name: resolvedEnv, env } = resolveMcpEnvironment(opts.env, config);
+      const { name: resolvedEnv, env: held } = resolveMcpEnvironment(opts.env, config);
+      const env = config.getAgentConnect(resolvedEnv) === null ? held : { ...held, agentDestination: true };
       // A destination `align connect agents` made must still hold the agent token it saved. Anything else (a hand
       // edit, or a login that reached the name) would run the agents as a person. stderr only: stdout is the protocol channel.
       const swapped = mcpRefusalForSwappedToken(config, resolvedEnv, env.authToken, env.gatewayUrl);
@@ -853,8 +870,7 @@ Claude Code config (~/.claude.json or workspace .mcp.json):
         { capabilities: { tools: {} }, instructions: instructionsFor(env) },
       );
 
-      server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolSchemasFor(env) }));
-
+      wireListTools(server, env, opts.createdBefore);
       wireCallTool(server, client, env, opts.createdBefore);
 
       // MCP protocol requires clean stdout; log startup to stderr

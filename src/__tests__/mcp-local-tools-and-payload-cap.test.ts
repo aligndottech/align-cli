@@ -43,7 +43,10 @@ describe('per-mode tools/list filtering in toolSchemasFor', () => {
     expect(localNames).not.toContain(DECISION_TIMELINE_TOOL);
     expect(localNames).toContain(TOPIC_TIMELINE_TOOL);
     expect(localNames).toContain(DECISION_RATIONALE_TOOL);
-    expect(localNames).toHaveLength(TOOL_SCHEMAS.length - 1);
+    // Also omitted locally: archive and restore, which need a team graph.
+    expect(localNames).not.toContain('align_archive_decision');
+    expect(localNames).not.toContain('align_restore_decision');
+    expect(localNames).toHaveLength(TOOL_SCHEMAS.length - 3);
   });
 
   it('keeps align_get_decision_timeline in cloud tools/list while omitting local-only tools', () => {

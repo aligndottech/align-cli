@@ -455,8 +455,11 @@ export interface GlossaryBootstrapReport {
   signalRowsOmitted: { scopes: number; teams: number; repoMappings: number };
 }
 
+/** A refusal the gateway explained: its error code, its own words, and when a limit lifts. */
+export interface GatewayRefusal { code: string; message: string; retryAfter: string | null }
+
 export class GatewayError extends Error {
-  constructor(message: string, public readonly statusCode: number) {
+  constructor(message: string, public readonly statusCode: number, public readonly refusal?: GatewayRefusal) {
     super(message);
     this.name = 'GatewayError';
   }
@@ -573,6 +576,7 @@ function buildHttpGatewayClient(env: EnvironmentConfig, signal?: AbortSignal) {
       if (!res.ok) {
         let detail = '';
         let expired = false;
+        let refusal: GatewayRefusal | undefined;
         try {
           const body = await res.json() as any;
           detail = visibleText(String(body?.detail || body?.error || ''));
@@ -580,11 +584,19 @@ function buildHttpGatewayClient(env: EnvironmentConfig, signal?: AbortSignal) {
           // gives the same text for an unknown token, so say "no longer valid" too. Revoked,
           // deactivated and missing-credential 401s carry other text and keep the generic message.
           expired = res.status === 401 && /\bexpired\b/i.test(String(body?.message ?? ''));
+          if (typeof body?.message === 'string') {
+            refusal = {
+              code: visibleText(String(body.error ?? '')),
+              message: visibleText(body.message),
+              retryAfter: typeof body.retry_after === 'string' ? visibleText(body.retry_after) : null,
+            };
+          }
         } catch (_) { /* non-JSON error body */ }
         if (expired) throw new GatewayError('Your login has expired or is no longer valid. Run: align login', 401);
         throw new GatewayError(
           detail ? `Gateway returned ${res.status} for ${path}: ${detail}` : `Gateway returned ${res.status} for ${path}`,
           res.status,
+          refusal,
         );
       }
       return (maxBytes === undefined ? res.json() : readJsonCapped(res, maxBytes)) as Promise<T>;
@@ -1106,6 +1118,15 @@ function buildHttpGatewayClient(env: EnvironmentConfig, signal?: AbortSignal) {
     /** L9: retract a share (the existing archive route; it is the only undo the server has). */
     async archiveDecision(id: string): Promise<void> {
       await request(`/decisions/${encodePathSegment(id)}/archive`, { method: 'POST', redirect: 'error', body: '{}' });
+    },
+
+    /**
+     * Archive or restore AS AN AGENT TOOL. The header tells the gateway a model is calling, so the history says so
+     * and the agent's limits apply; `mcp-align` is the one value it accepts. Only the MCP tools use this. A command
+     * a person types (`align share --retract`) uses archiveDecision above, which sends no header.
+     */
+    async agentArchive(id: string, action: 'archive' | 'restore'): Promise<{ decision?: { title?: string; status?: string }; flagged_for_review?: number }> {
+      return request(`/decisions/${encodePathSegment(id)}/${action}`, { method: 'POST', redirect: 'error', body: '{}', headers: { 'x-align-agent-tool': 'mcp-align' } });
     },
 
     getStreamUrl(jobId: string): string {

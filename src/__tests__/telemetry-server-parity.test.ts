@@ -19,7 +19,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildProgram } from '../cli.js';
-import { TOOL_SCHEMAS } from '../commands/mcp.js';
+import { TOOL_SCHEMAS, toolSchemasFor } from '../commands/mcp.js';
 import { AGENT_USE_STAGE, AGENT_USE_TOOLS, AGENT_USE_VERDICTS, AGENT_USE_VIA } from '../lib/agent-use-telemetry.js';
 import { DEMO_RUN_STAGE, FUNNEL_STAGES, SUBCOMMAND_PARENTS, SYNC_OUTCOMES, SYNC_SCOPES, SYNC_SOURCES, SYNC_TRIGGERS } from '../lib/usage-telemetry.js';
 
@@ -86,7 +86,11 @@ describe('the CLI mirror of the gateway telemetry contract (pinned)', () => {
     expect(sorted(AGENT_USE_VIA)).toEqual(sorted(SERVER_AGENT_USE_VIA));
     expect(sorted(AGENT_USE_TOOLS)).toEqual(sorted(SERVER_AGENT_USE_TOOLS));
     expect(sorted(AGENT_USE_VERDICTS)).toEqual(sorted(SERVER_AGENT_USE_VERDICTS));
-    const served = TOOL_SCHEMAS.map((t) => t.name);
+    // agent_use is sent only for the local graph, which never serves these two, so the gateway has no name for them.
+    const neverSent = ['align_archive_decision', 'align_restore_decision'];
+    const local = toolSchemasFor({ mode: 'local-embedded', gatewayUrl: '', authToken: 'algt_x', tenantId: null }).map((t) => t.name);
+    expect(local.filter((n) => neverSent.includes(n))).toEqual([]);
+    const served = TOOL_SCHEMAS.map((t) => t.name).filter((n) => !neverSent.includes(n));
     expect(served.length).toBeGreaterThan(5); // positive control: the schemas were actually read
     for (const name of served) expect(SERVER_AGENT_USE_TOOLS, `${name} would be dropped from agent_use`).toContain(name);
   });
