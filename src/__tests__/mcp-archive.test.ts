@@ -220,7 +220,8 @@ describe('what the tools send and say', () => {
     older = kind;
     for (const [tool, id] of [[ARCHIVE, NOTE_ID], [RESTORE, NOTE_ID]]) {
       const text = await refusalOf(tool!, id!);
-      expect(text).toMatch(/does not support archiving by an agent yet/i);
+      // It says what was seen, not why: the server could be older, or could word its refusal differently.
+      expect(text).toMatch(/did not confirm that it supports archiving by an agent/i);
       expect(text).toMatch(/nothing was changed/i);
       expect(text).toMatch(/web app/i);
     }
@@ -233,7 +234,7 @@ describe('what the tools send and say', () => {
     const text = await refusalOf(ARCHIVE, NOTE_ID);
 
     expect(text).toContain(OLD_GATEWAY.agentToken.body.message);
-    expect(text).not.toMatch(/does not support/i);
+    expect(text).not.toMatch(/did not confirm/i);
     expect(seen.filter((r) => r.url.includes(NOTE_ID))).toEqual([]);
   });
 

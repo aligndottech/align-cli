@@ -57,8 +57,8 @@ const OWNERSHIP_REFUSAL = 'You cannot archive or restore this decision';
 
 const unsupported = (): Error =>
   new Error(
-    'This Align server does not support archiving by an agent yet, so nothing was changed. ' +
-    'Ask the user to do it in the Align web app, or to update the server if they host it themselves.',
+    'This Align server did not confirm that it supports archiving by an agent, so nothing was changed. ' +
+    'Ask the user to do it in the Align web app. If they host the server themselves, it may need an update.',
   );
 
 type Client = ReturnType<typeof createGatewayClient>;
