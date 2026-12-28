@@ -175,11 +175,13 @@ callable only from a codemode script and hidden from the model's tool list, whic
 "check alignment *before* the edit" instruction. `directTools: true` is pi-mcp-adapter's own
 spelling of the same setting, for a user who writes the adapter's project file by hand.
 
-**Oh My Pi** (`omp`) - reads the project's `.mcp.json` by itself, with no trust prompt, so setup writes no
-second project entry. `align mcp --setup` writes the user-level entry to `~/.omp/agent/mcp.json`, in the
-same format as Claude Code. When both name `align`, omp loads one server, and the **user-level** entry wins
-over the project's `.mcp.json`. That is the other way round from pi, so if a repo's `.mcp.json` names a
-team environment, make your user-level entry name the same one or remove it. omp shows a server with more
+**Oh My Pi** (`omp`) - `align mcp --setup` writes the user-level entry to `~/.omp/agent/mcp.json`, in the
+same format as Claude Code. The setup run also writes omp's own project file, `.omp/mcp.json`. omp reads
+the shared `.mcp.json` too, but ranks your user-level entry above it, and only `.omp/mcp.json` ranks above
+both. So a repo that names a team environment keeps it, even on a machine whose user-level entry says
+local. A repo with no `.omp/mcp.json` answers from your user-level entry, whatever its `.mcp.json` says,
+until setup has run there once. omp loads one server per name, so Align's tools are not doubled, and it asks for no trust. It
+reads both project files only from the folder you start it in. omp shows a server with more
 than 12 tools as one command, so your agent runs `mcp-align ask --question "..."` in its `bash` tool
 instead of seeing each Align tool by name.
 

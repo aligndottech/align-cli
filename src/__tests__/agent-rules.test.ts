@@ -357,16 +357,10 @@ describe('setupAgentAlignment - Oh My Pi', () => {
     expect(written).toContain('.omp/extensions/align.ts');
   });
 
-  // omp reads the shared .mcp.json itself, so a second project entry would only be a second writer of it.
-  it('writes no omp MCP file of its own', () => {
-    setupAgentAlignment({ cwd: dir, env: 'prod' });
-    expect(existsSync(join(dir, '.omp', 'mcp.json'))).toBe(false);
-  });
-
   // An undo with no record names these files instead of removing them, so one it misses is never mentioned.
   it('every file setup writes is found again by the text align puts in it', () => {
     const written = setupAgentAlignment({ cwd: dir, env: 'prod' });
-    expect(written).toContain('.omp/extensions/align.ts');
+    expect(written).toEqual(expect.arrayContaining(['.omp/mcp.json', '.omp/extensions/align.ts']));
     expect(projectFilesWithAlignText(dir).sort()).toEqual([...written].sort());
   });
 });
