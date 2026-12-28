@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { writeGeminiHooks, writeOpenCodePlugin, writePiExtension } from '../lib/agent-rules.js';
+import { piExtensionBody, writeGeminiHooks, writeOmpExtension, writeOpenCodePlugin, writePiExtension } from '../lib/agent-rules.js';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'align-hooks-')); });
@@ -10,6 +10,19 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
 const read = (rel: string): string => readFileSync(join(dir, rel), 'utf8');
 const readJson = (rel: string): any => JSON.parse(read(rel));
+
+// Oh My Pi keeps Pi's extension events but looks in its own folder, so it gets the same file under .omp.
+describe('writeOmpExtension', () => {
+  it('writes .omp/extensions/align.ts, where omp auto-discovers project extensions', () => {
+    expect(writeOmpExtension(dir)).toBe(true);
+    expect(read('.omp/extensions/align.ts')).toBe(piExtensionBody());
+  });
+
+  it('encodes a non-prod env into the spawned args', () => {
+    writeOmpExtension(dir, 'local');
+    expect(read('.omp/extensions/align.ts')).toContain('"--env", "local"');
+  });
+});
 
 describe('writePiExtension', () => {
   it('writes .pi/extensions/align.ts, where pi auto-discovers project extensions', () => {

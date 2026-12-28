@@ -6,6 +6,7 @@ import { type Platform, restorePlatform, setPlatform } from './helpers/platform.
 import {
   ALIGN_NUDGE_END,
   ALIGN_NUDGE_START,
+  projectFilesWithAlignText,
   setupAgentAlignment,
   writeAgentsNudge,
   writeClaudeCodeHook,
@@ -346,6 +347,27 @@ describe('setupAgentAlignment', () => {
   it('writes a non-default env into the committed .mcp.json args', () => {
     setupAgentAlignment({ cwd: dir, env: 'local' });
     expect(readJson('.mcp.json').mcpServers.align.args).toEqual(['mcp', '--env', 'local']);
+  });
+});
+
+describe('setupAgentAlignment - Oh My Pi', () => {
+  it('writes the omp extension and reports it', () => {
+    const written = setupAgentAlignment({ cwd: dir, env: 'prod' });
+    expect(existsSync(join(dir, '.omp', 'extensions', 'align.ts'))).toBe(true);
+    expect(written).toContain('.omp/extensions/align.ts');
+  });
+
+  // omp reads the shared .mcp.json itself, so a second project entry would only be a second writer of it.
+  it('writes no omp MCP file of its own', () => {
+    setupAgentAlignment({ cwd: dir, env: 'prod' });
+    expect(existsSync(join(dir, '.omp', 'mcp.json'))).toBe(false);
+  });
+
+  // An undo with no record names these files instead of removing them, so one it misses is never mentioned.
+  it('every file setup writes is found again by the text align puts in it', () => {
+    const written = setupAgentAlignment({ cwd: dir, env: 'prod' });
+    expect(written).toContain('.omp/extensions/align.ts');
+    expect(projectFilesWithAlignText(dir).sort()).toEqual([...written].sort());
   });
 });
 

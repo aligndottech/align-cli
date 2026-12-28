@@ -162,6 +162,50 @@ describe('detectEditors - pi', () => {
   });
 });
 
+// Oh My Pi reads its own user config, and it honours the same variable as pi for the agent dir.
+describe('detectEditors - Oh My Pi', () => {
+  const saved = { agent: process.env['PI_CODING_AGENT_DIR'], root: process.env['PI_CONFIG_DIR'] };
+  const put = (k: string, v: string | undefined): void => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+  const present = (...ends: string[]): void => {
+    mockExistsSync.mockImplementation((p: unknown) => typeof p === 'string' && ends.some((e) => p.replace(/\\/g, '/').endsWith(e)));
+  };
+  const omp = (): EditorTarget | undefined => detectEditors().find((e) => e.name === 'Oh My Pi');
+
+  beforeEach(() => { vi.clearAllMocks(); put('PI_CODING_AGENT_DIR', undefined); put('PI_CONFIG_DIR', undefined); });
+  afterEach(() => { put('PI_CODING_AGENT_DIR', saved.agent); put('PI_CONFIG_DIR', saved.root); });
+
+  it('returns ~/.omp/agent/mcp.json when ~/.omp exists', () => {
+    present('/.omp');
+    expect(omp()?.configPath).toMatch(/\/\.omp\/agent\/mcp\.json$/);
+    expect(omp()?.format).toBe('mcpServers');
+  });
+
+  it('is absent when only pi is installed', () => {
+    present('/.pi');
+    expect(omp()).toBeUndefined();
+  });
+
+  it('follows $PI_CONFIG_DIR, the name omp gives its folder in the home directory', () => {
+    put('PI_CONFIG_DIR', '.omp-work');
+    present('/.omp-work');
+    expect(omp()?.configPath).toMatch(/\/\.omp-work\/agent\/mcp\.json$/);
+  });
+
+  // With the variable set, both agents read one file. Two targets for it would write it twice in two shapes.
+  it('is not listed a second time when $PI_CODING_AGENT_DIR makes pi and omp share one file', () => {
+    put('PI_CODING_AGENT_DIR', '/custom/agent');
+    present('/custom/agent', '/.omp');
+    const paths = detectEditors().map((e) => e.configPath);
+    expect(paths).toEqual(['/custom/agent/mcp.json']);
+  });
+
+  it('uses that shared file when the variable is set and pi has not made the folder yet', () => {
+    put('PI_CODING_AGENT_DIR', '/custom/agent');
+    present('/.omp');
+    expect(detectEditors().map((e) => [e.name, e.configPath])).toEqual([['Oh My Pi', '/custom/agent/mcp.json']]);
+  });
+});
+
 describe('writeMcpConfig - pi format', () => {
   beforeEach(() => vi.clearAllMocks());
 

@@ -194,9 +194,25 @@ describe.skipIf(!posix)('pi, headless main agent (pi -p, 1.2.0)', () => {
   });
 });
 
+describe.skipIf(!posix)('Oh My Pi, headless main agent (omp -p, 19.8.15)', () => {
+  const p = load('omp-headless-main-pre');
+  it('the extension sends the edit to align, and it normalises to the proposed text', register(['omp-headless-main-pre'], async () => {
+    expect(p['type']).toBe('tool_call');
+    expect(p['toolName']).toBe('edit');
+    const sent = await sentByHandler('align.ts', piExtensionBody(), async (mod) => {
+      const handlers = new Map<string, (e: unknown, ctx?: unknown) => Promise<unknown>>();
+      (mod['default'] as (pi: { on: (n: string, h: (e: unknown, ctx?: unknown) => Promise<unknown>) => void }) => void)({ on: (n, h) => handlers.set(n, h) });
+      await handlers.get('tool_call')!(p, { sessionManager: { getSessionId: () => 'omp-sess-42' } });
+    });
+    expect(sent.args).toEqual(['check', '--advisory', '--format', 'pi']);
+    expectPreEdit(sent.stdin, 'export const RETRY_LIMIT = 1;');
+    expect(normalizeHookPayload(sent.stdin)?.session_id).toBe('omp-sess-42');
+  }));
+});
+
 describe('docs/hook-coverage.md only claims what a capture proves', () => {
   const docs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'hook-coverage.md'), 'utf8');
-  const hosts = ['Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'Copilot CLI', 'pi', 'OpenCode'];
+  const hosts = ['Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'Copilot CLI', 'pi', 'Oh My Pi', 'OpenCode'];
   const lines = docs.split('\n');
   const rows = lines.filter((l) => /^\| \*\*/.test(l));
   const cellsOf = (row: string): string[] => row.split('|').slice(1, -1).map((c) => c.trim());

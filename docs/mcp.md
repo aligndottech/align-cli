@@ -11,7 +11,7 @@ align mcp           # start the server directly
 `--setup` detects the MCP clients on this machine, lists them, and asks which ones to wire. It
 writes only the ones you pick, so a client you leave unchecked is left alone. It can find Claude
 Desktop, Claude Code, Cursor, VS Code, Windsurf, Zed, Codex, GitHub Copilot CLI, Gemini CLI,
-pi and OpenCode, and it never offers one it cannot find. With nothing detected at all it prints a config for
+pi, Oh My Pi and OpenCode, and it never offers one it cannot find. With nothing detected at all it prints a config for
 you to paste. `align mcp --remove` takes an entry out again. JetBrains IDEs are not detected,
 and there is a section for them below.
 
@@ -174,6 +174,14 @@ Accept pi's trust prompt or Align's tools won't load.
 callable only from a codemode script and hidden from the model's tool list, which defeats the
 "check alignment *before* the edit" instruction. `directTools: true` is pi-mcp-adapter's own
 spelling of the same setting, for a user who writes the adapter's project file by hand.
+
+**Oh My Pi** (`omp`) - reads the project's `.mcp.json` by itself, with no trust prompt, so setup writes no
+second project entry. `align mcp --setup` writes the user-level entry to `~/.omp/agent/mcp.json`, in the
+same format as Claude Code. When both name `align`, omp loads one server, and the **user-level** entry wins
+over the project's `.mcp.json`. That is the other way round from pi, so if a repo's `.mcp.json` names a
+team environment, make your user-level entry name the same one or remove it. omp shows a server with more
+than 12 tools as one command, so your agent runs `mcp-align ask --question "..."` in its `bash` tool
+instead of seeing each Align tool by name.
 
 **Windsurf** - `~/.codeium/windsurf/mcp_config.json`, same format as Claude Code above.
 

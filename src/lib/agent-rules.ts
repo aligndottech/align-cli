@@ -450,14 +450,25 @@ export default function (pi: { on: (e: string, h: (ev: PiEvent, ctx?: PiContext)
 `;
 }
 
-// pi extension. Fully managed - overwritten each run.
-export function writePiExtension(cwd: string, env?: string, onForeign?: OnForeign): boolean {
-  const status = safeWriteText(path.join(cwd, '.pi', 'extensions', 'align.ts'), (current) => {
+function writeExtensionFile(cwd: string, file: string, env?: string, onForeign?: OnForeign): boolean {
+  const status = safeWriteText(path.join(cwd, file), (current) => {
     if (onForeign && env === 'local' && current !== null && !carriesLocalEnv(current)) return undefined;
     return piExtensionBody(env);
   }, projectWrite(cwd));
-  if (status === 'declined') onForeign?.('.pi/extensions/align.ts');
+  if (status === 'declined') onForeign?.(file);
   return status === 'written' || status === 'unchanged';
+}
+
+// pi extension. Fully managed - overwritten each run.
+export function writePiExtension(cwd: string, env?: string, onForeign?: OnForeign): boolean {
+  return writeExtensionFile(cwd, '.pi/extensions/align.ts', env, onForeign);
+}
+
+// Oh My Pi (omp) comes from Pi and runs the same extension events, so it gets the same file. It looks in
+// .omp only, never in .pi, so both files are needed and neither is read twice. Its edit tool sends other
+// shapes than Pi's, which hook-payload.ts reads. There is no .omp/mcp.json on purpose: omp reads .mcp.json.
+export function writeOmpExtension(cwd: string, env?: string, onForeign?: OnForeign): boolean {
+  return writeExtensionFile(cwd, '.omp/extensions/align.ts', env, onForeign);
 }
 
 // Gemini CLI hooks. BeforeTool can only deny (no additionalContext channel), so the
@@ -656,6 +667,7 @@ const ALIGNMENT_WRITES: Array<{ file: string; write: (c: AlignmentWriteCtx) => b
   { file: '.mcp.json', write: (c) => writeProjectMcpConfig(c.cwd, c.projectEnv, c.onForeign) },
   { file: '.pi/mcp.json', write: (c) => writePiProjectMcpConfig(c.cwd, c.projectEnv, c.onForeign) },
   { file: '.pi/extensions/align.ts', write: (c) => writePiExtension(c.cwd, c.projectEnv, c.onForeign) },
+  { file: '.omp/extensions/align.ts', write: (c) => writeOmpExtension(c.cwd, c.projectEnv, c.onForeign) },
   { file: '.gemini/settings.json', write: (c) => writeGeminiHooks(c.cwd, c.projectEnv, c.onForeign) },
   { file: '.opencode/plugins/align.js', write: (c) => writeOpenCodePlugin(c.cwd, c.projectEnv, c.onForeign) },
 ];
@@ -713,6 +725,9 @@ export function setupAgentAlignment(opts: { cwd: string; env?: string; onForeign
   return writes.map((w) => w.file).filter((f) => !skipped.has(f) && !left.has(f));
 }
 
+// The plugin files pass the command as an argument list, so the first line is the tell, not the command.
+const MANAGED_PLUGIN_TELL = '// Align decision graph - managed by';
+
 const PROJECT_FILE_TELLS: Array<[string, string[]]> = [
   ['.claude/settings.json', ['align check --advisory', SESSION_INJECT_COMMAND]],
   ['CLAUDE.md', [ALIGN_NUDGE_START]],
@@ -721,9 +736,10 @@ const PROJECT_FILE_TELLS: Array<[string, string[]]> = [
   [LEGACY_CURSOR_RULE, ['Align decision graph']],
   ['.mcp.json', ['"align"']],
   ['.pi/mcp.json', ['"align"']],
-  ['.pi/extensions/align.ts', ['align check --advisory']],
+  ['.pi/extensions/align.ts', [MANAGED_PLUGIN_TELL]],
+  ['.omp/extensions/align.ts', [MANAGED_PLUGIN_TELL]],
   ['.gemini/settings.json', ['align check --advisory']],
-  ['.opencode/plugins/align.js', ['align check --advisory']],
+  ['.opencode/plugins/align.js', [MANAGED_PLUGIN_TELL]],
 ];
 
 /**

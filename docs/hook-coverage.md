@@ -16,7 +16,7 @@ Read "not tested" as "unknown". It does not mean "fires", and it does not mean "
 
 ## The table
 
-Last checked 2026-11-18 (Copilot CLI row added 2026-12-19, no new evidence). Rows are hosts. The three columns are who made the edit and how the
+Last checked 2026-11-18 (Copilot CLI row added 2026-12-19, no new evidence; Oh My Pi row added 2026-12-28). Rows are hosts. The three columns are who made the edit and how the
 agent was run.
 
 | Host | Main agent, interactive session | Subagent | Headless or SDK run |
@@ -27,6 +27,7 @@ agent was run.
 | **Gemini CLI** | not tested. No model credentials were available to run a session. | not tested | not tested |
 | **Copilot CLI** | not tested. Copilot CLI was not installed on the machine checked on 2026-12-19, and no payload from it is saved. | not tested | not tested |
 | **pi** | not tested. `pi-pre.json` is a real payload, but it did not record the run mode. | not tested. pi has no subagents in core. | fires: `by-cell/pi-headless-main-pre.json` |
+| **Oh My Pi** | not tested. No interactive session was captured. | not tested | fires: `by-cell/omp-headless-main-pre.json` |
 | **OpenCode** | not tested. No interactive session was captured. | fires, headless only: `by-cell/opencode-headless-subagent-task-pre.json` and `by-cell/opencode-headless-subagent-edit-pre.json` | fires: `by-cell/opencode-headless-main-pre.json` |
 
 The Codex headless cell stays "not tested" on purpose. This page counts a cell as "fires" only when the payload itself is saved and replayed by a test, and that run saved the field names alone. Saving one payload from a `codex exec` run would move it.
@@ -79,6 +80,7 @@ the build if this page says "fires" without a capture, cites a capture under the
 | Gemini CLI | [hooks](https://geminicli.com/docs/hooks/) and [reference](https://geminicli.com/docs/hooks/reference/) | Silent on subagents and on `-p` mode for `BeforeTool`. |
 | Copilot CLI | [hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference) | Documents `preToolUse` and `postToolUse`. Its `toolArgs` field names for the edit tools are not documented, so how the pre-edit check reads them is unknown until a payload is captured. Nothing here says whether the hook runs for a subagent's edits or in a non-interactive run. |
 | pi | [README](https://github.com/earendil-works/pi) and [extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) | pi "skips features like sub-agents and plan mode". Extensions see `ctx.mode` as `tui`, `rpc`, `json` or `print`. The docs imply extensions run in print mode and do not say so outright. The capture records `ctx.mode` as `print`, noted beside the event by whoever captured it. |
+| Oh My Pi | the docs and source shipped in omp 19.8.15 ([repository](https://github.com/can1357/oh-my-pi)) | Extensions in `.omp/extensions` load without a trust prompt and see `tool_call` before the tool runs. The capture settles the headless run. Subagents were not tried. |
 | OpenCode | [plugins](https://opencode.ai/docs/plugins/), [build a plugin](https://opencode.ai/docs/build/plugins) and [server plugins](https://opencode.ai/docs/build/plugins/server) | Silent on child sessions and on `opencode run`. Only the capture shows the hook ran for the child session's edit. |
 
 ## How a cell was captured
@@ -92,6 +94,9 @@ the build if this page says "fires" without a capture, cites a capture under the
 - **pi**: `pi -p -e <extension>` with a `tool_call` handler that appended the event and
   `ctx.mode` to a file. pi only loads a project extension after the project is trusted, so the
   extension was passed with `-e`. That is the same extension API align's own extension uses.
+- **Oh My Pi**: `omp -p` with a project extension in `.omp/extensions` that appended each
+  `tool_call` event to a file, driven by a scripted model. One run per edit mode; the other modes are
+  in `src/__tests__/fixtures/hook-payloads/omp-*.json`.
 
 The tests check only the part align controls: whether the matcher accepts the tool and whether
 the payload turns into proposed text. They do not run the model-backed check.

@@ -1,0 +1,15 @@
+{
+  "_capture": {
+    "host": "Oh My Pi",
+    "ompVersion": "19.8.15",
+    "mode": "headless main agent (omp -p, ctx.hasUI false)",
+    "how": "an extension in .omp/extensions whose tool_call handler appends the event to a file; toolCallId redacted",
+    "capturedAt": "2026-12-28"
+  },
+  "type": "tool_call",
+  "toolName": "edit",
+  "toolCallId": "redacted",
+  "input": {
+    "input": "@@:open src/retry.ts\n@@:find\nexport const RETRY_LIMIT = 3;\n@@:rep\nexport const RETRY_LIMIT = 1;\n"
+  }
+}

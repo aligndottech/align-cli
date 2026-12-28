@@ -24,7 +24,7 @@ align connect agents --print       # the entry for every supported agent, to add
    Before it sends that server your login, to check the token, it asks you to confirm any address
    that is not under `align.tech`.
 2. It finds the supported agents on this machine: Claude Desktop, Claude Code, Cursor, Windsurf,
-   VS Code, Zed, Codex, Copilot CLI, pi, Gemini CLI and OpenCode.
+   VS Code, Zed, Codex, Copilot CLI, pi, Oh My Pi, Gemini CLI and OpenCode.
 3. For each one it prints the diff of every file it would change. The diff comes from running the
    same writer that `align mcp --setup` uses, on a scratch copy, so what you see is what lands.
    Every setting that is not Align's is kept. A file it cannot parse, one that is a symbolic
@@ -99,7 +99,7 @@ Before it saves the token it checks, against your server:
 | a hook file Align writes (Codex, Cursor, Copilot CLI) | the MCP server and a pre-edit hook | the hook puts a conflicting decision in front of the agent before it edits. It does not stop an edit unless you opt in to blocking |
 | no hook file here (every other agent) | the MCP server only | nothing checks edits; Align answers when the agent asks |
 
-Claude Code, pi, Gemini CLI and OpenCode have edit hooks in a **project** file that `align`
+Claude Code, pi, Oh My Pi, Gemini CLI and OpenCode have edit hooks in a **project** file that `align`
 writes into a repo, not here. See [Agent hooks](agent-hooks.md) for what each host can do and
 [Hook coverage](hook-coverage.md) for what has been tested.
 

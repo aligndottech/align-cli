@@ -1,4 +1,5 @@
 import type { Readable } from 'node:stream';
+import { editsFromOmpDiff, editsFromOmpScript } from './omp-edit-payload.js';
 import { isApplyPatch, patchTargetPaths } from './patch-targets.js';
 
 export { patchTargetPaths };
@@ -65,7 +66,10 @@ function normalizeEditItem(raw: unknown): HookToolEdit {
 }
 
 function normalizeEdits(raw: unknown[], fallbackPath?: string): HookToolEdit[] {
-  const items = raw.map(normalizeEditItem);
+  const items = raw.flatMap((r) => {
+    const e = asRecord(r);
+    return typeof e?.['diff'] === 'string' ? editsFromOmpDiff(e['op'], e['diff'], fallbackPath) : [normalizeEditItem(r)];
+  });
   // Stamp top-level fallback onto items missing their own path only in mixed multi-file batches,
   // so single-file MultiEdit keeps its exact shape while later context rewrites cannot retarget an item.
   if (fallbackPath && items.some((e) => e.file_path !== undefined)) {
@@ -90,7 +94,8 @@ function withTargetPath(out: HookToolInput, patch?: string): HookToolInput {
 // pi's edit tool takes edits[{oldText,newText}] (and still accepts a legacy top-level
 // oldText/newText pair - see prepareEditArguments in pi's core/tools/edit.ts). Rename
 // into the canonical shape proposedChangeText() reads, preserving per-edit target paths
-// and whole-file content for multi-file batch tools.
+// and whole-file content for multi-file batch tools. Oh My Pi sends the same events with its
+// own edit shapes: one `input` string, or edits[{op, diff}] (see omp-edit-payload.ts).
 function fromPiInput(input: Raw): HookToolInput {
   const out: HookToolInput = {};
   const topPath = firstString(input['file_path'], input['filePath'], input['path']);
@@ -98,6 +103,9 @@ function fromPiInput(input: Raw): HookToolInput {
   if (typeof input['content'] === 'string') out.content = input['content'];
   if (Array.isArray(input['edits'])) {
     out.edits = normalizeEdits(input['edits'], out.file_path);
+  } else if (out.content === undefined && typeof input['input'] === 'string') {
+    if (isApplyPatch(input['input'])) out.content = input['input'];
+    else out.edits = editsFromOmpScript(input['input']);
   } else if (
     typeof input['oldText'] === 'string' || typeof input['newText'] === 'string' ||
     typeof input['old_string'] === 'string' || typeof input['new_string'] === 'string'

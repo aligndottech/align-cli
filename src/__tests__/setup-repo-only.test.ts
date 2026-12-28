@@ -71,7 +71,7 @@ function rig() {
   return { repo, home, run };
 }
 
-const AGENT_DIRS = ['.cursor', '.gemini', '.opencode'];
+const AGENT_DIRS = ['.cursor', '.gemini', '.omp', '.opencode'];
 
 // The rig is POSIX: it links /usr/bin into a PATH joined with ':', and the fake agents are sh
 // scripts. The plan filter below runs everywhere.
