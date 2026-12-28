@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import { editsFromOmpDiff, editsFromOmpScript } from './omp-edit-payload.js';
+import { editsFromOmpDiff, readOmpInput, untaggedPath } from './omp-edit-payload.js';
 import { isApplyPatch, patchTargetPaths } from './patch-targets.js';
 
 export { patchTargetPaths };
@@ -66,10 +66,21 @@ function normalizeEditItem(raw: unknown): HookToolEdit {
 }
 
 function normalizeEdits(raw: unknown[], fallbackPath?: string): HookToolEdit[] {
+  return stampPaths(raw.map(normalizeEditItem), fallbackPath);
+}
+
+/** pi's edits[], and omp's patch mode: an item whose only text is a `diff`. No other host's items are read that way. */
+function normalizePiEdits(raw: unknown[], fallbackPath?: string): HookToolEdit[] {
   const items = raw.flatMap((r) => {
+    const item = normalizeEditItem(r);
     const e = asRecord(r);
-    return typeof e?.['diff'] === 'string' ? editsFromOmpDiff(e['op'], e['diff'], fallbackPath) : [normalizeEditItem(r)];
+    if (typeof e?.['diff'] !== 'string' || item.new_string !== undefined || item.content !== undefined) return [item];
+    return editsFromOmpDiff(e['op'], e['diff'], item.file_path ?? fallbackPath, e['rename']);
   });
+  return stampPaths(items, fallbackPath);
+}
+
+function stampPaths(items: HookToolEdit[], fallbackPath?: string): HookToolEdit[] {
   // Stamp top-level fallback onto items missing their own path only in mixed multi-file batches,
   // so single-file MultiEdit keeps its exact shape while later context rewrites cannot retarget an item.
   if (fallbackPath && items.some((e) => e.file_path !== undefined)) {
@@ -95,17 +106,19 @@ function withTargetPath(out: HookToolInput, patch?: string): HookToolInput {
 // oldText/newText pair - see prepareEditArguments in pi's core/tools/edit.ts). Rename
 // into the canonical shape proposedChangeText() reads, preserving per-edit target paths
 // and whole-file content for multi-file batch tools. Oh My Pi sends the same events with its
-// own edit shapes: one `input` string, or edits[{op, diff}] (see omp-edit-payload.ts).
+// own edit shapes: one `input` string, or edits[{op, diff, rename}] (see omp-edit-payload.ts).
 function fromPiInput(input: Raw): HookToolInput {
   const out: HookToolInput = {};
   const topPath = firstString(input['file_path'], input['filePath'], input['path']);
-  if (topPath !== undefined) out.file_path = topPath;
+  if (topPath !== undefined) out.file_path = untaggedPath(topPath);
   if (typeof input['content'] === 'string') out.content = input['content'];
   if (Array.isArray(input['edits'])) {
-    out.edits = normalizeEdits(input['edits'], out.file_path);
+    out.edits = normalizePiEdits(input['edits'], out.file_path);
   } else if (out.content === undefined && typeof input['input'] === 'string') {
-    if (isApplyPatch(input['input'])) out.content = input['input'];
-    else out.edits = editsFromOmpScript(input['input']);
+    Object.assign(out, readOmpInput(input['input'], input['paths']));
+    // omp fills `path` from any `[row]` in the text, code included, so a file the text itself names wins.
+    const named = out.content !== undefined ? patchTargetPaths(out.content)[0] : out.edits?.[0]?.file_path;
+    if (named !== undefined) out.file_path = named;
   } else if (
     typeof input['oldText'] === 'string' || typeof input['newText'] === 'string' ||
     typeof input['old_string'] === 'string' || typeof input['new_string'] === 'string'

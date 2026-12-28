@@ -199,6 +199,14 @@ describe('detectEditors - Oh My Pi', () => {
     expect(paths).toEqual(['/custom/agent/mcp.json']);
   });
 
+  // An empty value would join to a bare `mcp.json`, written into whatever folder the user is in.
+  it('reads an empty $PI_CODING_AGENT_DIR as unset, for pi and for omp', () => {
+    put('PI_CODING_AGENT_DIR', '');
+    present('/.pi', '/.omp');
+    const paths = detectEditors().map((e) => e.configPath.replace(/\\/g, '/'));
+    expect(paths).toEqual([expect.stringMatching(/\/\.pi\/agent\/mcp\.json$/), expect.stringMatching(/\/\.omp\/agent\/mcp\.json$/)]);
+  });
+
   it('uses that shared file when the variable is set and pi has not made the folder yet', () => {
     put('PI_CODING_AGENT_DIR', '/custom/agent');
     present('/.omp');

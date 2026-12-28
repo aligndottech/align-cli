@@ -285,8 +285,11 @@ different reasons:
   check runs there and its finding is replayed into that same call's `tool_result`, whose
   `content` patch is non-blocking.
 - **Oh My Pi** - the same two events and the same extension file as pi, in `.omp/extensions`. It loads
-  the file without a trust prompt, and only from the folder omp was started in. Its `edit` tool sends other shapes than pi's (by default one script with the file
-  name inside it), and Align reads each of them. An edit made through its `bash` tool, `ast_edit` included, goes past the hook
+  the file without a trust prompt, and only from the folder omp was started in. Its `edit` tool sends other shapes than pi's. Align reads the
+  default script, `hashline`, `patch`, `replace` and `apply_patch` modes, and the `write` tool. In `magic` mode the
+  edit is described in words, so Align checks those words and the files they name, not the final code. Text in any
+  other form is checked as it stands. A `hashline` edit names lines by number and carries no old text, so Align does
+  not look up who wrote the lines it replaces. An edit made through its `bash` tool, `ast_edit` included, goes past the hook
   like any other shell command.
 - **Gemini CLI** - `BeforeTool` reads `decision`/`reason` and has no `additionalContext`
   channel, so a non-blocking pre-check emits **nothing** there and `AfterTool` carries the

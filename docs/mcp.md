@@ -180,7 +180,8 @@ same format as Claude Code. The setup run also writes omp's own project file, `.
 the shared `.mcp.json` too, but ranks your user-level entry above it, and only `.omp/mcp.json` ranks above
 both. So a repo that names a team environment keeps it, even on a machine whose user-level entry says
 local. A repo with no `.omp/mcp.json` answers from your user-level entry, whatever its `.mcp.json` says,
-until setup has run there once. omp loads one server per name, so Align's tools are not doubled, and it asks for no trust. It
+until setup has run there once. A named profile (`--profile` or `OMP_PROFILE`) keeps its own folder and does
+not read `~/.omp/agent/mcp.json`, so there Align answers only in a repo that has a project file. omp loads one server per name, so Align's tools are not doubled, and it asks for no trust. It
 reads both project files only from the folder you start it in. omp shows a server with more
 than 12 tools as one command, so your agent runs `mcp-align ask --question "..."` in its `bash` tool
 instead of seeing each Align tool by name.

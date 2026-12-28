@@ -2,16 +2,39 @@
  * Oh My Pi (omp) runs Pi's extension events, but its `edit` tool takes one of several shapes that the
  * user picks with omp's `edit.mode`, and most of them put the file name and the new text inside a
  * single `input` string. This turns each one into the canonical edits[], so the checks read an omp edit
- * exactly as they read anybody else's. Captured from omp 19.8.15 (fixtures/hook-payloads/omp-*.json).
+ * as they read anybody else's. Captured from omp 19.8.15 (fixtures/hook-payloads/omp-*.json).
  */
 import type { HookToolEdit } from './hook-payload.js';
+import { isApplyPatch } from './patch-targets.js';
 
-const SCRIPT_OPEN = /^@@:open[ \t]+(.+?)[ \t]*$/;
+const SCRIPT_OPEN = /^@@:open[ \t]+(\S.*)$/;
 const SCRIPT_ROW = /^@@:(find|rep|repn|before|after)[ \t]*$/;
 const SCRIPT_ESCAPED = /^\\+@@:(?:open[ \t]|(?:find|rep|repn|before|after)[ \t]*$)/;
-const HASHLINE_FILE = /^\[(.+?)(?:#[0-9A-Fa-f]+)?\][ \t]*$/;
+const TAG = /#[0-9A-Fa-f]{4}$/;
 const HASHLINE_OP = /^(?:PUT|CUT|REM|MV)\b/;
-const HEADING_FILE = /^#[ \t]+(\S.*?)[ \t]*$/m;
+const HASHLINE_MOVE = /^MV[ \t]+(\S.*)$/;
+const MAGIC_FILE = /^# +(\S.*)$/;
+const FENCE = /^\s*```/;
+
+/** A path may be written in matching quotes. */
+function unquoted(name: string): string {
+  const p = name.trim();
+  const q = p[0];
+  return p.length > 2 && (q === '"' || q === "'") && p.endsWith(q) ? p.slice(1, -1) : p;
+}
+
+/** The file a hashline header names: `[path#TAG]`, or the older `¶path#TAG`. The 4-hex tag may be left out. */
+function hashlineFile(row: string): string | undefined {
+  const line = row.trimEnd();
+  const body = line.startsWith('[') && line.endsWith(']') ? line.slice(1, -1) : line.startsWith('¶') ? line.replace(/^¶+/, '') : '';
+  return unquoted(body.trim().replace(TAG, '')) || undefined;
+}
+
+/** A path argument the model copied with its tag from a read (`[src/x.ts#10EF]`), which omp resolves to the file. */
+export function untaggedPath(name: string): string {
+  const line = name.trimEnd();
+  return line.startsWith('[') && line.endsWith(']') && TAG.test(line.slice(0, -1)) ? hashlineFile(line) ?? name : name;
+}
 
 /**
  * omp's default mode:
@@ -41,7 +64,7 @@ function fromScript(rows: string[]): HookToolEdit[] {
     if (open || header) {
       close();
       action = header?.[1];
-      if (open) file = open[1];
+      if (open) file = unquoted(open[1]!);
       continue;
     }
     if (action !== undefined) body.push(SCRIPT_ESCAPED.test(row) ? row.slice(1) : row);
@@ -50,30 +73,78 @@ function fromScript(rows: string[]): HookToolEdit[] {
   return out;
 }
 
-/** The hashline mode names lines by number, so only the new rows (`+...`) are in the payload. */
+/**
+ * The hashline mode names lines by number, so only the new rows (`+...`) are in the payload: there is no
+ * old text to find who wrote. A moved file counts under both names.
+ */
 function fromHashline(rows: string[]): HookToolEdit[] {
-  const added = new Map<string, string[]>();
-  let file = '';
+  const files = new Map<string, { added: string[]; ops: string[] }>();
+  const at = (file: string): { added: string[]; ops: string[] } => {
+    const seen = files.get(file) ?? { added: [], ops: [] };
+    files.set(file, seen);
+    return seen;
+  };
+  let current: { added: string[]; ops: string[] } | undefined;
   for (const row of rows) {
-    const header = HASHLINE_FILE.exec(row);
-    if (header) file = header[1]!;
-    else if (file && row.startsWith('+')) added.set(file, [...(added.get(file) ?? []), row.slice(1)]);
+    if (row.startsWith('+')) {
+      current?.added.push(row.slice(1));
+      continue;
+    }
+    const file = hashlineFile(row);
+    if (file !== undefined) {
+      current = at(file);
+      continue;
+    }
+    const move = current ? HASHLINE_MOVE.exec(row) : null;
+    if (move) at(unquoted(move[1]!));
+    // Kept as the text of a section with no new rows, so a move or a delete alone is still checked.
+    if (move || /^REM\b/.test(row)) current?.ops.push(row.trimEnd());
+    // A row with no `+`: omp adds the sign and writes it, so it is new text. It refuses a `-` row.
+    else if (row.trim() && !/^(?:-|\*\*\* )/.test(row) && !HASHLINE_OP.test(row)) current?.added.push(row);
   }
-  return [...added].map(([file_path, lines]) => ({ file_path, new_string: lines.join('\n') }));
+  return [...files].map(([file_path, { added, ops }]) => ({ file_path, new_string: (added.length ? added : ops).join('\n') }));
 }
 
-/** The edits in an omp `input` string. A form not known here is returned as raw text: checked, never passed over in silence. */
-export function editsFromOmpScript(input: string): HookToolEdit[] {
+/** The magic mode: `# path` rows, each followed by its changes in words. A `# ` row in a code fence is code. */
+function fromMagic(rows: string[]): HookToolEdit[] {
+  const runs: Array<{ file: string; text: string[] }> = [];
+  let fenced = false;
+  for (const row of rows) {
+    const file = fenced ? null : MAGIC_FILE.exec(row);
+    if (file) {
+      runs.push({ file: file[1]!.trimEnd(), text: [] });
+      continue;
+    }
+    if (FENCE.test(row)) fenced = !fenced;
+    runs.at(-1)?.text.push(row);
+  }
+  return runs.map(({ file, text }) => ({ file_path: file, new_string: text.join('\n') }));
+}
+
+/**
+ * An omp `input` string. The first row that is not blank says which form it is, so new text that quotes
+ * another form is never read as one. A hashline edit may sit inside the apply_patch wrapper. A form not
+ * known here is returned as raw text under the files omp listed: checked, never passed over in silence.
+ */
+export function readOmpInput(raw: string, paths?: unknown): { content: string } | { edits: HookToolEdit[] } {
+  const input = raw.replace(/^\uFEFF/, '');
   const rows = input.replace(/\r?\n$/, '').split(/\r?\n/);
+  const filled = rows.filter((r) => r.trim());
+  const wrapped = isApplyPatch(filled[0] ?? '');
+  const first = filled[wrapped ? 1 : 0] ?? '';
+  if (hashlineFile(first) !== undefined && rows.some((r) => HASHLINE_OP.test(r))) return { edits: fromHashline(rows) };
+  if (wrapped) return { content: input };
+  if (MAGIC_FILE.test(first)) return { edits: fromMagic(rows) };
+  if (!SCRIPT_OPEN.test(first) && isApplyPatch(input)) return { content: input };
   const script = fromScript(rows);
-  if (script.length) return script;
-  if (HASHLINE_FILE.test(rows.find((r) => r.trim()) ?? '') && rows.some((r) => HASHLINE_OP.test(r))) return fromHashline(rows);
-  const heading = HEADING_FILE.exec(input)?.[1];
-  return [{ ...(heading !== undefined ? { file_path: heading } : {}), new_string: input }];
+  if (script.length) return { edits: script };
+  const listed = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string' && p !== '') : [];
+  const [file, ...others] = listed;
+  return { edits: [{ ...(file !== undefined ? { file_path: file } : {}), new_string: input }, ...others.map((p) => ({ file_path: p, new_string: '' }))] };
 }
 
-/** One entry of omp's patch mode: `{op, diff}`, where a create's diff is the whole file and an update's is @@ hunks. */
-export function editsFromOmpDiff(op: unknown, diff: string, file_path?: string): HookToolEdit[] {
+/** One entry of omp's patch mode: `{op, diff}`, where a create's diff is the whole file and an update's is @@ hunks. A `rename` counts under both names. */
+export function editsFromOmpDiff(op: unknown, diff: string, file_path?: string, rename?: unknown): HookToolEdit[] {
   const at = file_path !== undefined ? { file_path } : {};
   if (op === 'create') return [{ ...at, content: diff }];
   const out: HookToolEdit[] = [];
@@ -95,5 +166,6 @@ export function editsFromOmpDiff(op: unknown, diff: string, file_path?: string):
     }
   }
   close();
+  if (typeof rename === 'string' && rename) out.push({ file_path: rename, new_string: '' });
   return out;
 }

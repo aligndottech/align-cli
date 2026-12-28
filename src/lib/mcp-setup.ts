@@ -205,7 +205,7 @@ export function detectEditors(exists: (p: string) => boolean = existsSync): Edit
   // (~/.pi/agent by default, relocatable via $PI_CODING_AGENT_DIR) and from the project's
   // `.pi/mcp.json`, which setup writes (agent-rules.ts). This user-level entry is the other
   // half: it covers every project on the machine, and it never rewrites another host's config.
-  const piAgentDir = process.env['PI_CODING_AGENT_DIR'];
+  const piAgentDir = process.env['PI_CODING_AGENT_DIR'] || undefined; // set but empty is unset, as in pi-state.ts
   const piRoot = piAgentDir ?? path.join(home, '.pi');
   if (exists(piRoot)) {
     found.push({
