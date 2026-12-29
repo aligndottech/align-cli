@@ -7,8 +7,13 @@ import { isNonSource } from './edit-intent-line.js';
 import type { HookToolInput } from './hook-payload.js';
 
 const PATCH_BEGIN = /^\*\*\* Begin Patch\s*$/m;
-const PATCH_FILE_LINE = /^\*\*\* (Update|Add|Delete) File: (.+?)\s*$/;
-const PATCH_MOVE_LINE = /^\*\*\* Move to: (.+?)\s*$/;
+// Greedy, then trimmed: `(.+?)\s*$` took seconds on a long run of spaces inside a path.
+const PATCH_FILE_LINE = /^\*\*\* (Update|Add|Delete) File: (.+)$/;
+const PATCH_MOVE_LINE = /^\*\*\* Move to: (.+)$/;
+const TAGGED = /^\[([^]+)#[0-9A-Fa-f]{4}\]$/;
+
+/** A header's path, without the `[...#TAG]` a model may copy from a read. */
+const headerPath = (raw: string): string => raw.trimEnd().replace(TAGGED, '$1');
 
 /** True when `content` is an apply_patch blob (Codex, OpenCode), not the new text of one file. */
 export function isApplyPatch(content: string): boolean {
@@ -26,11 +31,11 @@ export function patchTargetPaths(patch: string): string[] {
   for (const line of patch.split(/\r?\n/)) {
     const file = PATCH_FILE_LINE.exec(line);
     if (file) {
-      out.push(file[2]!);
+      out.push(headerPath(file[2]!));
       continue;
     }
     const move = PATCH_MOVE_LINE.exec(line);
-    if (move && out.length) out[out.length - 1] = move[1]!;
+    if (move && out.length) out[out.length - 1] = headerPath(move[1]!);
   }
   return out;
 }

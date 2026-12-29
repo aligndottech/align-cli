@@ -11,8 +11,11 @@ const SCRIPT_OPEN = /^@@:open[ \t]+(\S.*)$/;
 const SCRIPT_ROW = /^@@:(find|rep|repn|before|after)[ \t]*$/;
 const SCRIPT_ESCAPED = /^\\+@@:(?:open[ \t]|(?:find|rep|repn|before|after)[ \t]*$)/;
 const TAG = /#[0-9A-Fa-f]{4}$/;
-const HASHLINE_OP = /^(?:PUT|CUT|REM|MV)\b/;
-const HASHLINE_MOVE = /^MV[ \t]+(\S.*)$/;
+const HASHLINE_OP = /^\s*(?:PUT|CUT|REM|MV)(?=\s|$)/;
+const HASHLINE_REM = /^\s*REM(?=\s|$)/;
+const HASHLINE_MOVE = /^\s*MV\s+(\S.*)$/;
+const WRAPPER_LINE = /^\*\*\* (?:Begin Patch|End Patch|Abort)\s*$/;
+const BRACKETED = /^\[(?:([^]+)#[0-9A-Fa-f]{4}|([^#]+))\]$/;
 const MAGIC_FILE = /^# +(\S.*)$/;
 const FENCE = /^\s*```/;
 
@@ -23,17 +26,31 @@ function unquoted(name: string): string {
   return p.length > 2 && (q === '"' || q === "'") && p.endsWith(q) ? p.slice(1, -1) : p;
 }
 
+/** The file omp writes to for a spelled path: it unwraps brackets and a read's tag, and drops `file://`. */
+export function pathName(name: string): string {
+  const p = unquoted(name);
+  const wrapped = BRACKETED.exec(p);
+  return (wrapped ? wrapped[1] ?? wrapped[2]! : p).replace(/^file:\/\//, '');
+}
+
+/** The default mode also reads JSON escapes in a double-quoted path. */
+function scriptPath(name: string): string {
+  const p = name.trim();
+  if (p.startsWith('"') && p.endsWith('"')) {
+    try {
+      return pathName(String(JSON.parse(p)));
+    } catch {
+      // Not a JSON string: the quotes come off below.
+    }
+  }
+  return pathName(p);
+}
+
 /** The file a hashline header names: `[path#TAG]`, or the older `¶path#TAG`. The 4-hex tag may be left out. */
 function hashlineFile(row: string): string | undefined {
   const line = row.trimEnd();
   const body = line.startsWith('[') && line.endsWith(']') ? line.slice(1, -1) : line.startsWith('¶') ? line.replace(/^¶+/, '') : '';
   return unquoted(body.trim().replace(TAG, '')) || undefined;
-}
-
-/** A path argument the model copied with its tag from a read (`[src/x.ts#10EF]`), which omp resolves to the file. */
-export function untaggedPath(name: string): string {
-  const line = name.trimEnd();
-  return line.startsWith('[') && line.endsWith(']') && TAG.test(line.slice(0, -1)) ? hashlineFile(line) ?? name : name;
 }
 
 /**
@@ -64,7 +81,7 @@ function fromScript(rows: string[]): HookToolEdit[] {
     if (open || header) {
       close();
       action = header?.[1];
-      if (open) file = unquoted(open[1]!);
+      if (open) file = scriptPath(open[1]!);
       continue;
     }
     if (action !== undefined) body.push(SCRIPT_ESCAPED.test(row) ? row.slice(1) : row);
@@ -90,17 +107,19 @@ function fromHashline(rows: string[]): HookToolEdit[] {
       current?.added.push(row.slice(1));
       continue;
     }
-    const file = hashlineFile(row);
+    // omp reads `¶` as a header only at the top; further down it is text.
+    const file = current && row.startsWith('¶') ? undefined : hashlineFile(row);
     if (file !== undefined) {
-      current = at(file);
+      current = at(pathName(file));
       continue;
     }
     const move = current ? HASHLINE_MOVE.exec(row) : null;
-    if (move) at(unquoted(move[1]!));
+    if (move) at(pathName(move[1]!));
     // Kept as the text of a section with no new rows, so a move or a delete alone is still checked.
-    if (move || /^REM\b/.test(row)) current?.ops.push(row.trimEnd());
-    // A row with no `+`: omp adds the sign and writes it, so it is new text. It refuses a `-` row.
-    else if (row.trim() && !/^(?:-|\*\*\* )/.test(row) && !HASHLINE_OP.test(row)) current?.added.push(row);
+    if (move || HASHLINE_REM.test(row)) current?.ops.push(row.trimEnd());
+    // Any other row with no `+` may be written as it stands (`- item`, `*** x`), so it is new text.
+    // Checking a row omp goes on to refuse costs nothing; skipping one it writes lets a secret through.
+    else if (row.trim() && !WRAPPER_LINE.test(row) && !HASHLINE_OP.test(row)) current?.added.push(row);
   }
   return [...files].map(([file_path, { added, ops }]) => ({ file_path, new_string: (added.length ? added : ops).join('\n') }));
 }
@@ -112,7 +131,7 @@ function fromMagic(rows: string[]): HookToolEdit[] {
   for (const row of rows) {
     const file = fenced ? null : MAGIC_FILE.exec(row);
     if (file) {
-      runs.push({ file: file[1]!.trimEnd(), text: [] });
+      runs.push({ file: pathName(file[1]!), text: [] });
       continue;
     }
     if (FENCE.test(row)) fenced = !fenced;
@@ -166,6 +185,6 @@ export function editsFromOmpDiff(op: unknown, diff: string, file_path?: string, 
     }
   }
   close();
-  if (typeof rename === 'string' && rename) out.push({ file_path: rename, new_string: '' });
+  if (typeof rename === 'string' && rename) out.push({ file_path: pathName(rename), new_string: '' });
   return out;
 }

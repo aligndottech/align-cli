@@ -135,7 +135,7 @@ describe('a file that is moved by the edit', () => {
 
 describe('a hashline row with no plus sign', () => {
   it('is checked as new text, since omp adds the sign and writes it (seen in 19.8.15)', () => {
-    expect(proposedChangeText(script('[a.ts#10EF]', 'PUT 1.=1:', 'const t = "SECRET";', '-old'))).toBe('const t = "SECRET";');
+    expect(proposedChangeText(script('[a.ts#10EF]', 'PUT 1.=1:', 'const t = "SECRET";', '-old'))).toBe('const t = "SECRET";\n-old');
   });
 });
 
@@ -146,5 +146,70 @@ describe('the magic mode', () => {
       { file_path: 'a.ts', new_string: '- Rename x to y\n```\n# not a file\n```' },
       { file_path: 'src/b.ts', new_string: '- Drop z' },
     ]);
+  });
+});
+
+/* omp 19.8.15 writes these rows. A row that only looks like an op, or starts like a removed or wrapper line, is text. */
+describe('a hashline row omp writes that reads like something else', () => {
+  const body = (...rows: string[]): string => proposedChangeText(script('[c.yaml#10EF]', 'PUT 1.=1:', ...rows));
+
+  it.each(['- value: SECRET', '*** SECRET', 'PUT("SECRET")', 'REM.x = "SECRET"', 'MV-x = SECRET', '¶SECRET'])('checks %s', (row) => {
+    expect(body(row)).toContain(row);
+  });
+
+  it('keeps a bullet beside a plain row', () => {
+    expect(body('x', '- SECRET')).toBe('x\n- SECRET');
+  });
+
+  it('leaves the wrapper lines and the ops out', () => {
+    const input = edit({ input: '*** Begin Patch\n[a.ts#10EF]\nPUT 1.=1:\n+q\nCUT 3.=3\n*** End Patch\n' });
+    expect(input.edits).toEqual([{ file_path: 'a.ts', new_string: 'q' }]);
+  });
+});
+
+/* omp unwraps brackets, a tag, file:// and JSON escapes before it writes, so the checks name the same file. */
+describe('a path spelled another way', () => {
+  it.each([
+    ['a tagged header after @@:open', script('@@:open [a.ts#1234]', '@@:rep', 'x')],
+    ['brackets after @@:open', script('@@:open [a.ts]', '@@:rep', 'x')],
+    ['a JSON escape after @@:open', script('@@:open "\\u0061.ts"', '@@:rep', 'x')],
+    ['file:// after @@:open', script('@@:open file://a.ts', '@@:rep', 'x')],
+    ['brackets in the path argument', edit({ path: '[a.ts]', edits: [{ oldText: 'x', newText: 'y' }] })],
+    ['a tag in an apply_patch header', edit({ input: '*** Begin Patch\n*** Update File: [a.ts#1234]\n@@\n+y\n*** End Patch\n' })],
+  ])('reads %s as a.ts', (_name, input) => {
+    expect(input.file_path).toBe('a.ts');
+    expect(inputTargetPaths(input)).toEqual(['a.ts']);
+  });
+
+  it.each(['MV [c.ts]', ' MV c.ts', 'MV\u00a0c.ts'])('reads the move %j', (row) => {
+    expect(inputTargetPaths(script('[a.ts#10EF]', row))).toEqual(['a.ts', 'c.ts']);
+  });
+
+  it('cleans a rename', () => {
+    expect(inputTargetPaths(edit({ path: 'a.ts', edits: [{ op: 'update', diff: '+y', rename: '[c.ts]' }] }))).toEqual(['a.ts', 'c.ts']);
+  });
+});
+
+describe('a long run of spaces in a patch header', () => {
+  it('is read in time', { timeout: 60_000 }, () => {
+    const started = performance.now();
+    const input = edit({ input: `*** Begin Patch\n*** Add File: a${' '.repeat(150_000)}/../c.ts\n+y\n*** End Patch\n` });
+    inputTargetPaths(input);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+});
+
+describe('text sent in a second field', () => {
+  const real = '[a.ts#10EF]\nPUT 1.=1:\n+SECRET\n';
+
+  it.each([
+    ['input beside empty edits', { input: real, edits: [] }],
+    ['input beside content', { input: real, content: 'x' }],
+    ['input beside edits', { input: real, edits: [{ oldText: 'a', newText: 'b' }] }],
+    ['newText beside edits', { path: 'a.ts', edits: [{ oldText: 'a', newText: 'b' }], newText: 'SECRET' }],
+    ['content beside edits', { path: 'a.ts', edits: [{ oldText: 'a', newText: 'b' }], content: 'SECRET' }],
+    ['diff beside new_string', { path: 'a.ts', edits: [{ op: 'update', diff: '+SECRET', new_string: 'b' }] }],
+  ])('checks %s', (_name, input) => {
+    expect(proposedChangeText(edit(input))).toContain('SECRET');
   });
 });

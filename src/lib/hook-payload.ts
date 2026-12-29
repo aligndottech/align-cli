@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import { editsFromOmpDiff, readOmpInput, untaggedPath } from './omp-edit-payload.js';
+import { editsFromOmpDiff, pathName, readOmpInput } from './omp-edit-payload.js';
 import { isApplyPatch, patchTargetPaths } from './patch-targets.js';
 
 export { patchTargetPaths };
@@ -74,8 +74,11 @@ function normalizePiEdits(raw: unknown[], fallbackPath?: string): HookToolEdit[]
   const items = raw.flatMap((r) => {
     const item = normalizeEditItem(r);
     const e = asRecord(r);
-    if (typeof e?.['diff'] !== 'string' || item.new_string !== undefined || item.content !== undefined) return [item];
-    return editsFromOmpDiff(e['op'], e['diff'], item.file_path ?? fallbackPath, e['rename']);
+    if (typeof e?.['diff'] !== 'string') return [item];
+    const fromDiff = editsFromOmpDiff(e['op'], e['diff'], item.file_path ?? fallbackPath, e['rename']);
+    // An item with its own text as well keeps both: omp may write either one.
+    if (item.new_string === undefined && item.content === undefined) return fromDiff;
+    return [item, ...fromDiff.filter((d) => d.new_string || d.content)];
   });
   return stampPaths(items, fallbackPath);
 }
@@ -108,26 +111,28 @@ function withTargetPath(out: HookToolInput, patch?: string): HookToolInput {
 // and whole-file content for multi-file batch tools. Oh My Pi sends the same events with its
 // own edit shapes: one `input` string, or edits[{op, diff, rename}] (see omp-edit-payload.ts).
 function fromPiInput(input: Raw): HookToolInput {
-  const out: HookToolInput = {};
   const topPath = firstString(input['file_path'], input['filePath'], input['path']);
-  if (topPath !== undefined) out.file_path = untaggedPath(topPath);
-  if (typeof input['content'] === 'string') out.content = input['content'];
-  if (Array.isArray(input['edits'])) {
-    out.edits = normalizePiEdits(input['edits'], out.file_path);
-  } else if (out.content === undefined && typeof input['input'] === 'string') {
-    Object.assign(out, readOmpInput(input['input'], input['paths']));
+  const out: HookToolInput = topPath !== undefined ? { file_path: pathName(topPath) } : {};
+  // Every field that carries text is read. omp's engine can apply one while another sits beside it.
+  const sources: HookToolInput[] = [];
+  const edits = input['edits'];
+  if (Array.isArray(edits) && edits.length) sources.push({ edits: normalizePiEdits(edits, out.file_path) });
+  if (typeof input['input'] === 'string') {
+    const read = readOmpInput(input['input'], input['paths']);
     // omp fills `path` from any `[row]` in the text, code included, so a file the text itself names wins.
-    const named = out.content !== undefined ? patchTargetPaths(out.content)[0] : out.edits?.[0]?.file_path;
+    const named = 'content' in read ? patchTargetPaths(read.content)[0] : read.edits[0]?.file_path;
     if (named !== undefined) out.file_path = named;
-  } else if (
-    typeof input['oldText'] === 'string' || typeof input['newText'] === 'string' ||
-    typeof input['old_string'] === 'string' || typeof input['new_string'] === 'string'
-  ) {
-    const oldStr = firstString(input['oldText'], input['old_string']);
-    const newStr = firstString(input['newText'], input['new_string']);
-    if (oldStr !== undefined) out.old_string = oldStr;
-    if (newStr !== undefined) out.new_string = newStr;
+    sources.push(read);
   }
+  if (typeof input['content'] === 'string') sources.push({ content: input['content'] });
+  const oldStr = firstString(input['oldText'], input['old_string']);
+  const newStr = firstString(input['newText'], input['new_string']);
+  if (oldStr !== undefined || newStr !== undefined) {
+    sources.push({ ...(oldStr !== undefined ? { old_string: oldStr } : {}), ...(newStr !== undefined ? { new_string: newStr } : {}) });
+  }
+  if (sources.length === 1) Object.assign(out, sources[0]);
+  else if (sources.length > 1) out.edits = stampPaths(sources.flatMap((s) => s.edits ?? [s as HookToolEdit]), out.file_path);
+  else if (Array.isArray(edits)) out.edits = [];
   const patch = typeof out.content === 'string' && isApplyPatch(out.content) ? out.content : undefined;
   return withTargetPath(out, patch);
 }

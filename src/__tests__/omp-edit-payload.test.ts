@@ -103,7 +103,9 @@ describe('a script in a form this version of align does not know', () => {
     expect(script('# src/retry.ts', '- set RETRY_LIMIT to 1').file_path).toBe('src/retry.ts');
   });
 
-  it('never replaces text the host already named', () => {
-    expect(edit({ path: 'a.ts', content: 'body', input: 'other' }).content).toBe('body');
+  it('reads both when the host named some text and sent an input string too', () => {
+    const text = proposedChangeText(edit({ path: 'a.ts', content: 'body', input: 'other' }));
+    expect(text).toContain('body');
+    expect(text).toContain('other');
   });
 });

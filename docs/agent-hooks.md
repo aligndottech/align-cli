@@ -289,7 +289,8 @@ different reasons:
   default script, `hashline`, `patch`, `replace` and `apply_patch` modes, and the `write` tool. In `magic` mode the
   edit is described in words, so Align checks those words and the files they name, not the final code. Text in any
   other form is checked as it stands. A `hashline` edit names lines by number and carries no old text, so Align does
-  not look up who wrote the lines it replaces. An edit made through its `bash` tool, `ast_edit` included, goes past the hook
+  not look up who wrote the lines it replaces. A move of existing lines between files adds no new text, so it has
+  nothing to check. An edit made through its `bash` tool, `ast_edit` included, goes past the hook
   like any other shell command.
 - **Gemini CLI** - `BeforeTool` reads `decision`/`reason` and has no `additionalContext`
   channel, so a non-blocking pre-check emits **nothing** there and `AfterTool` carries the
