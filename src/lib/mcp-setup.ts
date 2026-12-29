@@ -8,7 +8,7 @@ import { removeUserHooks, type UserHookTarget, writeUserHooks } from './user-hoo
 // Align is agent-agnostic: any MCP-capable client is a first-class setup target.
 // Clients fall into a few config shapes, so each target carries a `format` the
 // writer dispatches on:
-//  - 'mcpServers' JSON   {"mcpServers":{"align":{"command","args"}}}        Claude Desktop/Code, Cursor, Windsurf, Gemini CLI
+//  - 'mcpServers' JSON   {"mcpServers":{"align":{"command","args"}}}        Claude Desktop/Code, Cursor, Windsurf, Gemini CLI, Oh My Pi
 //  - 'vscode' JSON       {"servers":{"align":{"type":"stdio","command","args"}}}   VS Code (Copilot)
 //  - 'zed' JSON          {"context_servers":{"align":{"source":"custom","command","args"}}}  Zed
 //  - 'codex' TOML        [mcp_servers.align] table                          OpenAI Codex CLI
@@ -205,7 +205,7 @@ export function detectEditors(exists: (p: string) => boolean = existsSync): Edit
   // (~/.pi/agent by default, relocatable via $PI_CODING_AGENT_DIR) and from the project's
   // `.pi/mcp.json`, which setup writes (agent-rules.ts). This user-level entry is the other
   // half: it covers every project on the machine, and it never rewrites another host's config.
-  const piAgentDir = process.env['PI_CODING_AGENT_DIR'];
+  const piAgentDir = process.env['PI_CODING_AGENT_DIR'] || undefined; // set but empty is unset, as in pi-state.ts
   const piRoot = piAgentDir ?? path.join(home, '.pi');
   if (exists(piRoot)) {
     found.push({
@@ -213,6 +213,15 @@ export function detectEditors(exists: (p: string) => boolean = existsSync): Edit
       configPath: path.join(piAgentDir ?? path.join(home, '.pi', 'agent'), 'mcp.json'),
       format: 'pi',
     });
+  }
+
+  // Oh My Pi (omp) - derived from pi, with its own folder: ~/.omp, or the name in $PI_CONFIG_DIR. It
+  // honours pi's $PI_CODING_AGENT_DIR too, and then both agents read one file, so that file is listed once.
+  // No `exposure` key: omp has no such setting, and decides by the number of tools how a server is shown.
+  const ompRoot = path.join(home, process.env['PI_CONFIG_DIR'] || '.omp');
+  const ompConfig = path.join(piAgentDir ?? path.join(ompRoot, 'agent'), 'mcp.json');
+  if (exists(ompRoot) && !found.some((t) => t.configPath === ompConfig)) {
+    found.push({ name: 'Oh My Pi', configPath: ompConfig, format: 'mcpServers' });
   }
 
   // Gemini CLI (~/.gemini/settings.json, `mcpServers`)

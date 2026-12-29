@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { restorePlatform, setPlatform } from './helpers/platform.js';
-import { writeOpenCodePlugin, writePiExtension } from '../lib/agent-rules.js';
+import { writeOmpExtension, writeOpenCodePlugin, writePiExtension } from '../lib/agent-rules.js';
 
 /**
  * The pi extension and the opencode plugin are GENERATED CODE that runs on the
@@ -38,6 +38,7 @@ afterEach(() => {
 
 const PLUGINS = [
   { name: 'pi extension', write: writePiExtension, rel: join('.pi', 'extensions', 'align.ts') },
+  { name: 'oh my pi extension', write: writeOmpExtension, rel: join('.omp', 'extensions', 'align.ts') },
   { name: 'opencode plugin', write: writeOpenCodePlugin, rel: join('.opencode', 'plugins', 'align.js') },
 ];
 

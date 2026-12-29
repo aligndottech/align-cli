@@ -1,4 +1,5 @@
 import type { Readable } from 'node:stream';
+import { editsFromOmpDiff, pathName, readOmpInput } from './omp-edit-payload.js';
 import { isApplyPatch, patchTargetPaths } from './patch-targets.js';
 
 export { patchTargetPaths };
@@ -65,7 +66,24 @@ function normalizeEditItem(raw: unknown): HookToolEdit {
 }
 
 function normalizeEdits(raw: unknown[], fallbackPath?: string): HookToolEdit[] {
-  const items = raw.map(normalizeEditItem);
+  return stampPaths(raw.map(normalizeEditItem), fallbackPath);
+}
+
+/** pi's edits[], and omp's patch mode: an item whose only text is a `diff`. No other host's items are read that way. */
+function normalizePiEdits(raw: unknown[], fallbackPath?: string): HookToolEdit[] {
+  const items = raw.flatMap((r) => {
+    const item = normalizeEditItem(r);
+    const e = asRecord(r);
+    if (typeof e?.['diff'] !== 'string') return [item];
+    const fromDiff = editsFromOmpDiff(e['op'], e['diff'], item.file_path ?? fallbackPath, e['rename']);
+    // An item with its own text as well keeps both: omp may write either one.
+    if (item.new_string === undefined && item.content === undefined) return fromDiff;
+    return [item, ...fromDiff.filter((d) => d.new_string || d.content)];
+  });
+  return stampPaths(items, fallbackPath);
+}
+
+function stampPaths(items: HookToolEdit[], fallbackPath?: string): HookToolEdit[] {
   // Stamp top-level fallback onto items missing their own path only in mixed multi-file batches,
   // so single-file MultiEdit keeps its exact shape while later context rewrites cannot retarget an item.
   if (fallbackPath && items.some((e) => e.file_path !== undefined)) {
@@ -90,23 +108,41 @@ function withTargetPath(out: HookToolInput, patch?: string): HookToolInput {
 // pi's edit tool takes edits[{oldText,newText}] (and still accepts a legacy top-level
 // oldText/newText pair - see prepareEditArguments in pi's core/tools/edit.ts). Rename
 // into the canonical shape proposedChangeText() reads, preserving per-edit target paths
-// and whole-file content for multi-file batch tools.
+// and whole-file content for multi-file batch tools. Oh My Pi sends the same events with its
+// own edit shapes: one `input` string, or edits[{op, diff, rename}] (see omp-edit-payload.ts).
+/** One source as edits[]. A patch gets an empty edit per file it names, so no target is lost beside other text. */
+function asEdits(source: HookToolInput): HookToolEdit[] {
+  if (source.edits) return source.edits;
+  const { content } = source;
+  const targets = content !== undefined && isApplyPatch(content) ? patchTargetPaths(content) : [];
+  const [first, ...others] = targets;
+  if (first === undefined) return [source as HookToolEdit];
+  return [{ file_path: first, content }, ...others.map((file_path) => ({ file_path, new_string: '' }))];
+}
+
 function fromPiInput(input: Raw): HookToolInput {
-  const out: HookToolInput = {};
   const topPath = firstString(input['file_path'], input['filePath'], input['path']);
-  if (topPath !== undefined) out.file_path = topPath;
-  if (typeof input['content'] === 'string') out.content = input['content'];
-  if (Array.isArray(input['edits'])) {
-    out.edits = normalizeEdits(input['edits'], out.file_path);
-  } else if (
-    typeof input['oldText'] === 'string' || typeof input['newText'] === 'string' ||
-    typeof input['old_string'] === 'string' || typeof input['new_string'] === 'string'
-  ) {
-    const oldStr = firstString(input['oldText'], input['old_string']);
-    const newStr = firstString(input['newText'], input['new_string']);
-    if (oldStr !== undefined) out.old_string = oldStr;
-    if (newStr !== undefined) out.new_string = newStr;
+  const out: HookToolInput = topPath !== undefined ? { file_path: pathName(topPath) } : {};
+  // Every field that carries text is read. omp's engine can apply one while another sits beside it.
+  const sources: HookToolInput[] = [];
+  const edits = input['edits'];
+  if (Array.isArray(edits) && edits.length) sources.push({ edits: normalizePiEdits(edits, out.file_path) });
+  if (typeof input['input'] === 'string') {
+    const read = readOmpInput(input['input'], input['paths']);
+    // omp fills `path` from any `[row]` in the text, code included, so a file the text itself names wins.
+    const named = 'content' in read ? patchTargetPaths(read.content)[0] : read.edits[0]?.file_path;
+    if (named !== undefined) out.file_path = named;
+    sources.push(read);
   }
+  if (typeof input['content'] === 'string') sources.push({ content: input['content'] });
+  const oldStr = firstString(input['oldText'], input['old_string']);
+  const newStr = firstString(input['newText'], input['new_string']);
+  if (oldStr !== undefined || newStr !== undefined) {
+    sources.push({ ...(oldStr !== undefined ? { old_string: oldStr } : {}), ...(newStr !== undefined ? { new_string: newStr } : {}) });
+  }
+  if (sources.length === 1) Object.assign(out, sources[0]);
+  else if (sources.length > 1) out.edits = stampPaths(sources.flatMap(asEdits), out.file_path);
+  else if (Array.isArray(edits)) out.edits = [];
   const patch = typeof out.content === 'string' && isApplyPatch(out.content) ? out.content : undefined;
   return withTargetPath(out, patch);
 }

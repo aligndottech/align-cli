@@ -183,7 +183,7 @@ describe('align connect agents', () => {
     it('--print gives the exact entry for every supported agent, installed or not, and reads and writes nothing', async () => {
       const r = rig();
       expect(await runConnectAgents(r.deps, { env: 'prod', print: true })).toBe(0);
-      for (const name of ['Claude Desktop', 'Claude Code', 'Cursor', 'Windsurf', 'VS Code', 'Zed', 'Codex', 'Copilot CLI', 'pi', 'Gemini CLI', 'OpenCode']) {
+      for (const name of ['Claude Desktop', 'Claude Code', 'Cursor', 'Windsurf', 'VS Code', 'Zed', 'Codex', 'Copilot CLI', 'pi', 'Oh My Pi', 'Gemini CLI', 'OpenCode']) {
         expect(r.all()).toContain(name);
       }
       expect(r.all()).toContain('"--env"');

@@ -222,7 +222,8 @@ align search "auth" --env local   # one-off override on any command
 | `ALIGN_AUTO_REFRESH` | Set to `0` so the edit hook does not read a local graph's new commits in the background |
 | `ALIGN_NO_LAUNCH` | Set to any value so bare `align` does not open an agent |
 | `ALIGN_INGEST_CONCURRENCY` | Concurrent ingest batch requests during imports (default `6`) |
-| `PI_CODING_AGENT_DIR` | Where `align mcp --setup` writes pi's `mcp.json`, if pi keeps its config somewhere non-standard |
+| `PI_CODING_AGENT_DIR` | Where `align mcp --setup` writes pi's `mcp.json`, if pi keeps its config somewhere non-standard. Oh My Pi reads the same variable |
+| `PI_CONFIG_DIR` | The name of Oh My Pi's folder in your home directory, if it is not `.omp`. `align mcp --setup` writes its `agent/mcp.json` there |
 
 ## Authentication
 

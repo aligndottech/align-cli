@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setupAgentAlignment } from '../lib/agent-rules.js';
 import { type EditorTarget, writeMcpConfig } from '../lib/mcp-setup.js';
-import { writeOpenCodePlugin, writePiExtension } from '../lib/agent-rules.js';
+import { writeOmpExtension, writeOpenCodePlugin, writePiExtension } from '../lib/agent-rules.js';
 import { writeUserHooks } from '../lib/user-hooks.js';
 import { alignEntryArgv, alignEntryShape } from './helpers/platform.js';
 
@@ -178,6 +178,7 @@ describe('C2 shapes: OpenCode, pi, plugin files and user hooks', () => {
 
   it.each([
     ['pi extension', '.pi/extensions/align.ts', writePiExtension],
+    ['Oh My Pi extension', '.omp/extensions/align.ts', writeOmpExtension],
     ['OpenCode plugin', '.opencode/plugins/align.js', writeOpenCodePlugin],
   ])('leaves a prod %s file untouched and names it', (_n, rel, write) => {
     write(dir, undefined);
@@ -191,6 +192,7 @@ describe('C2 shapes: OpenCode, pi, plugin files and user hooks', () => {
 
   it.each([
     ['pi extension', '.pi/extensions/align.ts', writePiExtension],
+    ['Oh My Pi extension', '.omp/extensions/align.ts', writeOmpExtension],
     ['OpenCode plugin', '.opencode/plugins/align.js', writeOpenCodePlugin],
   ])('rewrites a %s that is already local', (_n, rel, write) => {
     write(dir, 'local');

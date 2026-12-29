@@ -1,0 +1,19 @@
+{
+  "_capture": {
+    "host": "Oh My Pi",
+    "ompVersion": "19.8.15",
+    "editMode": "hashline",
+    "capturedAt": "2026-12-28",
+    "note": "Captured from a real omp session by an extension that writes each tool_call to a file. A scripted model asked for one edit that contradicts a recorded decision. toolCallId redacted."
+  },
+  "type": "tool_call",
+  "toolName": "edit",
+  "toolCallId": "redacted",
+  "input": {
+    "input": "[src/retry.ts#10EF]\nPUT 1.=1:\n+export const RETRY_LIMIT = 1;\n",
+    "path": "src/retry.ts",
+    "paths": [
+      "src/retry.ts"
+    ]
+  }
+}

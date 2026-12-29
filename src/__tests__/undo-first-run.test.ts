@@ -168,6 +168,22 @@ describe('undo after first run', () => {
     expect(files()).toEqual([]);
   });
 
+  it('h. takes out the omp project entry it made, and only its own entry from an omp file that was there', async () => {
+    firstRun();
+    expect(files()).toContain('.omp/mcp.json');
+    expect(await undo()).toBe(0);
+    expect(files()).toEqual([]);
+
+    const mine = '{"mcpServers":{"other":{"command":"x"}}}';
+    mkdirSync(path.join(repo, '.omp'));
+    writeFileSync(path.join(repo, '.omp/mcp.json'), mine);
+    firstRun();
+    expect(read('.omp/mcp.json')).toContain('"align"');
+    expect(await undo()).toBe(0);
+    expect(read('.omp/mcp.json')).toBe(mine);
+    expect(files()).toEqual(['.omp/', '.omp/mcp.json']);
+  });
+
   it('g. a user file inside a directory align made keeps that directory', async () => {
     firstRun();
     writeFileSync(path.join(repo, '.cursor/mine.txt'), 'x');

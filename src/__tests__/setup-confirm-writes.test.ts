@@ -20,7 +20,7 @@ vi.setConfig({ testTimeout: 120_000 });
 
 const TSX = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const ENTRY = path.join(ROOT, 'src', 'index.ts');
-const AGENT_FILES = ['.claude', '.cursor', '.gemini', '.mcp.json', '.opencode', '.pi', 'AGENTS.md', 'CLAUDE.md'];
+const AGENT_FILES = ['.claude', '.cursor', '.gemini', '.mcp.json', '.omp', '.opencode', '.pi', 'AGENTS.md', 'CLAUDE.md'];
 
 function rig(o: { agents?: string[] } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'align-confirm-writes-'));
