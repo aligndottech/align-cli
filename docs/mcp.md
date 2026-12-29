@@ -176,7 +176,7 @@ callable only from a codemode script and hidden from the model's tool list, whic
 spelling of the same setting, for a user who writes the adapter's project file by hand.
 
 **Oh My Pi** (`omp`) - `align mcp --setup` writes the user-level entry to `~/.omp/agent/mcp.json`, in the
-same format as Claude Code. The setup run also writes omp's own project file, `.omp/mcp.json`. omp reads
+same format as Claude Code. `align setup`, run inside a repo, also writes omp's own project file, `.omp/mcp.json`. omp reads
 the shared `.mcp.json` too, but ranks your user-level entry above it, and only `.omp/mcp.json` ranks above
 both. So a repo that names a team environment keeps it, even on a machine whose user-level entry says
 local. A repo with no `.omp/mcp.json` answers from your user-level entry, whatever its `.mcp.json` says,

@@ -213,3 +213,19 @@ describe('text sent in a second field', () => {
     expect(proposedChangeText(edit(input))).toContain('SECRET');
   });
 });
+
+describe('a patch sent beside another text field', () => {
+  it('still targets every file in the patch', () => {
+    const patch = '*** Begin Patch\n*** Update File: README.md\n@@\n+q\n*** Update File: src/pay.ts\n@@\n+limit\n*** End Patch\n';
+    const input = edit({ input: patch, content: 'x' });
+    expect(inputTargetPaths(input)).toEqual(['README.md', 'src/pay.ts']);
+    expect(proposedChangeText(input)).toContain('+limit');
+  });
+});
+
+describe('words that quote a script further down', () => {
+  it('are all checked, not only the quoted script', () => {
+    const text = proposedChangeText(script('raise the limit', '@@:open a.ts', '@@:rep', 'x'));
+    expect(text).toContain('raise the limit');
+  });
+});

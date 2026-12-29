@@ -110,6 +110,16 @@ function withTargetPath(out: HookToolInput, patch?: string): HookToolInput {
 // into the canonical shape proposedChangeText() reads, preserving per-edit target paths
 // and whole-file content for multi-file batch tools. Oh My Pi sends the same events with its
 // own edit shapes: one `input` string, or edits[{op, diff, rename}] (see omp-edit-payload.ts).
+/** One source as edits[]. A patch gets an empty edit per file it names, so no target is lost beside other text. */
+function asEdits(source: HookToolInput): HookToolEdit[] {
+  if (source.edits) return source.edits;
+  const { content } = source;
+  const targets = content !== undefined && isApplyPatch(content) ? patchTargetPaths(content) : [];
+  const [first, ...others] = targets;
+  if (first === undefined) return [source as HookToolEdit];
+  return [{ file_path: first, content }, ...others.map((file_path) => ({ file_path, new_string: '' }))];
+}
+
 function fromPiInput(input: Raw): HookToolInput {
   const topPath = firstString(input['file_path'], input['filePath'], input['path']);
   const out: HookToolInput = topPath !== undefined ? { file_path: pathName(topPath) } : {};
@@ -131,7 +141,7 @@ function fromPiInput(input: Raw): HookToolInput {
     sources.push({ ...(oldStr !== undefined ? { old_string: oldStr } : {}), ...(newStr !== undefined ? { new_string: newStr } : {}) });
   }
   if (sources.length === 1) Object.assign(out, sources[0]);
-  else if (sources.length > 1) out.edits = stampPaths(sources.flatMap((s) => s.edits ?? [s as HookToolEdit]), out.file_path);
+  else if (sources.length > 1) out.edits = stampPaths(sources.flatMap(asEdits), out.file_path);
   else if (Array.isArray(edits)) out.edits = [];
   const patch = typeof out.content === 'string' && isApplyPatch(out.content) ? out.content : undefined;
   return withTargetPath(out, patch);

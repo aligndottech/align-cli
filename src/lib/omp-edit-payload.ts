@@ -155,7 +155,8 @@ export function readOmpInput(raw: string, paths?: unknown): { content: string } 
   if (wrapped) return { content: input };
   if (MAGIC_FILE.test(first)) return { edits: fromMagic(rows) };
   if (!SCRIPT_OPEN.test(first) && isApplyPatch(input)) return { content: input };
-  const script = fromScript(rows);
+  // A script quoted further down is part of the words around it, so only a leading one is parsed.
+  const script = SCRIPT_OPEN.test(first) ? fromScript(rows) : [];
   if (script.length) return { edits: script };
   const listed = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string' && p !== '') : [];
   const [file, ...others] = listed;
