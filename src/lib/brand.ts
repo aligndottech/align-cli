@@ -1,32 +1,38 @@
 /**
  * Align brand rendering for the terminal.
  *
- * The header is text, not pixel art: a teal triangle, the name and version, then the
+ * The header is text, not pixel art: a blue triangle, the name and version, then the
  * tagline, three rows in all, the way Claude Code and Codex open. Tom, 10 Nov 2026: the
  * 7-row block 'A' looked bad beside them. Before that the CLI went through a chevron,
  * a robot head and an alien head (both read as skulls), and that block 'A'. Every pixel
  * version failed the same way: a terminal cell is too coarse to draw a logo, and a font
  * glyph renders sharp in every terminal. U+25B2 is the A's silhouette.
  *
- * On a dark terminal navy text is rendered WHITE, following the brand pack's knockout
- * variant (F 4 R): navy on a dark background is invisible. Teal stays teal on both.
+ * On a dark terminal navy text is rendered WHITE, following the logo's white knockout:
+ * navy on a dark background is invisible. The blue accent has two shades for the same
+ * reason, a lighter one for dark terminals and a deeper one for light ones.
  */
 
 export const BRAND = {
-  teal: '#43b6ac',
+  /** The accent on a dark background. */
+  blue: '#8cb0ff',
+  /** The accent on a light background. */
+  blueOnLight: '#2f5bea',
   navy: '#022863',
 } as const;
 
-const TEAL_RGB: [number, number, number] = [67, 182, 172];
+const BLUE_RGB: [number, number, number] = [140, 176, 255];
+const BLUE_ON_LIGHT_RGB: [number, number, number] = [47, 91, 234];
 const NAVY_RGB: [number, number, number] = [2, 40, 99];
 const WHITE_RGB: [number, number, number] = [255, 255, 255];
 
 // 256-colour approximations, for terminals that report colour but not truecolor.
-const TEAL_256 = 79;
-const NAVY_256 = 24;
+const BLUE_256 = 111;
+const BLUE_ON_LIGHT_256 = 26;
+const NAVY_256 = 17;
 const WHITE_256 = 231;
 
-/** The mark: one glyph, in brand teal. */
+/** The mark: one glyph, in brand blue. */
 export const MARK = '▲';
 
 /**
@@ -39,9 +45,8 @@ export const TAGLINE_LINES = [
 ] as const;
 
 /**
- * The part align-frontend wraps in <span class="accent">, which resolves to --teal.
- * Everything else in the headline takes the heading colour, so colouring both lines
- * teal (as this did at first) is not what the site does.
+ * The part of the headline drawn in the brand blue. Everything else in it takes the
+ * heading colour.
  */
 export const TAGLINE_ACCENT = "don't know the company.";
 
@@ -84,6 +89,19 @@ function resolveDark(o: RenderOptions): boolean {
   return true;
 }
 
+/** The accent as a hex string, for callers that style with chalk. */
+export function accentHex(o: RenderOptions = {}): string {
+  return resolveDark(o) ? BRAND.blue : BRAND.blueOnLight;
+}
+
+/**
+ * The accent as a 256-colour code. Chosen by hand: chalk's nearest match for the light
+ * background blue is much fainter on white.
+ */
+export function accent256(o: RenderOptions = {}): number {
+  return resolveDark(o) ? BLUE_256 : BLUE_ON_LIGHT_256;
+}
+
 function fg(rgb: [number, number, number], c256: number, truecolor: boolean): string {
   return truecolor ? `\x1b[38;2;${rgb[0]};${rgb[1]};${rgb[2]}m` : `\x1b[38;5;${c256}m`;
 }
@@ -112,10 +130,10 @@ export function banner(opts: BannerOptions): string {
   const truecolor = resolveTruecolor(opts);
   const dim = color ? '\x1b[2m' : '';
   const bold = color ? '\x1b[1m' : '';
-  const teal = color ? fg(TEAL_RGB, TEAL_256, truecolor) : '';
+  const dark = resolveDark(opts);
+  const blue = color ? fg(dark ? BLUE_RGB : BLUE_ON_LIGHT_RGB, accent256({ dark }), truecolor) : '';
   // The headline takes the heading colour, white on dark and navy on light, so it reads
   // against whichever ground the terminal has.
-  const dark = resolveDark(opts);
   const headline = color ? fg(dark ? WHITE_RGB : NAVY_RGB, dark ? WHITE_256 : NAVY_256, truecolor) : '';
   const reset = color ? RESET : '';
   const [lead, accent] = splitAccent(TAGLINE_LINES[1]);
@@ -125,18 +143,21 @@ export function banner(opts: BannerOptions): string {
   // BEFORE they know which graph is in play, and guessing 'local' at a cloud user
   // implies their data stayed on the machine when it did not.
   return [
-    `${teal}${MARK}${reset}  ${bold}Align®${reset} ${dim}v${opts.version}${reset}`,
+    `${blue}${MARK}${reset}  ${bold}Align®${reset} ${dim}v${opts.version}${reset}`,
     `${INDENT}${headline}${TAGLINE_LINES[0]}${reset}`,
-    `${INDENT}${headline}${lead}${reset}${teal}${accent}${reset}`,
+    `${INDENT}${headline}${lead}${reset}${blue}${accent}${reset}`,
   ].join('\n');
 }
 
-/** One consistent intro chip for every command, in brand teal. */
+/** One consistent intro chip for every command: navy on blue, or white on the deeper blue. */
 export function commandIntro(label: string, opts: RenderOptions = {}): string {
   const color = resolveColor(opts);
   if (!color) return ` ${label} `;
   const truecolor = resolveTruecolor(opts);
-  return `${bg(TEAL_RGB, TEAL_256, truecolor)}${fg(NAVY_RGB, NAVY_256, truecolor)} ${label} ${RESET}`;
+  const paint = resolveDark(opts)
+    ? `${bg(BLUE_RGB, BLUE_256, truecolor)}${fg(NAVY_RGB, NAVY_256, truecolor)}`
+    : `${bg(BLUE_ON_LIGHT_RGB, BLUE_ON_LIGHT_256, truecolor)}${fg(WHITE_RGB, WHITE_256, truecolor)}`;
+  return `${paint} ${label} ${RESET}`;
 }
 
 /**

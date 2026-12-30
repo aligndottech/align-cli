@@ -73,11 +73,11 @@ describe('gate note for an allowed edit', () => {
 
 describe('header line', () => {
   it('has the engine label and the decision count', () => {
-    expect(plain([headerLine({ label: 'Claude Code', decisionCount: 749 })])).toBe('Align · Claude Code · 749 decisions');
+    expect(plain([headerLine({ label: 'Claude Code', decisionCount: 749 })])).toBe('Align® · Claude Code · 749 decisions');
   });
   it('uses the other engine label and count, and the singular', () => {
-    expect(plain([headerLine({ label: 'Align engine', decisionCount: 12 })])).toBe('Align · Align engine · 12 decisions');
-    expect(plain([headerLine({ label: 'Align engine', decisionCount: 1 })])).toBe('Align · Align engine · 1 decision');
+    expect(plain([headerLine({ label: 'Align engine', decisionCount: 12 })])).toBe('Align® · Align engine · 12 decisions');
+    expect(plain([headerLine({ label: 'Align engine', decisionCount: 1 })])).toBe('Align® · Align engine · 1 decision');
   });
 });
 
