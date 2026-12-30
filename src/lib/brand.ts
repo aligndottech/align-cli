@@ -94,6 +94,14 @@ export function accentHex(o: RenderOptions = {}): string {
   return resolveDark(o) ? BRAND.blue : BRAND.blueOnLight;
 }
 
+/**
+ * The accent as a 256-colour code. Chosen by hand: chalk's nearest match for the light
+ * background blue is much fainter on white.
+ */
+export function accent256(o: RenderOptions = {}): number {
+  return resolveDark(o) ? BLUE_256 : BLUE_ON_LIGHT_256;
+}
+
 function fg(rgb: [number, number, number], c256: number, truecolor: boolean): string {
   return truecolor ? `\x1b[38;2;${rgb[0]};${rgb[1]};${rgb[2]}m` : `\x1b[38;5;${c256}m`;
 }
@@ -123,7 +131,7 @@ export function banner(opts: BannerOptions): string {
   const dim = color ? '\x1b[2m' : '';
   const bold = color ? '\x1b[1m' : '';
   const dark = resolveDark(opts);
-  const blue = color ? fg(dark ? BLUE_RGB : BLUE_ON_LIGHT_RGB, dark ? BLUE_256 : BLUE_ON_LIGHT_256, truecolor) : '';
+  const blue = color ? fg(dark ? BLUE_RGB : BLUE_ON_LIGHT_RGB, accent256({ dark }), truecolor) : '';
   // The headline takes the heading colour, white on dark and navy on light, so it reads
   // against whichever ground the terminal has.
   const headline = color ? fg(dark ? WHITE_RGB : NAVY_RGB, dark ? WHITE_256 : NAVY_256, truecolor) : '';

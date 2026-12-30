@@ -189,4 +189,22 @@ describe('agent screen theme', () => {
     vi.stubEnv('COLORFGBG', undefined);
     expect(theme.key('x')).toContain(ON_DARK);
   });
+
+  // chalk would turn the lighter accent into bright white here, which is no accent at all.
+  it.each(['15;0', '0;15'])('keeps a blue accent in a 16-colour terminal (COLORFGBG %s)', (fgbg) => {
+    vi.stubEnv('COLORFGBG', fgbg);
+    chalk.level = 1;
+    for (const style of styles) expect(theme[style]('x')).toContain(`${ESC}[94m`);
+  });
+
+  it.each([
+    ['dark', '15;0', true, 111],
+    ['light', '0;15', false, 26],
+  ] as const)('uses the same 256-colour accent as the header on a %s terminal', (_, fgbg, dark, code) => {
+    vi.stubEnv('COLORFGBG', fgbg);
+    chalk.level = 2;
+    const header = banner({ version: '1.2.3', color: true, truecolor: false, dark }).split('\n')[0];
+    expect(header).toContain(`${ESC}[38;5;${code}m${MARK}`);
+    for (const style of styles) expect(theme[style]('x')).toContain(`${ESC}[38;5;${code}m`);
+  });
 });
