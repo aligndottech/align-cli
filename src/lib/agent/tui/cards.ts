@@ -4,7 +4,7 @@ import { theme } from './theme.js';
 
 export function headerLine(o: { label: string; decisionCount: number }): string {
   const n = `${o.decisionCount} ${o.decisionCount === 1 ? 'decision' : 'decisions'}`;
-  return [theme.brand('Align'), o.label, n].join(theme.dim(' · '));
+  return [theme.brand('Align®'), o.label, n].join(theme.dim(' · '));
 }
 
 function decisionLines(d: GateDecision): string[] {

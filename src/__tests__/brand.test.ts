@@ -1,21 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import chalk from 'chalk';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { theme } from '../lib/agent/tui/theme.js';
 import { banner, BRAND, commandIntro, MARK, TAGLINE_ACCENT, TAGLINE_LINES } from '../lib/brand.js';
 
 const ESC = '\x1b';
 // eslint-disable-next-line no-control-regex -- ESC is the thing under test here
 const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
 
+// The accent is a lighter blue on a dark terminal and a deeper one on a light terminal.
+const ON_DARK = '38;2;140;176;255';
+const ON_LIGHT = '38;2;47;91;234';
+
 describe('BRAND palette', () => {
-  it('uses the exact brand hex values from the asset pack', () => {
-    // Derived from the SVGs in ~/Downloads/AlignBranding: fill:#43b6ac and fill:#022863.
-    expect(BRAND.teal).toBe('#43b6ac');
-    expect(BRAND.navy).toBe('#022863');
+  it('uses the exact brand hex values from the logo', () => {
+    expect(BRAND).toEqual({ blue: '#8cb0ff', blueOnLight: '#2f5bea', navy: '#022863' });
   });
 });
 
 describe('the header', () => {
   // Tom, 10 Nov: the 7-row block A looked bad next to Claude Code and Codex. The header is
-  // now a teal triangle, the name and version, and the tagline: three rows, no pixel art.
+  // now a blue triangle, the name and version, and the tagline: three rows, no pixel art.
   const plain = (o: Partial<Parameters<typeof banner>[0]> = {}) =>
     strip(banner({ version: '1.2.3', color: false, ...o })).split('\n');
 
@@ -34,14 +38,26 @@ describe('the header', () => {
     expect((second as string).indexOf('Your')).toBe(3);
   });
 
-  it('paints the mark teal and leaves it plain with colour off', () => {
+  it('paints the mark the dark-terminal blue on a dark terminal', () => {
     const out = banner({ version: '1.2.3', color: true, truecolor: true, dark: true });
-    expect(out.split('\n')[0]).toContain(`\x1b[38;2;67;182;172m${MARK}`);
+    expect(out.split('\n')[0]).toContain(`\x1b[${ON_DARK}m${MARK}`);
+  });
+
+  it('paints the mark the light-terminal blue on a light terminal', () => {
+    const out = banner({ version: '1.2.3', color: true, truecolor: true, dark: false });
+    expect(out.split('\n')[0]).toContain(`\x1b[${ON_LIGHT}m${MARK}`);
+  });
+
+  it('leaves the mark plain with colour off', () => {
     expect(banner({ version: '1.2.3', color: false })).not.toContain(ESC);
   });
 
   it('uses 256 colours when truecolor is not available', () => {
-    expect(banner({ version: '1.2.3', color: true, truecolor: false, dark: true })).toMatch(/38;5;79m/);
+    const rows = (dark: boolean) => banner({ version: '1.2.3', color: true, truecolor: false, dark }).split('\n');
+    expect(rows(true)[0]).toContain(`\x1b[38;5;111m${MARK}`);
+    expect(rows(true)[1]).toContain('38;5;231m');
+    expect(rows(false)[0]).toContain(`\x1b[38;5;26m${MARK}`);
+    expect(rows(false)[1]).toContain('38;5;17m');
   });
 
   it('sets the name bold and the version dim', () => {
@@ -81,32 +97,29 @@ describe('banner', () => {
   });
 });
 
-describe('the headline follows align-frontend, not a flat teal block', () => {
-  // The site puts <span class="accent"> on "don't know the company." only; the rest of
-  // the h1 takes the heading colour. Rendering both lines teal (the first version) is a
-  // different design from the one the site ships.
+describe('only the accent phrase of the headline is blue', () => {
+  // The accent is on "don't know the company." only; the rest takes the heading colour.
   const WHITE = '38;2;255;255;255';
-  const TEAL = '38;2;67;182;172';
   const lineWith = (needle: string) =>
     banner({ version: '1.2.3', color: true, truecolor: true, dark: true })
       .split('\n')
       // eslint-disable-next-line no-control-regex -- ESC is the thing under test here
       .find((l) => l.replace(/\x1b\[[0-9;]*m/g, '').includes(needle)) ?? '';
 
-  it('renders the first headline line in the heading colour, not teal', () => {
+  it('renders the first headline line in the heading colour, not the accent', () => {
     const line = lineWith('know the code');
     expect(line).toContain(WHITE);
-    // The teal mark is on the row above, so teal here could only come from the text.
-    expect(line).not.toContain(TEAL);
+    // The blue mark is on the row above, so blue here could only come from the text.
+    expect(line).not.toContain(ON_DARK);
   });
 
   it('splits the second line, colouring only the accent phrase', () => {
     const line = lineWith('know the company');
     expect(line).toContain(WHITE);   // "They "
-    expect(line).toContain(TEAL);    // "don't know the company."
+    expect(line).toContain(ON_DARK); // "don't know the company."
   });
 
-  it('puts the accent boundary exactly where the site puts it', () => {
+  it('starts the accent after "They "', () => {
     const [lead] = TAGLINE_LINES[1].split(TAGLINE_ACCENT);
     expect(lead).toBe('They ');
   });
@@ -132,11 +145,48 @@ describe('commandIntro', () => {
     expect(strip(commandIntro('align setup', { color: false }))).toContain('align setup');
   });
 
-  it('drops the off-brand magenta and blue the CLI used before', () => {
-    // 15 intros were bgMagenta / bgBlue / unstyled. One helper, brand teal, everywhere.
-    const out = commandIntro('align setup', { color: true, truecolor: true });
-    expect(out).toContain('67;182;172');
+  it('drops the off-brand magenta and ANSI blue the CLI used before', () => {
+    // 15 intros were bgMagenta / bgBlue / unstyled. One helper, the brand colour, everywhere.
+    const out = commandIntro('align setup', { color: true, truecolor: true, dark: true });
     // eslint-disable-next-line no-control-regex -- ESC is the thing under test here
     expect(out).not.toMatch(/\x1b\[(45|44|105|104)m/);
+  });
+
+  it('is navy on the lighter blue on a dark terminal', () => {
+    expect(commandIntro('align setup', { color: true, truecolor: true, dark: true }))
+      .toBe(`\x1b[48;2;140;176;255m\x1b[38;2;2;40;99m align setup \x1b[0m`);
+  });
+
+  it('is white on the deeper blue on a light terminal, where navy on blue is hard to read', () => {
+    expect(commandIntro('align setup', { color: true, truecolor: true, dark: false }))
+      .toBe(`\x1b[48;2;47;91;234m\x1b[38;2;255;255;255m align setup \x1b[0m`);
+  });
+});
+
+describe('agent screen theme', () => {
+  const level = chalk.level;
+  beforeEach(() => {
+    chalk.level = 3;
+  });
+  afterEach(() => {
+    chalk.level = level;
+    vi.unstubAllEnvs();
+  });
+
+  const styles = ['brand', 'link', 'key'] as const;
+
+  it.each(styles)('%s is the dark-terminal blue when the terminal background is dark', (style) => {
+    vi.stubEnv('COLORFGBG', '15;0');
+    expect(theme[style]('x')).toContain(ON_DARK);
+  });
+
+  it.each(styles)('%s is the light-terminal blue when the terminal background is light', (style) => {
+    vi.stubEnv('COLORFGBG', '0;15');
+    expect(theme[style]('x')).toContain(ON_LIGHT);
+  });
+
+  it('assumes a dark background when the terminal does not say', () => {
+    vi.stubEnv('COLORFGBG', undefined);
+    expect(theme.key('x')).toContain(ON_DARK);
   });
 });

@@ -53,7 +53,7 @@ async function launch(gate: (a: ToolAsk) => Promise<GateOutcome> = async () => (
 describe('agent screen', () => {
   it('shows the header with the engine label and the decision count', async () => {
     const { t, engine } = await launch();
-    expect(t.screen()).toContain('Align · Fake engine · 749 decisions');
+    expect(t.screen()).toContain('Align® · Fake engine · 749 decisions');
     expect(engine.start).toHaveBeenCalledOnce();
   });
 
