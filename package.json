@@ -92,7 +92,8 @@
     "ip-address": "10.7.4",
     "qs": "6.16.1",
     "body-parser": "2.4.0",
-    "onnxruntime-node": "1.30.0"
+    "onnxruntime-node": "1.30.0",
+    "cross-spawn": "7.1.2"
   },
   "engines": {
     "node": ">=22.19"
