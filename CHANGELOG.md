@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.99.0](https://github.com/aligndottech/align-cli/compare/cli-v0.98.0...cli-v0.99.0) (2026-12-30)
+
+
+### Features
+
+* **brand:** use the new Align logo colour and app icon ([#814](https://github.com/aligndottech/align-cli/issues/814)) ([5b39ff7](https://github.com/aligndottech/align-cli/commit/5b39ff74a2e174057d47d7debf9e7ed0bba8b640))
+
 ## [0.98.0](https://github.com/aligndottech/align-cli/compare/cli-v0.97.0...cli-v0.98.0) (2026-12-29)
 
 
