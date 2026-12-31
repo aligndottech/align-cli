@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.99.1](https://github.com/aligndottech/align-cli/compare/cli-v0.99.0...cli-v0.99.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** require cross-spawn 7.1.2 to clear two high and critical advisories ([#817](https://github.com/aligndottech/align-cli/issues/817)) ([5162123](https://github.com/aligndottech/align-cli/commit/5162123251ff9b3efa21aa824db812bcc8e56648))
+
 ## [0.99.0](https://github.com/aligndottech/align-cli/compare/cli-v0.98.0...cli-v0.99.0) (2026-12-30)
 
 
