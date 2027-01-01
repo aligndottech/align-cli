@@ -176,7 +176,8 @@ describe('align_check_alignment under an as-of cutoff', () => {
 
     const out = await dispatchTool('align_check_alignment', { diff: 'd' }, cast(c), cloud);
 
-    expect(out).toBe(raw);
+    // Only the reply's own word is added (a conflict is a Stop); nothing is filtered or looked up.
+    expect(out).toEqual({ result: 'Stop', ...raw });
     expect(c.getDecision).not.toHaveBeenCalled();
   });
 });
@@ -622,5 +623,51 @@ describe('align_capture under an as-of cutoff', () => {
     const c = fakeClient({});
     await dispatchTool('align_ask', { question: 'q' }, cast(c), cloud, CUTOFF);
     expect(c.searchDecisions).toHaveBeenCalledWith('q', 8, CUTOFF);
+  });
+});
+
+describe('align_check_alignment under an as-of cutoff, on a reply that is not a clean pass', () => {
+  const related = (id: string) => ({ id, title: `T-${id}`, summary: 's', similarity: 0.8 });
+  const clash = (id: string, title: string) => ({ decision_id: id, title, owner: 'Priya', approval: true });
+  const run = async (raw: object) => {
+    const c = fakeClient({ old: BEFORE, older: BEFORE, new: AFTER });
+    c.checkAlignment.mockResolvedValue(raw);
+    return (await dispatchTool('align_check_alignment', { diff: 'd' }, cast(c), cloud, CUTOFF)) as Record<string, unknown>;
+  };
+
+  it("keeps an Ask's own message when only an unrelated later decision is dropped", async () => {
+    const message = 'Possible clash with "Old rule". Ask Priya before relying on this.';
+    const out = await run({ status: 'aligned', relevant_decisions: [related('old'), related('new')], possible_clash: [clash('old', 'Old rule')], message });
+    expect(out).toMatchObject({ result: 'Ask', status: 'question', message });
+  });
+
+  it('drops a later rule from the Ask and never names it', async () => {
+    const out = await run({
+      status: 'aligned', relevant_decisions: [related('old'), related('new')],
+      possible_clash: [clash('new', 'APP-391'), clash('old', 'Old rule')], message: 'Possible clash with "APP-391" and 1 more.',
+      open_questions: [{ decision_id: 'new', title: 'APP-391' }, { decision_id: 'old', title: 'Old rule' }],
+    });
+    expect(out['message']).toBe('Possible clash with "Old rule". Ask Priya before relying on this.');
+    expect(JSON.stringify(out)).not.toContain('APP-391');
+  });
+
+  it('asks nothing when the only rule that asked is later than the cutoff', async () => {
+    const out = await run({ status: 'aligned', relevant_decisions: [related('old'), related('new')], possible_clash: [clash('new', 'APP-391')], message: 'Possible clash with "APP-391".' });
+    expect(out['possible_clash']).toEqual([]);
+    expect(out['message']).toBe('No conflicts with 1 related decision(s).');
+    expect(out).not.toHaveProperty('result');
+  });
+
+  it('drops a later rule that is in possible_clash only', async () => {
+    const out = await run({ status: 'aligned', relevant_decisions: [related('old')], possible_clash: [clash('new', 'APP-391')], message: 'Possible clash with "APP-391".' });
+    expect(JSON.stringify(out)).not.toContain('APP-391');
+  });
+
+  it.each([
+    [{ adjudicated: false }, 'Nothing was judged.'],
+    [{ deterministic: true }, 'A set value matched. No other rule was judged, so another rule may apply.'],
+  ])('a reply where %o stays Not checked after filtering', async (extra, message) => {
+    const out = await run({ status: 'aligned', relevant_decisions: [related('old'), related('new')], message: 'counts 2', ...extra });
+    expect(out).toMatchObject({ result: 'Not checked', status: 'unknown', message });
   });
 });

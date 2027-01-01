@@ -16,6 +16,7 @@ import { offerToolCallChecksFor, removeToolCallChecks } from './tool-call-offer.
 import { codexHookTrustNotice, editedHookNotice } from '../lib/user-hooks.js';
 import { commandIntro } from '../lib/brand.js';
 import { type AgentUse, mcpVerdictClass, recordAgentUse } from '../lib/agent-use-telemetry.js';
+import { withCheckWord } from '../lib/check-word.js';
 import { recordStarUseVia } from '../lib/star-use.js';
 import { recordFunnelStage } from '../lib/usage-telemetry.js';
 import { inviteNudgeLine } from '../lib/invite-prompt.js';
@@ -366,7 +367,8 @@ async function dispatchToolRaw(
             createdBefore: asOf.cutoff,
           })
         : await client.checkAlignment(args?.['diff'] as string, args?.['context'] as string | undefined);
-      return asOf ? filterAlignmentAsOf(result, asOf) : result;
+      // The agent reads this reply, not a screen of ours, so it carries the word itself.
+      return withCheckWord(asOf ? await filterAlignmentAsOf(result, asOf) : result);
     }
     case 'align_check_drift':
       // Drift against a decision that did not exist yet is not an as-of answer.
@@ -458,7 +460,9 @@ export function isFirstUsefulToolResult(name: string, result: unknown): boolean 
     return Array.isArray(results) && results.length > 0;
   }
   if (name === 'align_check_alignment') {
-    const status = (result as { status?: string } | undefined)?.status;
+    const { status, result: word, why } = (result ?? {}) as { status?: string; result?: string; why?: string };
+    // An aligned reply re-labelled Ask or Not checked still handed over decisions.
+    if (word === 'Ask' || why !== undefined) return true;
     return status === 'aligned' || status === 'conflicting' || status === 'question' || status === 'retrieved';
   }
   return false;

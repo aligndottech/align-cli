@@ -19,6 +19,7 @@ export function gateCard(q: Extract<HumanQuestion, { kind: 'gate' }>): string[] 
   const lead = {
     conflict: 'This edit conflicts with a decision',
     'rewrites-decided-lines': 'This edit changes lines written by a decision',
+    'possible-clash': 'Ask: this edit may clash with a rule',
     unchecked: 'Align could not read this edit, so it was not checked against your decisions',
   }[q.outcome.reason];
   return [

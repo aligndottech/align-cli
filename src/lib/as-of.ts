@@ -42,6 +42,7 @@ import { statusForConflicts } from './conflict-severity.js';
 import { type AlignmentResult, type ConflictsResult, GatewayError } from './gateway-client.js';
 import type { TimelineRow, TopicTimelineResult } from './mcp-timeline-tools.js';
 import { noConflictMessage } from './judge-caveat.js';
+import { askOf, notCheckedWhy } from './check-word.js';
 
 /** An offset or `Z` at the end of the string - a timestamp that already names its zone. */
 const HAS_ZONE = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/;
@@ -142,13 +143,20 @@ const asRecord = (v: unknown): Record<string, unknown> | undefined =>
 export async function filterAlignmentAsOf(result: AlignmentResult, guard: AsOfGuard): Promise<AlignmentResult> {
   const relevant = Array.isArray(result?.relevant_decisions) ? result.relevant_decisions : [];
   const conflicts = Array.isArray(result?.conflicts) ? result.conflicts : [];
-  const ids = [...new Set([...relevant.map((d) => d.id), ...conflicts.map((c) => c.decision_id)])];
+  // The rules that ask, and the gateway's open questions, name decisions too.
+  const clashes = Array.isArray(result?.possible_clash) ? result.possible_clash : [];
+  const rawQuestions = (result as { open_questions?: unknown } | null)?.open_questions;
+  const questions = (Array.isArray(rawQuestions) ? rawQuestions : []) as Array<{ decision_id?: string }>;
+  const ids = [...new Set([...relevant, ...conflicts, ...clashes, ...questions].map((d) => ('decision_id' in d ? d.decision_id : (d as { id?: string }).id)))];
   const verdicts = new Map(
     await Promise.all(ids.map(async (id) => [id, typeof id === 'string' && (await guard.decisionBefore(id))] as const)),
   );
   const keptRelevant = relevant.filter((d) => verdicts.get(d.id) === true);
   const keptConflicts = conflicts.filter((c) => verdicts.get(c.decision_id) === true);
-  if (keptRelevant.length === relevant.length && keptConflicts.length === conflicts.length) return result;
+  const keptClashes = clashes.filter((c) => verdicts.get(c.decision_id) === true);
+  const keptQuestions = questions.filter((q) => verdicts.get(q.decision_id) === true);
+  if (keptRelevant.length === relevant.length && keptConflicts.length === conflicts.length
+    && keptClashes.length === clashes.length && keptQuestions.length === questions.length) return result;
 
   let status = result.status;
   if (status !== 'unknown') {
@@ -158,10 +166,23 @@ export async function filterAlignmentAsOf(result: AlignmentResult, guard: AsOfGu
       if (status === 'conflicting' || status === 'question') status = statusForConflicts(keptConflicts);
     } else if (status === 'conflicting' || status === 'question') {
       status = keptRelevant.length > 0 ? 'retrieved' : 'no-context';
-    } else if (keptRelevant.length === 0) {
+    } else if (keptRelevant.length === 0 && keptClashes.length === 0) {
       status = 'no-context';
     }
   }
+
+  // An Ask and a Not checked outlive the filter: neither may be rewritten to "no conflicts".
+  const survivor: AlignmentResult = { ...result, status, ...(result.possible_clash !== undefined ? { possible_clash: keptClashes } : {}) };
+  const alignedMessage = (): string => {
+    const ask = askOf({ ...survivor, message: keptClashes.length === clashes.length ? result.message : '' });
+    if (ask) return ask.text;
+    // The gateway's own sentence can count or name what was dropped, so it is not reused here.
+    const why = notCheckedWhy({ ...survivor, message: '' });
+    if (why) return why;
+    return result.judge
+      ? noConflictMessage(result.judge, `${keptRelevant.length} related decision(s)`)
+      : `No conflicts with ${keptRelevant.length} related decision(s).`;
+  };
 
   // The gateway's message can name a dropped decision, or count it (local 'unknown' says "Could
   // not check N related decision(s)"), so it is rebuilt from what survived - 'unknown' included.
@@ -174,14 +195,12 @@ export async function filterAlignmentAsOf(result: AlignmentResult, guard: AsOfGu
         : status === 'no-context'
           ? 'No related decisions found.'
           : status === 'aligned'
-            ? result.judge
-              ? noConflictMessage(result.judge, `${keptRelevant.length} related decision(s)`)
-              : `No conflicts with ${keptRelevant.length} related decision(s).`
+            ? alignedMessage()
             : `Found ${keptRelevant.length} related decision(s) to review.`;
 
   const out: AlignmentResult = {
-    ...result,
-    status,
+    ...survivor,
+    ...(rawQuestions !== undefined ? { open_questions: keptQuestions } : {}),
     relevant_decisions: keptRelevant,
     ...(result.conflicts !== undefined ? { conflicts: keptConflicts } : {}),
     // The gateway's confidence is a max over candidates that included a dropped decision, so it

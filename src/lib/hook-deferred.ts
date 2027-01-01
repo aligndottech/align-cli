@@ -71,7 +71,8 @@ export function conflictBullet(c: VerdictConflict): string {
   const reason = c.reason && c.reason !== 'Conflicts with an existing team decision' ? ` - ${c.reason}` : '';
   const link = decisionLinkFor(c);
   const url = link ? ` (${link})` : '';
-  return `- [${mayRefuse(c) ? c.severity : 'question'}] ${c.title}${reason}${url}`;
+  const badge = c.refused ? 'not allowed' : mayRefuse(c) ? c.severity : 'question';
+  return `- [${badge}] ${c.title}${reason}${url}`;
 }
 
 const MAX_NOTE_CONFLICTS = 5;
@@ -167,6 +168,8 @@ export function earlierVerdictNote(filePath: string, verdicts: StoredVerdict[], 
   } else if (earlier.clean) {
     lines.push(`Align decision graph: the check that did not fit the hook window for an EARLIER change to ${file} has finished and found no conflict. That is about the earlier change, not the change you are making now.${caution(earlier)}`);
   }
-  if (same.conflicts.size || earlier.conflicts.size) lines.push('This is advice and blocks nothing. Check whether the change each one is about still honours these decisions.');
+  const listedNow = [...same.conflicts.values(), ...earlier.conflicts.values()];
+  if (listedNow.some((t) => t.conflict.refused)) lines.push("The owner's answer does not allow a change marked [not allowed]. Do not do it.");
+  else if (listedNow.length) lines.push('This is advice and blocks nothing. Check whether the change each one is about still honours these decisions.');
   return lines.length ? { text: lines.join('\n'), shown } : null;
 }

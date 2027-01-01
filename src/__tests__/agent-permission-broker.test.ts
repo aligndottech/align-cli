@@ -183,3 +183,11 @@ describe('broker: read-only commands', () => {
     expect(v.allow).toBe(false);
   });
 });
+
+describe('a stopped edit that a rule asked about', () => {
+  it('tells the engine it may clash, not that it conflicts', async () => {
+    const { broker } = setup({ kind: 'ask', reason: 'possible-clash', cards: [RULE] }, ['stop']);
+    const verdict = await broker({ id: 't', tool: 'Write', kind: 'edit', edit: { file_path: 'a.ts', content: 'x' } });
+    expect(verdict).toMatchObject({ allow: false, message: expect.stringContaining('may clash with a recorded rule') });
+  });
+});
