@@ -80,6 +80,17 @@ describe('what Windows is told to run', () => {
     expect(claudeWindowsStep('local')).toContain(claudeLocalScopeCommand('local'));
   });
 
+  it('says to remove a bare local-scope entry first, because Claude Code will not add over one', () => {
+    claudeJson({ projects: { [repo]: { mcpServers: { align: BARE } } } });
+    const step = claudeWindowsStep('local', repo);
+    expect(step).toContain(`claude mcp remove align --scope local, then: ${claudeLocalScopeCommand('local')}`);
+  });
+
+  it('says nothing about removing when there is no local-scope entry', () => {
+    claudeJson({ mcpServers: { align: BARE } });
+    expect(claudeWindowsStep('local', repo)).not.toContain('mcp remove');
+  });
+
   it('refuses to put a name that is not shell-safe into the command', () => {
     expect(() => claudeLocalScopeCommand('a; rm -rf /' as never)).toThrow(/not a safe environment name/);
   });

@@ -18,11 +18,13 @@ export function claudeLocalScopeCommand(envName: EnvName): string {
 }
 
 /** What a person in a blocked folder is told. The one writer of these words. */
-export function claudeWindowsStep(envName: EnvName): string {
+export function claudeWindowsStep(envName: EnvName, cwd: string = process.cwd()): string {
+  // `claude mcp add` refuses a name the local scope already holds.
+  const remove = localScopeEntry(cwd)?.command === 'align' ? 'claude mcp remove align --scope local, then: ' : '';
   return (
     "Claude Code needs one more step on Windows. This project's .mcp.json starts a bare `align`, which Windows " +
     'cannot start, and Claude Code uses that file ahead of your user config. Unless you have done it already, ' +
-    `run this once in this folder: ${claudeLocalScopeCommand(envName)}`
+    `run this once in this folder: ${remove}${claudeLocalScopeCommand(envName)}`
   );
 }
 
