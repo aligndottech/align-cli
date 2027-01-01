@@ -358,7 +358,7 @@ export function registerCheckCommand(program: Command): void {
         const envConfig = config.getEnvironment(envName);
         if (envConfig.mode === 'local-embedded') {
           try {
-            violations = await (await import('../lib/co-change-check.js')).coChangeViolations(envConfig, changeSource);
+            violations = await (await import('../lib/co-change-check.js')).coChangeViolations(envConfig, changeSource, own.dropped);
           } catch (err) {
             const message = `Could not evaluate co-change rules: ${(err as Error).message}`;
             if (opts.ci) {

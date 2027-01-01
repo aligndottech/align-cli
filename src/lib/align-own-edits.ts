@@ -11,6 +11,7 @@ import path from 'node:path';
 import { execa } from 'execa';
 import { managedNudgeBlocks } from './agent-rules.js';
 import { ALIGN_IMPORT_LINE } from './decisions-context.js';
+import { unquoteGitPath } from './git.js';
 
 export type EditSource = { kind: 'staged' } | { kind: 'head' } | { kind: 'base'; ref: string };
 
@@ -19,12 +20,19 @@ const AGENT_FILES = new Set(['CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.gitignore'
 const IGNORE_LINES = new Set(['.align/', '.align/decisions.md']);
 const ANY_BLOCK = /^<!-- align:start[\s\S]*?^<!-- align:end -->/m;
 
-/** The lines of the person's own: Align's import or ignore lines and blank lines are not counted. */
-function ownLines(file: string, text: string): string {
-  return text.split('\n')
-    .map((line) => line.trimEnd())
-    .filter((line) => line !== '' && !(file === '.gitignore' ? IGNORE_LINES.has(line) : line === ALIGN_IMPORT_LINE))
-    .join('\n');
+const lines = (file: string, text: string) => text.split('\n')
+  // Trailing space is part of a .gitignore pattern; in markdown it is not a change.
+  .map((line) => (file === '.gitignore' ? line : line.trimEnd()))
+  .filter((line) => line !== '');
+
+/** True when `is` is `was` with nothing but Align's own lines put in: none removed, changed or moved. */
+function onlyAlignAdded(file: string, was: string[], is: string[]): boolean {
+  let next = 0;
+  for (const line of is) {
+    if (line === was[next]) next += 1;
+    else if (!(file === '.gitignore' ? IGNORE_LINES.has(line) : line === ALIGN_IMPORT_LINE)) return false;
+  }
+  return next === was.length;
 }
 
 function isOnlyAlign(file: string, before: string, after: string): boolean {
@@ -36,7 +44,7 @@ function isOnlyAlign(file: string, before: string, after: string): boolean {
     is = is.replace(current, '');
     was = was.replace(ANY_BLOCK, '');
   }
-  return ownLines(file, was) === ownLines(file, is);
+  return onlyAlignAdded(file, lines(file, was), lines(file, is));
 }
 
 export async function dropAlignOwnEdits(diff: string, source: EditSource, cwd = process.cwd()): Promise<{ diff: string; dropped: string[] }> {
@@ -55,7 +63,9 @@ export async function dropAlignOwnEdits(diff: string, source: EditSource, cwd = 
     // Only the header speaks for the file: content lines can hold text that looks like a status line.
     const header = section.split('\n@@', 1)[0]!.split('\n');
     const says = (status: string) => header.some((line) => line.startsWith(status));
-    const file = /^diff --git a\/(.+) b\/\1$/.exec(header[0] ?? '')?.[1];
+    const quoted = /^diff --git ("(?:\\.|[^"\\])*") ("(?:\\.|[^"\\])*")$/.exec(header[0] ?? '');
+    const names = quoted ? `${unquoteGitPath(quoted[1]!)} ${unquoteGitPath(quoted[2]!)}` : (header[0] ?? '').slice('diff --git '.length);
+    const file = /^a\/(.+) b\/\1$/.exec(names)?.[1];
     // A mode change is a change of its own, whatever the text says.
     if (file === undefined || !AGENT_FILES.has(path.posix.basename(file)) || says('old mode ')) {
       kept.push(section);

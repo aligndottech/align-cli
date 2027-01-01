@@ -114,6 +114,45 @@ describe('dropAlignOwnEdits', () => {
     expect((await drop('HEAD')).diff).toContain('disable TLS');
   });
 
+  it.each([
+    ['a removed ignore line', '.align/\nnode_modules/\n', 'node_modules/\n'],
+    ['a moved ignore line', '.align/decisions.md\n!.align/decisions.md\n', '!.align/decisions.md\n.align/decisions.md\n'],
+    ['trailing whitespace git reads', 'private\\ \n', 'private\\\n'],
+  ])('keeps a .gitignore with %s', async (_, before, after) => {
+    put('.gitignore', before);
+    git('commit', '-qam', 'ignore');
+    put('.gitignore', after);
+
+    expect((await drop('HEAD')).dropped).toEqual([]);
+  });
+
+  it('keeps a file whose import line was removed', async () => {
+    put('CLAUDE.md', '# Rules\n@.align/decisions.md\n');
+    git('commit', '-qam', 'import');
+    put('CLAUDE.md', '# Rules\n');
+
+    expect((await drop('HEAD')).dropped).toEqual([]);
+  });
+
+  it('drops Align\'s edit in a folder git quotes in the header', async () => {
+    mkdirSync(join(repo, 'é'));
+    put('é/CLAUDE.md', '# Rules\n');
+    git('add', '-A');
+    git('commit', '-qm', 'nested');
+    put('é/CLAUDE.md', '# Rules\n\n@.align/decisions.md\n');
+
+    expect((await drop('HEAD')).dropped).toEqual(['é/CLAUDE.md']);
+  });
+
+  it('still drops Align\'s edits when diff prefixes are configured', async () => {
+    git('config', 'diff.srcPrefix', 'old/');
+    git('config', 'diff.dstPrefix', 'new/');
+    put('CLAUDE.md', claude(NOW));
+    process.chdir(repo);
+
+    expect((await dropAlignOwnEdits(await getHeadDiff(), { kind: 'head' }, repo)).dropped).toEqual(['CLAUDE.md']);
+  });
+
   it('keeps a mode change on an agent file', async () => {
     git('update-index', '--chmod=+x', 'CLAUDE.md');
     expect((await drop('--staged')).dropped).toEqual([]);

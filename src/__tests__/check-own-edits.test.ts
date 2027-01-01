@@ -8,8 +8,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { registerCheckCommand } from '../commands/check.js';
 
 const checkAlignment = vi.fn();
+const coChangeViolations = vi.fn(async (..._: unknown[]) => []);
+let mode = 'auth';
+vi.mock('../lib/co-change-check.js', () => ({ coChangeViolations: (...a: unknown[]) => coChangeViolations(...a), judgeWithCoChange: vi.fn() }));
 vi.mock('../lib/config.js', () => ({
-  createConfigStore: vi.fn(() => ({ getEnvironment: vi.fn(() => ({ gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode: 'auth' })) })),
+  createConfigStore: vi.fn(() => ({ getEnvironment: vi.fn(() => ({ gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode })) })),
 }));
 vi.mock('../lib/resolve-env.js', () => ({ resolveEnv: vi.fn(() => 'prod'), resolveImportEnv: vi.fn(() => 'prod') }));
 vi.mock('../lib/gateway-client.js', () => ({ createGatewayClient: vi.fn(() => ({ checkAlignment })) }));
@@ -56,4 +59,12 @@ it('judges the code change without the import line setup added', async () => {
 
 it('judges every file under --ci, where the change may be someone else\'s', async () => {
   expect(await sentFor('--ci')).toContain('CLAUDE.md');
+});
+
+it('leaves the same files out of the co-change rules', async () => {
+  mode = 'local-embedded';
+  await sentFor();
+  mode = 'auth';
+
+  expect(coChangeViolations.mock.calls[0]?.[2]).toEqual(['CLAUDE.md']);
 });
