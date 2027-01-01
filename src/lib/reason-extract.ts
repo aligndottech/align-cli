@@ -6,9 +6,9 @@
  * opens with a bullet list of sub-titles). This picks up to two sentences that SAY why.
  *
  * Rules, all deterministic and offline:
- *  - a sentence qualifies only through a causal marker (because, so that, to avoid, ...), a consequence that names a
- *    failure (", so the page never loads"), or an explicit "Why:" / "Reason:" label. Strong markers outrank the rest.
- *  - an option that was turned down ("We could ...") and a note that something is unchanged are never reasons.
+ *  - a sentence qualifies only through a causal marker (because, so that, to avoid, ...) or an explicit
+ *    "Why:" / "Reason:" label. Strong markers outrank the rest.
+ *  - an option that was turned down ("We could remove ...", "Alternatively, we could ...") is never a reason.
  *  - the text is the author's own words, only cleaned of markup. Nothing is paraphrased or invented.
  *  - what the importer embeds (Author/Date/Files changed/URL, see formatCommitAsText), commit
  *    trailers, "Fixes #N" lines, dependabot/renovate bodies, release-note dumps, tables, code,
@@ -92,15 +92,9 @@ const WEAK = [/\bsecurity\b/i, /\bperformance\b/i, /\bvulnerab\w*/i, /\bmemory l
 const LABEL = /^(why|reason|rationale|motivation)\s*:\s*/i;
 // A label followed by a placeholder or a pointer says nothing.
 const EMPTY_LABEL_BODY = /^(?:n\/?a|none|see|tbd|todo|-)\b/i;
-// "..., so <what went wrong>" and "therefore": a problem stated as its consequence. They count only next to a failure,
-// because "so callers can set it" describes the change (ALI-2138, measured in the PR body).
-const CONSEQUENCE = /,\s+so\s+(?!that\b|far\b)|\btherefore\b/i;
-const FAILED = /\b(?:never|could not|couldn't|cannot|can't)\b/i;
-// An option that was turned down opens the sentence: "We could X because Y" is not why the other thing was done.
-// "We could not reproduce it" and "we could only ..." report what happened.
-const OPTION_NOT_TAKEN = /^(?:(?:alternatively|instead|also|or),? )?(?:we|i) (?:(?:could|might)\b(?! not\b| only\b| never\b)|(?:also )?considered\b)/i;
-// A scope note ("the HTTP/1.1 path is unchanged because ...") says what the change leaves alone.
-const LEFT_ALONE = /\b(?:is|are|stays?|remains?) (?:unchanged|unaffected|not affected)\b/i;
+// An option that was turned down opens the sentence and proposes a change. The verbs are listed because "could" also
+// reports what happened ("We could see requests timing out because ..."), and that is a reason.
+const OPTION_NOT_TAKEN = /^(?:alternatively,? (?:we|i) (?:could|might)\b|(?:(?:instead|also|or),? )?(?:we|i) (?:could|might) (?:(?:have|also|just|simply|instead) )*(?:remove|drop|delete|add|use|switch|replace|move|keep|rename|disable)\b)/i;
 const NEGATED = /(?:\bnot|\bnever|n't)\s+(?:just\s+|only\s+|simply\s+)?because\b/i;
 const FILE_TOKEN = /\b[\w-]+\.(?:ts|tsx|js|jsx|mjs|md|json|py|rs|go|txt|yml|yaml|css|html|toml|sh)\b/gi;
 
@@ -208,7 +202,6 @@ function score(sentence: string, labelled: boolean): number {
   let n = labelled ? 3 : 0;
   if (STRONG.some((re) => re.test(sentence))) n = Math.max(n, 3);
   else if (MEDIUM.some((re) => re.test(sentence)) && PROBLEM.test(sentence.replace(/breaking change/gi, ''))) n = Math.max(n, 2);
-  else if (CONSEQUENCE.test(sentence) && (PROBLEM.test(sentence) || FAILED.test(sentence))) n = Math.max(n, 2);
   if (n > 0 && WEAK.some((re) => re.test(sentence))) n += 0.5;
   return n;
 }
@@ -314,7 +307,7 @@ export function extractReason(title: string, body: string | null | undefined): s
       // Score what the author asserts: not text in quotation marks (someone else's claim), not a
       // file name that happens to contain a marker word, not a negated "because".
       const asserted = s.replace(/"[^"]*"|\u201c[^\u201d]*\u201d/g, ' ').replace(FILE_TOKEN, ' ');
-      if (NEGATED.test(asserted) || OPTION_NOT_TAKEN.test(asserted) || LEFT_ALONE.test(asserted)) continue;
+      if (NEGATED.test(asserted) || OPTION_NOT_TAKEN.test(asserted)) continue;
       const sc = score(asserted, labelled);
       if (sc < 2 || (subjectLike && sc < 3)) continue;
       const shown = fit(s, labelled);
