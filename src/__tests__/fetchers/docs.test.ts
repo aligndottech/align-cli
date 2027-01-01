@@ -301,6 +301,7 @@ describe('fetchDocsItems - CLAUDE.md / AGENTS.md', () => {
       scanned: 2,
       // No ADR anywhere is said once, plainly, rather than left for the reader to infer from a count.
       scopeNote: expect.stringMatching(/^no ADRs found/),
+      noteStandsAlone: true,
       skips: [{ count: 1, detail: 'sections under 20 characters (a bare heading or a one-line pointer)' }],
     });
   });

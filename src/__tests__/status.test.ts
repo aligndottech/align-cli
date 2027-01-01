@@ -155,7 +155,7 @@ describe('align status names its own gaps', () => {
     await program.parseAsync(['node', 'align', 'status']);
 
     const out = plain();
-    expect(out).toMatch(/1 decision cites ticket-tracker I can't read/i);
+    expect(out).toMatch(/1 decision cites a ticket-tracker ref I can't read/i);
     expect(out).toContain('align connect jira or align connect linear');
   });
 

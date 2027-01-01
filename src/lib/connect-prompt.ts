@@ -105,8 +105,8 @@ export function setupSummaryLine(gaps: UnresolvedGap[]): string | null {
 export function statusGapLine(gap: UnresolvedGap): string {
   const label = PLATFORM_LABEL[gap.platform] ?? gap.platform;
   const plural = gap.decisions === 1 ? '' : 's';
-  const verb = gap.decisions === 1 ? 'cites' : 'cite';
-  return `  ${gap.decisions} decision${plural} ${verb} ${label} I can't read - ${connectCommands(gap.connectors)}`;
+  const cited = gap.decisions === 1 ? `cites ${articleFor(label)} ${label} ref` : `cite ${label} refs`;
+  return `  ${gap.decisions} decision${plural} ${cited} I can't read - ${connectCommands(gap.connectors)}`;
 }
 
 /**

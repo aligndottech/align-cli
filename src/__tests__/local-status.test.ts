@@ -56,7 +56,7 @@ describe('align local status names its own gaps', () => {
 
     await run(['local', 'status']);
 
-    expect(plain()).toContain("1 decision cites Jira I can't read - align connect jira");
+    expect(plain()).toContain("1 decision cites a Jira ref I can't read - align connect jira");
   });
 
   it('says nothing once the connector is connected', async () => {
