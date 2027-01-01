@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
+import { recentlySurfaced } from '../lib/advisory-dedup.js';
 import { registerCheckCommand } from '../commands/check.js';
 import type * as AdvisoryVerdictModule from '../lib/advisory-verdict.js';
 
@@ -154,6 +155,14 @@ describe('the advisory hook counts its use', () => {
 
   it('a retrieval that fails -> unknown', async () => {
     gateway(() => Promise.resolve(null), () => Promise.reject(new Error('gateway down')));
+    await runCheck(['--advisory']);
+    expect(mockRecordAgentUse.mock.calls.map((c) => c[1])).toEqual([{ ...HOOK, verdict: 'unknown' }]);
+  });
+
+  it('a failed search with nothing new to show -> unknown, not related', async () => {
+    vi.mocked(recentlySurfaced).mockReturnValueOnce(new Set(['d-1']));
+    mockReadHookPayload.mockResolvedValue({ ...PRE_PAYLOAD, tool_input: { file_path: FILE, content: 'let cache = {};\n' } });
+    mockCheckAlignment.mockImplementation((text: string) => (text === 'let cache = {};\n' ? Promise.reject(new Error('gateway down')) : Promise.resolve(RELATED)));
     await runCheck(['--advisory']);
     expect(mockRecordAgentUse.mock.calls.map((c) => c[1])).toEqual([{ ...HOOK, verdict: 'unknown' }]);
   });

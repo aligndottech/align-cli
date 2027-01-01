@@ -24,6 +24,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
+import { readFileSync } from 'node:fs';
 import { registerCheckCommand } from '../commands/check.js';
 import type * as AdvisoryVerdictModule from '../lib/advisory-verdict.js';
 import { contentHashOf, type StoredVerdict } from '../lib/advisory-verdict.js';
@@ -56,8 +57,9 @@ vi.mock('../lib/gateway-client.js', () => ({
   createGatewayClient: vi.fn(() => ({ checkAlignment: mockCheckAlignment })),
 }));
 
+const mockSurfaced = vi.fn(() => new Set<string>());
 vi.mock('../lib/advisory-dedup.js', () => ({
-  dedupScope: (cwd: string) => cwd, recentlySurfaced: vi.fn(() => new Set<string>()),
+  dedupScope: (cwd: string) => cwd, recentlySurfaced: () => mockSurfaced(),
   markSurfaced: vi.fn(),
 }));
 
@@ -176,6 +178,66 @@ describe('the hook asks retrieval in plain words too', () => {
     await runCheck(['--advisory']);
 
     expect(mockCheckAlignment).toHaveBeenCalledWith('Adds module-level mutable state, a global variable', 'src/cache.ts', { depth: 'related' });
+  });
+});
+
+describe('the raw text search alone says whether retrieval ran', () => {
+  // A sentence query's empty list says nothing about the change itself: with the main answer missing, silence is a fail-open.
+  const edits: [string, string, string][] = [
+    ['module-level state', 'let cache = {};\n', 'Adds module-level mutable state, a global variable'],
+    ['a new dependency', "import pad from '@acme/pad';\n", 'Add dependency @acme/pad'],
+  ];
+  const HIT = { ...RELATED, relevant_decisions: RELATED.relevant_decisions };
+  const NOTHING = { ...RELATED, relevant_decisions: [] };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(readFileSync).mockImplementation(((file: unknown) => (String(file).endsWith('package.json') ? '{"dependencies":{}}' : '')) as typeof readFileSync);
+    mockSurfaced.mockReturnValue(new Set<string>());
+  });
+  afterEach(() => {
+    vi.mocked(readFileSync).mockReset();
+    mockSurfaced.mockReturnValue(new Set<string>());
+  });
+
+  /** `main` answers the raw text, `sentence` answers the plain-words question beside it. */
+  function searches(content: string, main: () => Promise<unknown>, sentence: () => Promise<unknown>): void {
+    mockReadHookPayload.mockResolvedValue({ ...PRE_PAYLOAD, tool_input: { file_path: 'src/cache.ts', content } });
+    mockCheckAlignment.mockImplementation((text: string, _ctx: string, opts: { depth?: string }) =>
+      opts?.depth === 'full' ? new Promise(() => {}) : text === content ? main() : sentence(),
+    );
+  }
+
+  it.each(edits)('%s: the main search times out and the sentence finds nothing -> unverified, not silent', async (_name, content, sentence) => {
+    searches(content, () => new Promise(() => {}), () => Promise.resolve(NOTHING));
+
+    const { stdout } = await runCheckPastDeadline(['--advisory']);
+
+    expect(mockCheckAlignment.mock.calls.map((c) => c[0])).toContainEqual(expect.stringContaining(sentence));
+    expect(stdout).toContain('could not check this change against the decision graph');
+    expect(stdout).toContain('UNVERIFIED');
+  });
+
+  it.each([
+    ['times out', () => new Promise<unknown>(() => {})],
+    ['fails', () => Promise.reject(new Error('gateway down'))],
+  ])('the main search %s and the sentence has a hit -> the hit, and the rest is unverified', async (_name, main) => {
+    searches('let cache = {};\n', main, () => Promise.resolve(HIT));
+
+    const { stdout } = await runCheckPastDeadline(['--advisory']);
+
+    expect(stdout).toContain('Use Postgres for persistence');
+    expect(stdout).toContain('treat the rest as UNVERIFIED');
+  });
+
+  it('the main search fails and the only sentence hit was shown already -> still says unverified', async () => {
+    mockSurfaced.mockReturnValue(new Set(['d-1']));
+    searches('let cache = {};\n', () => new Promise(() => {}), () => Promise.resolve(HIT));
+
+    const { stdout } = await runCheckPastDeadline(['--advisory']);
+
+    expect(stdout).toContain('could not check this change against the decision graph');
+    expect(stdout).not.toContain('Use Postgres for persistence');
   });
 });
 
