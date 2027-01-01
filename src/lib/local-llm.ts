@@ -303,6 +303,15 @@ export function isLocalEndpoint(url: string): boolean {
   return false;
 }
 
+const lastSaid = new Map<string, string>();
+
+/** One command asks the model many times: a line is printed when it differs from the last one on its topic. */
+function sayOnChange(topic: string, line: string): void {
+  if (lastSaid.get(topic) === line) return;
+  lastSaid.set(topic, line);
+  console.error(line);
+}
+
 /**
  * The timeout for one endpoint. ALIGN_LLM_TIMEOUT_MS overrides both defaults, for a slow
  * remote endpoint or a local model larger than even five minutes covers.
@@ -317,7 +326,8 @@ export function resolveLlmTimeoutMs(endpoint: string): number {
   if (raw === undefined || raw.trim() === '') return fallback;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    console.error(
+    sayOnChange(
+      'llm-timeout',
       `align: ignoring ALIGN_LLM_TIMEOUT_MS=${JSON.stringify(raw)} - it must be a positive ` +
       `number of milliseconds. Using ${fallback}ms.`,
     );
@@ -340,7 +350,8 @@ export function resolveMaxTokens(envVar: string, fallback: number): number {
   if (raw === undefined || raw.trim() === '') return fallback;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    console.error(
+    sayOnChange(
+      envVar,
       `align: ignoring ${envVar}=${JSON.stringify(raw)} - it must be a positive number of ` +
       `tokens. Using ${fallback}.`,
     );
@@ -805,7 +816,8 @@ export const OLLAMA_CONTEXT_FLOOR = 4_096;
  */
 export async function resolveOllamaWindow(host: string, model: string, transport: Transport = {}): Promise<ResolvedWindow> {
   const floor = (reason: string): ResolvedWindow => {
-    console.error(
+    sayOnChange(
+      'context-window',
       `align: could not resolve ${model}'s context window (${reason}). Using the floor of ` +
       `${OLLAMA_CONTEXT_FLOOR} tokens, which may truncate the prompt more than necessary if ` +
       `the model's real window is larger.`,
@@ -845,14 +857,15 @@ export async function resolveOllamaWindow(host: string, model: string, transport
       tokens = Math.min(reported, parsed);
       if (tokens < reported) source = `capped by OLLAMA_CONTEXT_LENGTH=${parsed}`;
     } else {
-      console.error(
+      sayOnChange(
+        'context-override',
         `align: ignoring OLLAMA_CONTEXT_LENGTH=${JSON.stringify(override)} - it must be a ` +
         `positive number of tokens. Using ${model}'s reported window of ${reported}.`,
       );
     }
   }
 
-  console.error(`align: using a context window of ${tokens} tokens for ${model} (${source}).`);
+  sayOnChange('context-window', `align: using a context window of ${tokens} tokens for ${model} (${source}).`);
   return { tokens, source };
 }
 
