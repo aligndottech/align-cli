@@ -12,7 +12,7 @@ import { insertLinkRow as writeLinkRow } from './local-link-write.js';
 import { linkByReference } from './local-ref-links.js';
 import { linkPartialSupersessions, partialSupersessorsOf } from './local-partial-supersession.js';
 import { discussionStart } from './github-text.js';
-import { connectorItemKey, itemKey, type Keyed, KEYED_PLATFORMS } from './source-key.js';
+import { connectorItemKey, KEYED_PLATFORMS } from './source-key.js';
 import { isProvenanceLine } from './reason-extract.js';
 import { alignConfigDir, ensurePrivateDir, precreatePrivateFile, tightenGraphFiles } from './private-files.js';
 
@@ -298,9 +298,8 @@ export function createLocalDb(dbPath: string) {
       deciderKind?: DeciderKind | null;
       /** L2: true ONLY from connector import code. Gives a one-item-per-URL item its source_key,
        *  so an edited title updates the row. Never inferred from the platform: `align capture
-       *  <PR url>` stamps `github` too, and must not merge with the imported item.
-       *  `by-url`: a docs entry whose url names it alone (fetchers/docs.ts). */
-      keyed?: Keyed;
+       *  <PR url>` stamps `github` too, and must not merge with the imported item. */
+      keyed?: boolean;
       /** L3: the item arrived items-first (GitHub `discussion: 'none'`): its discussion has not
        *  been fetched. Stored in `detail_pending` so the later drain can find it. A pending
        *  arrival never downgrades a row whose discussion is already stored (see the upsert). */
@@ -315,7 +314,7 @@ export function createLocalDb(dbPath: string) {
       // Both branches clear enriched_at: the row's text may have changed, so its links are not
       // known to be current until ingestOne's link pass marks it again (Decision 30).
       const sourceUrl = identifyingSourceUrl(row.sourceUrl);
-      const key = itemKey(row.platform, sourceUrl, row.keyed) ?? null;
+      const key = (row.keyed ? connectorItemKey(row.platform, sourceUrl) : undefined) ?? null;
       api.foldPendingTwin(sourceUrl, row.title, row.platform, row.keyed);
       // One savepoint for the date and its first-commit mark: the upsert takes the write lock, so a
       // concurrent import cannot land a different date between them and leave the mark on the wrong one.
@@ -398,12 +397,12 @@ export function createLocalDb(dbPath: string) {
      * A null `sourceUrl` is always null here: SQLite treats each NULL in a unique index as
      * distinct, so those rows never conflict and every one of them really is new.
      */
-    findIdBySource(sourceUrl: string | null, title: string, platform?: string, keyed?: Keyed): string | null {
+    findIdBySource(sourceUrl: string | null, title: string, platform?: string, keyed?: boolean): string | null {
       const identity = identifyingSourceUrl(sourceUrl);
       if (identity === null) return null;
       // L2: with the platform, a one-item-per-URL item is found by its source_key, so a retitled
       // PR is recognised as the row insertDecision is about to update, not as a new one.
-      const key = platform === undefined ? undefined : itemKey(platform, identity, keyed);
+      const key = platform === undefined || !keyed ? undefined : connectorItemKey(platform, identity);
       if (key !== undefined) {
         const byKey = db.prepare(`SELECT id FROM decisions WHERE source_key = ?`).get(key) as { id: string } | undefined;
         if (byKey) return byKey.id;
@@ -461,25 +460,19 @@ export function createLocalDb(dbPath: string) {
     },
 
     /**
-     * A keyless row of this item is a twin an older binary wrote beside the keyed one. Adopt it
-     * as the keyed row, or fold it with the row that already holds the key (the attested one
-     * survives). For a connector item the twin is the row at this (source_url, title). For a
-     * docs entry keyed by url it is every docs row at the url, whatever its title: an older CLI
-     * added one per edited title. ingestOne calls this BEFORE it looks the item up, so the text
-     * it protects and embeds is the survivor's. No-op for an unkeyed call.
+     * A keyless row at this (source_url, title) is a twin an older binary wrote beside the keyed
+     * one. Adopt it as the keyed row, or fold it with the row that already holds the key (the
+     * attested one survives). ingestOne calls this BEFORE it looks the item up, so the text it
+     * protects and embeds is the survivor's. No-op for an unkeyed call.
      */
-    foldPendingTwin(sourceUrl: string | null, title: string, platform: string, keyed?: Keyed): void {
-      const key = itemKey(platform, sourceUrl, keyed);
+    foldPendingTwin(sourceUrl: string | null, title: string, platform: string, keyed?: boolean): void {
+      const key = keyed ? connectorItemKey(platform, sourceUrl) : undefined;
       if (key === undefined) return;
-      const twins = (keyed === 'by-url'
-        // Newest first, so a graph with no keyed row adopts the latest text.
-        ? db.prepare(`SELECT id FROM decisions WHERE source_url = ? AND platform = 'docs' AND source_key IS NULL ORDER BY rowid DESC`).all(sourceUrl)
-        : db.prepare(`SELECT id FROM decisions WHERE source_url = ? AND title = ? AND source_key IS NULL`).all(sourceUrl, title)) as Array<{ id: string }>;
-      for (const twin of twins) {
-        const holder = db.prepare(`SELECT id FROM decisions WHERE source_key = ?`).get(key) as { id: string } | undefined;
-        if (holder) foldKeylessTwin(db, twin.id, holder.id, key);
-        else db.prepare(`UPDATE decisions SET source_key = ? WHERE id = ?`).run(key, twin.id);
-      }
+      const twin = db.prepare(`SELECT id FROM decisions WHERE source_url = ? AND title = ? AND source_key IS NULL`).get(sourceUrl, title) as { id: string } | undefined;
+      if (!twin) return;
+      const holder = db.prepare(`SELECT id FROM decisions WHERE source_key = ?`).get(key) as { id: string } | undefined;
+      if (holder) foldKeylessTwin(db, twin.id, holder.id, key);
+      else db.prepare(`UPDATE decisions SET source_key = ? WHERE id = ?`).run(key, twin.id);
     },
 
     /** A capture of a URL a connector already imported: audit it, change nothing, return the row. */
