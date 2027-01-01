@@ -3,6 +3,7 @@ import './lib/startup-env.js'; // FIRST: snapshot the shell's env before any mod
 import './lib/startup-xdg.js'; // SECOND: drop a relative XDG_* before anything computes a directory from it
 import './lib/startup-backfill-track.js'; // THIRD: if align_backfill started this process, record how it ends
 import './lib/startup-git-env.js'; // FOURTH: no git call may start the file watcher a repository's config names
+import './lib/startup-terminal.js'; // a terminal 0 columns wide would hang the spinner
 import { stripBom } from './lib/bom.js';
 import fs, { writeSync } from 'node:fs';
 import path from 'node:path';
