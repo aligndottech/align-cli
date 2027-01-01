@@ -1,4 +1,4 @@
-import { askOf, isSetValueMatchOnly, REFUSED } from '../check-word.js';
+import { askOf, clashConflicts, notCheckedLine, ownerRefused, REFUSED } from '../check-word.js';
 import { decisionLinkFor } from '../decision-links.js';
 import type { AlignmentResult } from '../gateway-client.js';
 import type { HookToolInput } from '../hook-payload.js';
@@ -88,22 +88,20 @@ export async function gateEdit(ask: ToolAsk, deps: GateDeps): Promise<GateOutcom
     const verdict = await within(deps.adjudicateMs ?? ADJUDICATE_MS, deps.client.checkAlignment(text, filePath, { depth: 'full' })).catch((): typeof TIMED_OUT => TIMED_OUT);
     if (verdict !== TIMED_OUT && (verdict.status === 'conflicting' || verdict.status === 'question')) {
       const cards: GateDecision[] = (verdict.conflicts ?? []).map((c) => ({ id: c.decision_id, title: c.title, why: c.reason, url: decisionLinkFor(c), via: 'verdict' }));
+      if (ownerRefused(verdict) && cards[0]) cards[0].why = `${REFUSED} ${cards[0].why}`;
       return { kind: 'ask', reason: 'conflict', cards };
     }
     const clash = verdict === TIMED_OUT ? null : askOf(verdict);
     if (verdict !== TIMED_OUT && clash) {
-      const byId = new Map((verdict.relevant_decisions ?? []).map((d) => [d.id, d]));
       // The sentence is about the whole reply, so it is said once, on the first card, and never cut short.
       const why = clash.refused ? `${REFUSED} ${clash.text}` : clash.text;
-      const cards: GateDecision[] = clash.clashes.map((c, i) => {
-        const known = byId.get(c.decision_id);
-        return { id: c.decision_id, title: c.title ?? 'A rule you cannot see', why: i === 0 ? why : undefined, url: known ? decisionLinkFor(known) : undefined, via: 'verdict' };
-      });
+      const cards: GateDecision[] = clashConflicts(verdict, clash)
+        .map((c, i) => ({ id: c.decision_id, title: c.title, why: i === 0 ? why : undefined, url: decisionLinkFor(c), via: 'verdict' }));
       return { kind: 'ask', reason: 'possible-clash', cards };
     }
     // A verdict that never came is not a verdict: keep the cards, and say it was not checked.
-    // A set-value match judged no other rule, so it is no pass either.
-    if (verdict === TIMED_OUT || verdict.status === 'unknown' || isSetValueMatchOnly(verdict)) return { kind: 'allow', cards: retrievalCards, note: 'not-checked' };
+    // An aligned reply that judged nothing, or not every rule, is no pass either.
+    if (verdict === TIMED_OUT || verdict.status === 'unknown' || notCheckedLine(verdict)) return { kind: 'allow', cards: retrievalCards, note: 'not-checked' };
   }
   return unfinished ? { kind: 'allow', cards: retrievalCards, note: 'not-checked' } : { kind: 'allow', cards: retrievalCards };
 }

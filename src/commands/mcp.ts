@@ -16,6 +16,7 @@ import { offerToolCallChecksFor, removeToolCallChecks } from './tool-call-offer.
 import { codexHookTrustNotice, editedHookNotice } from '../lib/user-hooks.js';
 import { commandIntro } from '../lib/brand.js';
 import { type AgentUse, mcpVerdictClass, recordAgentUse } from '../lib/agent-use-telemetry.js';
+import { withCheckWord } from '../lib/check-word.js';
 import { recordStarUseVia } from '../lib/star-use.js';
 import { recordFunnelStage } from '../lib/usage-telemetry.js';
 import { inviteNudgeLine } from '../lib/invite-prompt.js';
@@ -366,7 +367,8 @@ async function dispatchToolRaw(
             createdBefore: asOf.cutoff,
           })
         : await client.checkAlignment(args?.['diff'] as string, args?.['context'] as string | undefined);
-      return asOf ? filterAlignmentAsOf(result, asOf) : result;
+      // The agent reads this reply, not a screen of ours, so it carries the word itself.
+      return withCheckWord(asOf ? await filterAlignmentAsOf(result, asOf) : result);
     }
     case 'align_check_drift':
       // Drift against a decision that did not exist yet is not an as-of answer.

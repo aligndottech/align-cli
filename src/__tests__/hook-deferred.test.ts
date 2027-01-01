@@ -269,3 +269,14 @@ describe('conflictBullet', () => {
     expect(conflictBullet({ decision_id: 'd', title: 'T', reason: 'Conflicts with an existing team decision', severity: 'warning' })).toBe('- [warning] T');
   });
 });
+
+describe('earlierVerdictNote for a refused answer', () => {
+  const refused = verdict({ conflicts: [{ decision_id: 'd-1', title: 'T', reason: 'r', severity: 'warning', basis: 'model', refused: true }] });
+
+  it('says not to do it, and never that it is only advice', () => {
+    const note = earlierVerdictNote('src/db.ts', [refused]) ?? '';
+    expect(note).toContain('[not allowed] T');
+    expect(note).toContain('Do not do it.');
+    expect(note).not.toContain('blocks nothing');
+  });
+});

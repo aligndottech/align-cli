@@ -265,10 +265,9 @@ runs:
           echo "### Align Decision Check"
           echo ""
           case "$STATUS" in
-            aligned)     printf '%s' "$OUT" | tail -n 1 | node "${{ github.action_path }}/headline.mjs" ;;
+            aligned|unknown) printf '%s' "$OUT" | tail -n 1 | node "${{ github.action_path }}/headline.mjs" ;;
             conflicting) echo "**Conflicts with one or more recorded decisions.**" ;;
             question)    echo "A model's verdict raised a question for the decision owner. It does not fail the check." ;;
-            unknown)     echo "Could not complete the check. This is not a pass." ;;
             *)           echo "The check did not run. This is not a pass." ;;
           esac
           echo ""

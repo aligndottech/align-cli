@@ -697,3 +697,14 @@ describe('concurrent writers', () => {
     }
   });
 });
+
+describe('a stored verdict keeps an owner refusal', () => {
+  it('reads refused back, and only when it is true', () => {
+    const cwd = track(freshCwd());
+    const conflict = { decision_id: 'd-1', title: 't', reason: 'r', severity: 'warning' as const };
+    recordVerdict(cwd, ENV, verdict({ conflicts: [{ ...conflict, refused: true }, { ...conflict, decision_id: 'd-2' }] }), T0);
+    const read = blockableVerdictFor(cwd, ENV, HASH, FILE, T0)?.conflicts;
+    expect(read?.[0]?.refused).toBe(true);
+    expect(read?.[1]).not.toHaveProperty('refused');
+  });
+});

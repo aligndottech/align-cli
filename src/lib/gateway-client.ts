@@ -314,6 +314,8 @@ export interface AlignmentResult {
   possible_clash?: Array<{ decision_id: string; title: string | null; owner: string | null; approval?: true }>;
   /** How many confirmed rules were judged. */
   rules_checked?: number;
+  /** False when nothing was judged (only guidance was near): an `aligned` result is then no pass. */
+  adjudicated?: boolean;
   /** A program matched a set value and no model judged: on an `aligned` result, no other rule was checked. */
   deterministic?: boolean;
   /** An owner's answer for this exact action. Only `allow_once` and `not_a_conflict` are a yes. */

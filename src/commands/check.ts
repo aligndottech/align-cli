@@ -45,7 +45,7 @@ import { structureIntentQuery } from '../lib/agent/structure-intent.js';
 import { redactSecrets } from '../lib/share/secret-scan.js';
 import { addedLinesDiff, judgeWithSecretCheck, SECRET_PRECHECK_ID, secretDenyReason, secretHitsInDiff } from '../lib/secret-precheck.js';
 import { decisionLinkFor } from '../lib/decision-links.js';
-import { askOf, clashConflicts, isSetValueMatchOnly, NOT_CHECKED_SET_VALUE, REFUSED } from '../lib/check-word.js';
+import { askOf, clashConflicts, markRefused, notCheckedLine, ownerRefused, REFUSED } from '../lib/check-word.js';
 import { isoDay, isoInstant } from '../lib/decision-render.js';
 import type { ChangeSource } from '../lib/co-change-check.js';
 import type { CoChangeViolation } from '../lib/co-change.js';
@@ -382,8 +382,10 @@ export function registerCheckCommand(program: Command): void {
           for (const note of result.notes ?? []) process.stderr.write(`${note}\n`);
           process.stdout.write(`${JSON.stringify(result)}\n`);
           const ask = askOf(result);
-          if (ask) process.stderr.write(`Ask: ${ask.text}\n${ask.refused ? `${REFUSED}\n` : ''}`);
-          else if (isSetValueMatchOnly(result)) process.stderr.write(`${NOT_CHECKED_SET_VALUE}\n`);
+          const notChecked = notCheckedLine(result);
+          if (ask) process.stderr.write(`Ask: ${ask.text}\n`);
+          else if (notChecked) process.stderr.write(`${notChecked}\n`);
+          if (ownerRefused(result)) process.stderr.write(`${REFUSED}\n`);
           // only a conflict that may refuse fails the check; a model's verdict is a question for the owner (exit 0).
           if (result.status === 'conflicting' && (result.conflicts ?? []).some(mayRefuse)) process.exit(EXIT_CONFLICT);
           // CI is where a silent green costs the most: a check that could not run
@@ -421,12 +423,12 @@ export function registerCheckCommand(program: Command): void {
         };
 
         if (result.status === 'aligned') {
-          const setValueOnly = isSetValueMatchOnly(result);
+          const notChecked = notCheckedLine(result);
           // One model's "no conflict" is not "aligned": say which model, and that it is not proof.
           if (ask) printAsk();
-          else if (setValueOnly) console.log(chalk.yellow(`\n  ${NOT_CHECKED_SET_VALUE}\n`));
+          else if (notChecked) console.log(chalk.yellow(`\n  ${notChecked}\n`));
           else console.log(result.judge ? `\n  ${result.message}\n` : chalk.green('\n  Aligned with decision graph.\n'));
-          const mark = ask || setValueOnly ? chalk.yellow('?') : result.judge ? chalk.dim('-') : chalk.green('+');
+          const mark = ask || notChecked ? chalk.yellow('?') : result.judge ? chalk.dim('-') : chalk.green('+');
           // The rules that ask come first, so the three shown include them.
           const asking = new Set(ask?.clashes.map((c) => c.decision_id));
           const listed = [...result.relevant_decisions].sort((a, b) => Number(asking.has(b.id)) - Number(asking.has(a.id)));
@@ -445,9 +447,13 @@ export function registerCheckCommand(program: Command): void {
           // a model's verdict is a question for the decision's owner, never a refusal. Said as such, in yellow, and
           // never as CRITICAL: only a program-found conflict against a ratified rule may fail this check.
           const refusing = conflicts.some(mayRefuse);
+          // An owner who was asked and did not say yes: it is then not "just advice".
+          const refusedByOwner = ownerRefused(result);
+          const advice = refusedByOwner ? '' : ". A model's verdict is advice, not a refusal";
           console.log(refusing
             ? chalk.red(`\n  ${conflicts.length} conflict${conflicts.length > 1 ? 's' : ''} with your decision graph:\n`)
-            : chalk.yellow(`\n  ${conflicts.length} question${conflicts.length > 1 ? 's' : ''} for the owner of your decision graph. A model's verdict is advice, not a refusal:\n`));
+            : chalk.yellow(`\n  ${conflicts.length} question${conflicts.length > 1 ? 's' : ''} for the owner of your decision graph${advice}:\n`));
+          if (refusedByOwner) console.log(chalk.yellow(`  ${REFUSED}\n`));
           for (const c of conflicts) {
             const badge = !mayRefuse(c)
               ? chalk.bgYellow.black(' QUESTION ')
@@ -1203,11 +1209,11 @@ async function requestVerdict(
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), budgetMs); }),
     ]);
     if (result === null) return { kind: 'timeout' };
-    if ((result.status === 'conflicting' || result.status === 'question') && result.conflicts?.length) return { kind: 'conflicting', conflicts: result.conflicts };
+    if ((result.status === 'conflicting' || result.status === 'question') && result.conflicts?.length) return { kind: 'conflicting', conflicts: markRefused(result, result.conflicts) };
     const ask = askOf(result);
     if (ask) return { kind: 'ask', conflicts: clashConflicts(result, ask), refused: ask.refused, unchecked: result.status === 'unknown' };
-    // A set-value match judged no other rule, so it is not a "no conflict".
-    if (result.status === 'aligned' && !isSetValueMatchOnly(result)) return { kind: 'aligned', checked: result.relevant_decisions?.length ?? 0 };
+    // A reply that judged nothing, or not every rule, is not a "no conflict".
+    if (result.status === 'aligned' && !notCheckedLine(result)) return { kind: 'aligned', checked: result.relevant_decisions?.length ?? 0 };
     return { kind: 'no_verdict' };
   } catch {
     return { kind: 'no_verdict' };
@@ -1367,11 +1373,11 @@ async function runDeferredAdjudication(payloadFile: string, env: EnvName): Promi
     // provider gets a flag that is silently inert.
     // Only an answer that judged something is a verdict. `no-context` and `retrieved` mean the full-depth retrieval found
     // nothing to judge or stopped before judging: recording them as adjudicated would later be shown as "found no conflict".
-    // A reply that asks is stored as its questions. A set-value match judged no other rule, so it is not judged.
+    // A reply that asks is stored as its questions. An aligned reply that judged nothing is not judged.
     const ask = askOf(result);
     const found = result.status === 'conflicting' || result.status === 'question' ? (result.conflicts ?? []) : [];
-    const conflicts = found.length || !ask ? found : clashConflicts(result, ask);
-    const adjudicated = !!ask || result.status === 'conflicting' || result.status === 'question' || (result.status === 'aligned' && !isSetValueMatchOnly(result));
+    const conflicts = found.length || !ask ? markRefused(result, found) : clashConflicts(result, ask);
+    const adjudicated = !!ask || result.status === 'conflicting' || result.status === 'question' || (result.status === 'aligned' && !notCheckedLine(result));
     recordVerdict(payload.cwd, scope, {
       ts: Date.now(),
       filePath: payload.identity.filePath,
@@ -1694,12 +1700,13 @@ export function buildRelatedOutput(
     verdict.kind === 'conflicting'
       ? [conflictContext(verdict.conflicts, closing)]
       : verdict.kind === 'ask'
-        ? [
-            verdict.refused ? 'Align decision graph: do not make this change.' : 'Align decision graph: ask the user before this change.',
-            ...verdict.conflicts.map(conflictBullet),
-            // A refused one says so in each bullet, and gets no "ask and go on" line.
-            ...(verdict.refused ? [] : [`Ask the user before ${opts.pre ? 'writing this change' : 'continuing'}.`]),
-          ]
+        ? verdict.refused
+          ? [conflictContext(verdict.conflicts, closing)]
+          : [
+              'Align decision graph: ask the user before this change.',
+              ...verdict.conflicts.map(conflictBullet),
+              `Ask the user before ${opts.pre ? 'writing this change' : 'continuing'}.`,
+            ]
       : verdict.kind === 'aligned'
         ? [`Align decision graph: checked this change against ${verdict.checked || 'the'} related decision${verdict.checked === 1 ? '' : 's'} and found no conflict.`]
         : [];
@@ -1805,8 +1812,10 @@ function identityHashOf(id: ChangeIdentity): string {
 }
 
 // Render conflicts as a concise, actionable nudge for the agent's context.
-function conflictContext(conflicts: AdvisoryConflict[], closing: string): string {
+function conflictContext(conflicts: Array<AdvisoryConflict & { refused?: boolean }>, closing: string): string {
   const lines = conflicts.map(conflictBullet);
+  // A refused answer gets no closing line that offers a way on, live or replayed from the store.
+  if (conflicts.some((c) => c.refused)) return ['Align decision graph: do not make this change.', ...lines, REFUSED].join('\n');
   const asked = conflicts.length > 0 && conflicts.every((c) => !mayRefuse(c));
   return [
     asked

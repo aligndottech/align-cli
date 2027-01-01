@@ -255,3 +255,18 @@ describe('gateEdit: an aligned verdict that is not a clean pass', () => {
     expect(await run({ status: 'aligned', deterministic: true, relevant_decisions: [NEARBY] })).toMatchObject({ kind: 'allow', note: 'not-checked' });
   });
 });
+
+describe('gateEdit: refused and guidance-only verdicts', () => {
+  const verdictOf = (full: unknown): GateClient => ({
+    checkAlignment: async (_t, _c, o) => (o.depth === 'related' ? { status: 'retrieved', relevant_decisions: [NEARBY] } : full) as never,
+  });
+  const run = (full: unknown) => gateEdit(editAsk(), deps(verdictOf(full), { canAdjudicate: () => true }));
+
+  it('marks an aligned reply where nothing was judged as not checked', async () => {
+    expect(await run({ status: 'aligned', adjudicated: false, relevant_decisions: [NEARBY] })).toMatchObject({ kind: 'allow', note: 'not-checked' });
+  });
+  it('tells the person a refused question must not be done', async () => {
+    const out = await run({ status: 'question', ownerVerdict: { verdict: 'still_holds' }, conflicts: [{ decision_id: 'd', title: 't', reason: 'opposes it' }] });
+    expect(out.cards[0]?.why).toBe("The owner's answer does not allow this. Do not do this. opposes it");
+  });
+});

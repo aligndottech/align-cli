@@ -42,9 +42,13 @@ vi.mock('../lib/advisory-dedup.js', () => ({
 }));
 
 const mockRecordVerdict = vi.fn();
+const mockBlockable = vi.fn((): unknown => null);
+const mockUnseen = vi.fn((): unknown[] => []);
 vi.mock('../lib/advisory-verdict.js', async (importOriginal) => ({
   ...(await importOriginal<typeof AdvisoryVerdictModule>()),
-  blockableVerdictFor: () => null,
+  blockableVerdictFor: () => mockBlockable(),
+  unseenVerdictsFor: () => mockUnseen(),
+  markVerdictsPickedUp: vi.fn(),
   adjudicationExistsFor: () => false,
   reserveAdjudication: () => 'slot-1',
   recordVerdict: (...a: unknown[]) => mockRecordVerdict(...a),
@@ -131,6 +135,8 @@ const storedVerdict = (): StoredVerdict => mockRecordVerdict.mock.calls[0]![2] a
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockBlockable.mockReturnValue(null);
+  mockUnseen.mockReturnValue([]);
   mockReadHookPayload.mockResolvedValue(PRE_PAYLOAD);
 });
 
@@ -281,5 +287,112 @@ describe('the background check (--adjudicate-deferred)', () => {
     mockCheckAlignment.mockResolvedValue(SET_VALUE_REPLY);
     await runCheck(['--adjudicate-deferred', '/tmp/x.json']);
     expect(storedVerdict()).toMatchObject({ adjudicated: false, conflicts: [] });
+  });
+});
+
+const GUIDANCE_MESSAGE = '2 related guidance decision(s) returned as context. Guidance is never judged, so nothing was checked against it.';
+const GUIDANCE_REPLY = { status: 'aligned', adjudicated: false, confidence: 0, relevant_decisions: [OTHER], message: GUIDANCE_MESSAGE };
+
+describe('an aligned reply where nothing was judged (adjudicated: false)', () => {
+  beforeEach(() => mockCheckAlignment.mockResolvedValue(GUIDANCE_REPLY));
+
+  it('says Not checked, never the green header', async () => {
+    const { console: out, exitCode } = await runCheck([]);
+    expect(out).toContain(`Not checked: ${GUIDANCE_MESSAGE}`);
+    expect(out).not.toContain('Aligned with decision graph');
+    expect(exitCode).toBeUndefined();
+  });
+
+  it('--ci says it on stderr and keeps exit 0', async () => {
+    const { stderr, exitCode } = await runCheck(['--ci']);
+    expect(stderr).toContain(`Not checked: ${GUIDANCE_MESSAGE}`);
+    expect(exitCode).toBe(0);
+  });
+
+  it('the hook calls it UNVERIFIED, not "found no conflict"', async () => {
+    gateway(GUIDANCE_REPLY);
+    const { stdout } = await runCheck(['--advisory']);
+    expect(stdout).toContain('UNVERIFIED');
+    expect(stdout).not.toContain('found no conflict');
+  });
+
+  it('the background check records it as not judged', async () => {
+    mockReadFileSync.mockReturnValue(JSON.stringify({
+      identity: { toolName: 'Write', filePath: 'src/price.ts', oldString: '', text: 'const discount = 25;' },
+      context: 'src/price.ts', cwd: '/repo', contentHash: PRE_HASH,
+    }));
+    await runCheck(['--adjudicate-deferred', '/tmp/x.json']);
+    expect(storedVerdict()).toMatchObject({ adjudicated: false, conflicts: [] });
+  });
+});
+
+/** What the background check really stores for a reply, so a replay is tested against that and not a hand-built row. */
+async function storedBy(reply: unknown): Promise<StoredVerdict> {
+  mockReadFileSync.mockReturnValue(JSON.stringify({
+    identity: { toolName: 'Write', filePath: 'src/price.ts', oldString: '', text: 'const discount = 25;' },
+    context: 'src/price.ts', cwd: '/repo', contentHash: PRE_HASH,
+  }));
+  mockCheckAlignment.mockResolvedValue(reply);
+  await runCheck(['--adjudicate-deferred', '/tmp/x.json']);
+  const stored = storedVerdict();
+  mockRecordVerdict.mockClear();
+  gateway(ASK_REPLY);
+  return stored;
+}
+
+const GO_ON = /not a refusal|confirm with the user|blocks nothing|Ask the user before/;
+const REFUSED_QUESTION = {
+  status: 'question', confidence: 0.8, relevant_decisions: [RULE], ownerVerdict: { verdict: 'still_holds' }, message: 'm',
+  conflicts: [{ decision_id: 'r-1', title: RULE.title, reason: 'opposes it', severity: 'warning', basis: 'model' }],
+};
+
+describe('a refused answer, replayed from the store', () => {
+  it.each([['an ask', refusedReply], ['a question', REFUSED_QUESTION]])('%s on a retry says not to do it, and does not deny', async (_n, reply) => {
+    mockBlockable.mockReturnValue(await storedBy(reply));
+    const { stdout } = await runCheck(['--advisory', '--block-on-critical']);
+    const said = JSON.parse(stdout).hookSpecificOutput;
+    expect(said.additionalContext).toContain('do not make this change');
+    expect(said.additionalContext).toContain('Do not do this.');
+    expect(said.additionalContext).not.toMatch(GO_ON);
+    expect(said.permissionDecision).toBeUndefined();
+  });
+
+  it('a retry of an ask nobody refused is still answered as before', async () => {
+    mockBlockable.mockReturnValue(await storedBy(ASK_REPLY));
+    const { stdout } = await runCheck(['--advisory', '--block-on-critical']);
+    expect(stdout).toContain('confirm with the user before writing this change');
+    expect(stdout).not.toContain('do not make this change');
+  });
+
+  it('picked up on the next edit, it says not to do it', async () => {
+    mockUnseen.mockReturnValue([await storedBy(refusedReply)]);
+    // The suite's config turns the pickup off; this case is about the pickup.
+    vi.stubEnv('ALIGN_HOOK_DEFERRED', 'on');
+    const { stdout } = await runCheck(['--advisory']);
+    const context = JSON.parse(stdout).hookSpecificOutput.additionalContext as string;
+    expect(context).toContain('Do not do it.');
+    expect(context).not.toContain('blocks nothing');
+    vi.unstubAllEnvs();
+  });
+});
+
+describe('a refused question, shown directly', () => {
+  beforeEach(() => mockCheckAlignment.mockResolvedValue(REFUSED_QUESTION));
+
+  it('align check says not to do it and does not call it advice', async () => {
+    const { console: out } = await runCheck([]);
+    expect(out).toContain(REFUSED_LINE);
+    expect(out).not.toContain('not a refusal');
+  });
+
+  it('--ci says not to do it on stderr', async () => {
+    expect((await runCheck(['--ci'])).stderr).toContain(REFUSED_LINE);
+  });
+
+  it('the hook says not to make the change', async () => {
+    gateway(REFUSED_QUESTION);
+    const { stdout } = await runCheck(['--advisory']);
+    expect(stdout).toContain('do not make this change');
+    expect(stdout).not.toMatch(GO_ON);
   });
 });
