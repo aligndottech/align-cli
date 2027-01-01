@@ -5,7 +5,7 @@ import type { Command } from 'commander';
 import { alignDistribution } from '../lib/distribution.js';
 import { createConfigStore, type EnvName, hasCredential } from '../lib/config.js';
 import { resolveEnv } from '../lib/resolve-env.js';
-import { notSetUpMessage } from '../lib/not-set-up.js';
+import { isUntouchedMachine, notSetUpMessage } from '../lib/not-set-up.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { resolveTrustedAlignBin } from '../lib/trusted-align-bin.js';
 import { askViaMcp, LOCAL_ASK_TIMEOUT_MS } from '../lib/doctor-mcp.js';
@@ -54,7 +54,8 @@ export function registerDoctorCommand(program: Command): void {
 
       const deps: DoctorDeps = {
         nodeVersion: process.versions.node,
-        notSetUp: !opts.env && notSetUpMessage(env) !== null,
+        notSetUp: notSetUpMessage(env) !== null && isUntouchedMachine(opts.env, config),
+        teamDestinations: config.listTeamDestinationNames(),
         envName,
         mode: env.mode,
         gatewayUrl: env.gatewayUrl,

@@ -102,11 +102,11 @@ function evidenceOf(d: SearchHit): EvidenceDecision {
 }
 
 /** The indented link under a source line - where it was DECIDED, clickable. */
-function sourceLink(d: SearchHit): string | null {
+function sourceLink(d: SearchHit, showRepo = false): string | null {
   // A cloud result can carry a synthetic align://claimed/... identity
   // rather than a real place - navigableSourceUrl drops it so nothing renders a dead link.
   const url = navigableSourceUrl(d.source_url);
-  return url ? chalk.dim(`      ${sourceLabel(url)}`) : null;
+  return url ? chalk.dim(`      ${sourceLabel(url, { showRepo })}`) : null;
 }
 
 /**
@@ -408,7 +408,7 @@ export function registerAskCommand(program: Command): void {
             }
             for (const d of shown) {
               console.log(sourceLine(d));
-              const link = sourceLink(d);
+              const link = sourceLink(d, opts.all);
               if (link) console.log(link);
             }
             printGapHints(shown, isConnected, false);
@@ -552,7 +552,7 @@ export function registerAskCommand(program: Command): void {
           // navigableSourceUrl drops a synthetic align://claimed/... identity
           // - it is not a place anyone can open, so nothing should print it as one.
           const sourceUrl = navigableSourceUrl(d.source_url);
-          if (sourceUrl) console.log(chalk.dim(`  ${sourceLabel(sourceUrl)}`));
+          if (sourceUrl) console.log(chalk.dim(`  ${sourceLabel(sourceUrl, { showRepo: opts.all })}`));
           // Who to talk to.
           if (d.author?.name) console.log(chalk.cyan(`  talk to: ${d.author.name}`));
           console.log('');

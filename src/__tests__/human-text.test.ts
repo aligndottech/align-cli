@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countOf, keepEnd, noticeLine, sourceLabel } from '../lib/human-text.js';
+import { countOf, keepEnd, noticeLine, previewSource, sourceLabel } from '../lib/human-text.js';
 
 describe('countOf: a count and its noun agree', () => {
   it.each([[0, '0 decisions'], [1, '1 decision'], [2, '2 decisions']] as const)('%i', (n, out) => {
@@ -52,5 +52,28 @@ describe('noticeLine: a note printed while a spinner is running', () => {
   });
   it('writes a plain line to a pipe or a log', () => {
     expect(noticeLine('Downloading...', false)).toBe('Downloading...\n');
+  });
+});
+
+describe('sources from two repos with no remote stay apart', () => {
+  it('names the repo when asked to', () => {
+    expect(sourceLabel('git://blob/local-0a1b2c/main/docs/adr/0001-db.md', { showRepo: true }))
+      .toBe('docs/adr/0001-db.md (local repo 0a1b2c)');
+  });
+  it('adds nothing to a web link', () => {
+    const url = 'https://github.com/acme/api/pull/3';
+    expect(sourceLabel(url, { showRepo: true })).toBe(url);
+  });
+});
+
+describe('previewSource: the import table column', () => {
+  it('keeps the Linear issue key and drops the title slug', () => {
+    expect(previewSource('https://linear.app/acme/issue/ENG-123/use-postgres-for-the-job-queue-instead-of-redis', 46))
+      .toBe('linear.app/acme/issue/ENG-123');
+  });
+  it('keeps the end of any other long link', () => {
+    const shown = previewSource('https://github.com/acme/a-very-long-repository-name-for-the-table/pull/123', 46);
+    expect(shown).toHaveLength(46);
+    expect(shown.endsWith('/pull/123')).toBe(true);
   });
 });

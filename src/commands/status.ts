@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
-import { notSetUpMessage } from '../lib/not-set-up.js';
+import { isUntouchedMachine, notSetUpMessage } from '../lib/not-set-up.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { destinationLines } from '../lib/destination-summary.js';
@@ -24,7 +24,20 @@ export function registerStatusCommand(program: Command): void {
       // Nothing set up: say so. A readout of zeros would read as "Align found nothing".
       const notSetUp = notSetUpMessage(env);
       if (notSetUp) {
-        console.error(chalk.red(notSetUp));
+        if (isUntouchedMachine(opts.env, config)) {
+          console.error(chalk.red(notSetUp));
+          process.exitCode = 1;
+          return;
+        }
+        const login = `Not logged in to ${envName}. Run \`align login --env ${envName}\``;
+        const team = config.listTeamDestinationNames()[0];
+        // Someone who only joined a team asked a plain question: show what they can read.
+        if (!opts.env && team) {
+          console.log(`\n${login}, or read your team graph with \`align status --env ${team}\`.\n`);
+          console.log(`Team destinations:\n${destinationLines(config).join('\n')}\n`);
+          return;
+        }
+        console.error(chalk.red(`${login}.`));
         process.exitCode = 1;
         return;
       }

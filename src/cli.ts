@@ -1,4 +1,4 @@
-import { unknownCommandMessage } from './lib/unknown-command.js';
+import { suggestableNames, unknownCommandMessage } from './lib/unknown-command.js';
 import { Command, Help, Option } from 'commander';
 import pkg from '../package.json' with { type: 'json' };
 import { COMMAND_REGISTRY, ROOT_SUMMARY, visibleEntries } from './commands/registry.js';
@@ -194,7 +194,7 @@ export function buildProgram(options: BuildProgramOptions = {}): Command {
     .action((opts: Record<string, unknown>, cmd: Command) => {
     if (cmd.args.length > 0) {
       const names = COMMAND_REGISTRY.filter((e) => internal || !e.internal).flatMap((e) => e.names);
-      console.error(unknownCommandMessage(String(cmd.args[0]), names));
+      console.error(unknownCommandMessage(String(cmd.args[0]), suggestableNames(program, names)));
       process.exit(1);
     }
     return runDefaultAction(opts);

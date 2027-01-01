@@ -1,4 +1,4 @@
-import { countOf, keepEnd, sourceLabel } from './human-text.js';
+import { countOf, previewSource } from './human-text.js';
 import chalk from 'chalk';
 import ora from 'ora';
 import * as p from '@clack/prompts';
@@ -142,7 +142,7 @@ export async function runPersonalImport(
         { header: 'TITLE', width: 50 },
       ],
       preview.map(i => [
-        keepEnd(sourceLabel(i.source_url).replace(/^https?:\/\//, ''), 46),
+        previewSource(i.source_url, 46),
         (i.title ?? i.raw_text.split('\n')[0]).slice(0, 48),
       ]),
     );

@@ -31,6 +31,8 @@ export interface DoctorDeps {
   nodeVersion: string;
   /** No graph and no account on this machine, and no --env asked for one: there is nothing further to probe. */
   notSetUp?: boolean;
+  /** Team graphs joined with `align join`, named when the env checked has no token. */
+  teamDestinations?: string[];
   envName: string;
   mode: EnvironmentConfig['mode'];
   gatewayUrl: string;
@@ -186,7 +188,7 @@ export async function runDoctor(d: DoctorDeps): Promise<DoctorCheck[]> {
       label: 'Token accepted',
       status: 'fail',
       detail: `no token saved for ${d.envName}`,
-      next: `Run: ${loginCommand(d.envName)}`,
+      next: `Run: ${loginCommand(d.envName)}${d.teamDestinations?.length ? `  (to check your team graph instead: align doctor --env ${d.teamDestinations[0]})` : ''}`,
     });
   } else {
     checks.push(

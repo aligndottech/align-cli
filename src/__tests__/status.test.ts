@@ -4,6 +4,12 @@ import { Command } from 'commander';
 import { registerStatusCommand } from '../commands/status.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { resolveEnv } from '../lib/resolve-env.js';
+import { isAlignSetUp } from '../lib/setup-state.js';
+
+const teamConfig = vi.hoisted(() => ({
+  listTeamDestinationNames: () => [] as string[],
+  getShareDestination: () => null,
+}));
 
 const client = {
   getStats: vi.fn().mockResolvedValue({ snapshots: 142 }),
@@ -32,9 +38,11 @@ const { getEnvironmentMock, localDb, createLocalDbMock, getConnectorFieldsMock }
 
 vi.mock('../lib/config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof ConfigModule>()),
-  createConfigStore: vi.fn(() => ({ getEnvironment: getEnvironmentMock, getConnectorFields: getConnectorFieldsMock, isConnected: (e: string, id: string) => getConnectorFieldsMock(e, id) !== null, listTeamDestinationNames: () => [], getShareDestination: () => null, getDetector: () => undefined })),
+  createConfigStore: vi.fn(() => ({ getEnvironment: getEnvironmentMock, getConnectorFields: getConnectorFieldsMock, isConnected: (e: string, id: string) => getConnectorFieldsMock(e, id) !== null, listTeamDestinationNames: () => [], getShareDestination: () => null, getDetector: () => undefined, ...teamConfig })),
 }));
 vi.mock('../lib/resolve-env.js', () => ({ resolveEnv: vi.fn((e: string) => e ?? 'prod') }));
+// The real one reads this machine's ~/.align, which a test must not depend on.
+vi.mock('../lib/setup-state.js', () => ({ isAlignSetUp: vi.fn(() => false) }));
 vi.mock('../lib/gateway-client.js', () => ({ createGatewayClient: vi.fn(() => client) }));
 vi.mock('../lib/local-db.js', () => ({ createLocalDb: createLocalDbMock }));
 vi.mock('../lib/local-mode.js', () => ({ getLocalDbPath: vi.fn(() => '/tmp/fallback.db') }));
@@ -159,5 +167,49 @@ describe('align status names its own gaps', () => {
     await program.parseAsync(['node', 'align', 'status']);
 
     expect(plain()).not.toMatch(/I can't read/);
+  });
+});
+
+describe('align status with no login for the env it resolved, on a machine that is set up', () => {
+  const run = async (args: string[] = []) => {
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...a) => { errors.push(a.join(' ')); });
+    process.exitCode = 0;
+    const program = new Command();
+    registerStatusCommand(program);
+    await program.parseAsync(['node', 'align', 'status', ...args]);
+    const code = process.exitCode;
+    process.exitCode = 0;
+    return { errors: errors.join('\n'), out: plain(), code };
+  };
+  beforeEach(() => {
+    getEnvironmentMock.mockReturnValue({ gatewayUrl: 'https://api.align.tech', mode: 'auth' });
+    vi.mocked(isAlignSetUp).mockReturnValue(false);
+    teamConfig.listTeamDestinationNames = () => [];
+  });
+
+  it('a machine that only joined a team keeps its destination list and is told how to read it', async () => {
+    teamConfig.listTeamDestinationNames = () => ['acme'];
+    getEnvironmentMock.mockImplementation((name: string) => (name === 'acme'
+      ? { gatewayUrl: 'https://gw.acme.test', appUrl: 'https://app.acme.test', mode: 'auth', authToken: 't' }
+      : { gatewayUrl: 'https://api.align.tech', mode: 'auth' }));
+    const r = await run();
+    expect(r.out).toContain('align status --env acme');
+    expect(r.out).toContain('Team destinations:');
+    expect(r.out + r.errors).not.toContain('not set up');
+    expect(r.code).toBe(0);
+    expect(client.getStats).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['--env was typed', ['--env', 'prod'], false],
+    ['the machine has another env set up', [], true],
+  ] as const)('says not logged in, not "not set up", when %s', async (_name, args, setUp) => {
+    vi.mocked(isAlignSetUp).mockReturnValue(setUp);
+    const r = await run([...args]);
+    expect(r.errors).toContain('Not logged in to prod. Run `align login --env prod`.');
+    expect(r.errors).not.toContain('not set up');
+    expect(r.code).toBe(1);
+    expect(client.getStats).not.toHaveBeenCalled();
   });
 });

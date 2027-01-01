@@ -292,3 +292,15 @@ describe('a machine Align was never set up on', () => {
     expect(probeGateway).not.toHaveBeenCalled();
   });
 });
+
+describe('no token for the env, and a team was joined', () => {
+  it('also names the command that checks the team', async () => {
+    const c = byId(await runDoctor(deps({ hasToken: false, teamDestinations: ['acme'] })), 'whoami');
+    expect(c.next).toContain('align login --env prod');
+    expect(c.next).toContain('align doctor --env acme');
+  });
+  it('says nothing about teams when none was joined', async () => {
+    const c = byId(await runDoctor(deps({ hasToken: false, teamDestinations: [] })), 'whoami');
+    expect(c.next).toBe('Run: align login --env prod');
+  });
+});
