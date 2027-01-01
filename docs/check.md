@@ -216,6 +216,9 @@ model must quote the changed line that breaks it. A decision the model does not 
 answer it gives without a quoted changed line, a prompt too long for the model's window and a diff
 with no added or removed line (only a binary file or a rename) are all exit `2`, never a pass.
 
+[Co-change rules](#co-change-rules) (`align rule`) do not run in this mode. They are kept in a local graph,
+and this mode reads only the file.
+
 | Exit | Meaning |
 |---|---|
 | `0` | Checked against the file, no conflict. Also when `--base` finds no changes at all, and when the diff goes against a decision: that is a model's verdict, so the JSON on stdout has status `question`, names the decision and gives the reason, and the check still passes. |
