@@ -38,7 +38,7 @@ export const MCP_INSTRUCTIONS_SHARED = `Align is this team's decision graph - wh
 - Ask: never a refusal unless do says so. Ask the person in this session first; carry on unless it cannot be undone.
 - Not checked: NOT a pass, say why.
 - Clear: carry on.
-- Follow result and do when given. Else by status: conflicting is Stop; question, or aligned with a possible_clash, is Ask; unknown, no-context, retrieved, truncated or adjudicated false is Not checked; else aligned is Clear.
+- Follow result and do when given. Else by status: conflicting is always Stop; question, or aligned with a possible_clash, is Ask; unknown, no-context, retrieved, truncated or adjudicated false is Not checked; else aligned is Clear.
 - To answer "why did we decide X" or to understand a convention, call {search}.
 - Also for behaviour questions that name no decision: "what happens when X fails", "does it fail open".
 - Cite a decision by its cite value when present; link via decision_url if present, else source_url if present, else say no link - never present one as the other.

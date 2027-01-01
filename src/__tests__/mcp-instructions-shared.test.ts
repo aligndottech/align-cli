@@ -139,7 +139,7 @@ describe('how the local server names the four answers', () => {
   const byStatus = (text: string) =>
     (text.split('\n').find((l) => l.startsWith('- Follow result and do')) ?? '').replace(/^.*?by status: |\.$/g, '').split('; ');
   const answersFor = (text: string, status: string) =>
-    byStatus(text).filter((clause) => clause.includes(status)).map((clause) => clause.slice(clause.lastIndexOf(' is ') + 4));
+    byStatus(text).filter((clause) => clause.includes(status)).map((clause) => clause.slice(clause.lastIndexOf(' is ') + 4).replace(/^always /, ''));
 
   it.each([
     ['conflicting', ['Stop']],
@@ -160,6 +160,13 @@ describe('how the local server names the four answers', () => {
     for (const text of served) {
       expect(text).toContain('\n- Follow result and do when given. Else by status: ');
       expect(text).toContain('- Ask: never a refusal unless do says so.');
+    }
+  });
+
+  // A reply can carry two of these at once, say conflicting and truncated. Only this clause says which one wins.
+  it('makes conflicting Stop whatever else the reply says', () => {
+    for (const text of served) {
+      expect(byStatus(text)).toContain('conflicting is always Stop');
     }
   });
 
