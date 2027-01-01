@@ -48,12 +48,15 @@ let dbPath: string;
 let client: ReturnType<typeof createLocalGatewayClient> | undefined;
 
 beforeEach(() => {
+  // A developer's running Ollama must not become this suite's judge: loading its model outlasts the test timeout.
+  vi.stubEnv('OLLAMA_HOST', 'http://127.0.0.1:1');
   client = undefined;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ali798-client-'));
   dbPath = path.join(dir, 'graph.db');
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   client?.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
