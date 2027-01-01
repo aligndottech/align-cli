@@ -71,8 +71,8 @@ of it. Add a local-scope entry, which Claude Code ranks first. Run this in the p
 claude mcp add --scope local align -- cmd /c align mcp
 ```
 
-For pi, run `align mcp --setup` as well. The per-machine entry it writes is wrapped. `align` prints
-the Claude Code command on Windows when it writes the project file.
+For pi, run `align mcp --setup` as well. The per-machine entry it writes is wrapped. On Windows,
+`align` prints the Claude Code command whenever this folder's `.mcp.json` would stop Claude Code.
 
 **Claude Desktop** - `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS),
 `~/.config/Claude/claude_desktop_config.json` (Linux) or

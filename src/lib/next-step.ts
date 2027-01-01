@@ -1,3 +1,4 @@
+import { claudeWindowsStep } from './claude-windows.js';
 import type { EnvName } from './config.js';
 import { isCutTitle, isHousekeepingTitle } from './commit-shape.js';
 import { envFlag } from './destination-name.js';
@@ -66,29 +67,14 @@ export function agentConnectedLine(agents: string[]): string | undefined {
   return `Your agent is connected: ${agents.join(', ')}.`;
 }
 
-/** Windows only: Claude Code's own command for a local-scope entry, the one scope ranked above .mcp.json. */
-export function claudeLocalScopeCommand(envName: EnvName): string {
-  return `claude mcp add --scope local align -- cmd /c align mcp${envName === 'prod' ? '' : ` --env ${envName}`}`;
-}
-
 /**
- * What setup says about who can reach the graph. On Windows the project .mcp.json is not a
- * connection: it is committed, so it starts a bare `align`, which Windows cannot spawn, and Claude
- * Code ranks it above the user's own entry (local, then project, then user). Only a local-scope
- * entry outranks it, so name that command instead of claiming Claude Code is connected.
+ * What setup says about who can reach the graph. A Claude Code that cannot start this folder's .mcp.json on Windows
+ * (claude-windows.ts) is not called connected, whoever put it in the list: it gets the command that connects it.
  */
-export function agentConnectionLines(o: { agents: string[]; projectAgents: string[]; envName: EnvName; platform?: string }): string[] {
-  const blocked = (o.platform ?? process.platform) === 'win32' && o.projectAgents.includes('Claude Code');
+export function agentConnectionLines(o: { agents: string[]; claudeBlocked: boolean; envName: EnvName }): string[] {
+  const blocked = o.claudeBlocked && o.agents.includes('Claude Code');
   const connected = agentConnectedLine(blocked ? o.agents.filter((a) => a !== 'Claude Code') : o.agents);
-  const lines = connected ? [connected] : [];
-  if (blocked) {
-    lines.push(
-      "Claude Code needs one more step on Windows. This project's .mcp.json starts a bare `align`, which Windows " +
-      'cannot start, and Claude Code uses that file ahead of your user config. Unless you have done it already, ' +
-      `run this once in this folder: ${claudeLocalScopeCommand(o.envName)}`,
-    );
-  }
-  return lines;
+  return [...(connected ? [connected] : []), ...(blocked ? [claudeWindowsStep(o.envName)] : [])];
 }
 
 /**
@@ -277,6 +263,8 @@ export interface SecondRunCard {
   envName: EnvName;
   /** Absent when the readout could not be read: the line is left out, never zeros. */
   value: CardValue | undefined;
+  /** Set when Claude Code cannot start this folder's server on Windows: the command that fixes it. */
+  claudeStep?: string;
 }
 
 /** Labels are padded to one column so the card reads as a table. */
@@ -304,7 +292,7 @@ function valueLine(v: CardValue): string {
 export function renderSecondRunCard(card: SecondRunCard): string {
   const lines = [
     `  ${card.graphLine}`,
-    `  ${cardLabel('Agents')}${card.agents.length ? card.agents.join(', ') : 'none detected'}`,
+    `  ${cardLabel('Agents')}${card.agents.length ? card.agents.map((a) => (card.claudeStep && a === 'Claude Code' ? `${a} (not connected yet)` : a)).join(', ') : 'none detected'}`,
   ];
   if (card.value) lines.push(`  ${valueLine(card.value)}`);
   lines.push('');
@@ -312,8 +300,10 @@ export function renderSecondRunCard(card: SecondRunCard): string {
     // The one verb, and it is the picker - git needs no token and is the first row.
     lines.push('  Your graph is empty. Fill it:');
     lines.push('    align connect');
-  } else {
+  } else if (!card.claudeStep || leadAgent(card.agents, card.chosen) !== 'Claude Code') {
     lines.push(`  ${agentAskLine({ agents: card.agents, chosen: card.chosen, firstTitle: card.firstTitle, inRepo: false, envName: card.envName })}`);
   }
+  // With Claude Code as the agent to open, this is the one next action: asking it comes after.
+  if (card.claudeStep) lines.push(`  ${card.claudeStep}`);
   return lines.join('\n');
 }

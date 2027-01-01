@@ -6,6 +6,7 @@ import type { createConfigStore, EnvName } from '../config.js';
 import { validateDestinationName } from '../destination-name.js';
 import { assertTransport, describeHost, isAlignHost, TransportError } from '../destination-trust.js';
 import { resolveAppUrl } from '../env-resolver.js';
+import { claudeBlockedByProjectFile, claudeWindowsStep } from '../claude-windows.js';
 import { detectEditors, type EditorTarget, jsonTopKey, removeMcpConfig, writeMcpConfig } from '../mcp-setup.js';
 import { visible } from '../share/visible.js';
 import { removeUserHooks } from '../user-hooks.js';
@@ -268,7 +269,11 @@ export async function runConnectAgents(d: ConnectAgentsDeps, opts: ConnectAgents
   }
 
   d.out(`\nVerified: a read-only search with the agent token returned ${cred.visibleCount} decision${cred.visibleCount === 1 ? '' : 's'} visible to it (${cred.tenantName}).`);
-  for (const name of [...connected, ...written]) d.out(`  ${name}: connected`);
+  for (const name of [...connected, ...written]) {
+    // On Windows this folder's .mcp.json can outrank the entry just written, and Claude Code cannot start it (#764).
+    if (name === 'Claude Code' && claudeBlockedByProjectFile()) d.out(`  ${name}: added to your user config. ${claudeWindowsStep(dest as EnvName)}`);
+    else d.out(`  ${name}: connected`);
+  }
   for (const name of manual) d.out(`  ${name}: NOT connected: add the entry shown above by hand`);
   if (written.length > 0) d.out(`Restart ${written.join(', ')} to pick it up.`);
   d.out(`Undo: align connect agents --undo${envPart(opts)}${opts.name ? ` --name ${opts.name}` : ''}`);

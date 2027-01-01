@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   agentAskLine,
   agentConnectedLine,
+  agentConnectionLines,
   agentTryLead,
   fileQuestion,
   firstQuestion,
@@ -420,5 +421,22 @@ describe('shellEditBackstopLine', () => {
 
   it('says nothing when no hook was written', () => {
     expect(shellEditBackstopLine(true)).toBeNull();
+  });
+});
+
+describe('agentConnectionLines', () => {
+  it('names the agents when nothing blocks Claude Code', () => {
+    expect(agentConnectionLines({ agents: ['Claude Code'], claudeBlocked: false, envName: 'local' })).toEqual(['Your agent is connected: Claude Code.']);
+  });
+
+  it('does not call a blocked Claude Code connected, however it came to be in the list', () => {
+    const lines = agentConnectionLines({ agents: ['Claude Code', 'Cursor'], claudeBlocked: true, envName: 'local' });
+    expect(lines[0]).toBe('Your agent is connected: Cursor.');
+    expect(lines[1]).toContain('claude mcp add --scope local align -- cmd /c align mcp --env local');
+    expect(agentConnectionLines({ agents: ['Claude Code'], claudeBlocked: true, envName: 'local' }).join(' ')).not.toContain('is connected');
+  });
+
+  it('says nothing about Claude Code when it was never in the list', () => {
+    expect(agentConnectionLines({ agents: [], claudeBlocked: true, envName: 'local' })).toEqual([]);
   });
 });

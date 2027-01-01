@@ -4,7 +4,7 @@ import { alignServerEntry, detectEditors, type EditorTarget, writeMcpConfig } fr
 import { codexHookTrustNotice, editedHookNotice } from '../lib/user-hooks.js';
 import type { EnvName } from '../lib/config.js';
 import { envFlag } from '../lib/destination-name.js';
-import { claudeLocalScopeCommand } from '../lib/next-step.js';
+import { claudeBlockedByProjectFile, claudeLocalScopeCommand, claudeWindowsStep } from '../lib/claude-windows.js';
 import { foreignNotice, keptConnectionNotice } from '../lib/foreign-env.js';
 
 /**
@@ -21,6 +21,7 @@ export async function connectDetectedAgents(
   opts: { verbose?: boolean; /** Already detected by the caller (setup lists their files before writing); one detection, one list. */ editors?: EditorTarget[];
     /** The caller wrote the project .mcp.json just before this call (setup does; `align local start` does not). */ projectMcpWritten?: boolean;
     /** The caller already showed these files and the person said yes (setup's confirmation). */ approved?: boolean;
+    /** The caller ends with its own "who is connected" lines (setup), so the Windows step is left to them. */ callerReportsConnections?: boolean;
     /** A person is at a terminal to ask. Defaults to stdin and stdout being a TTY, as setup checks: the prompt draws on stdout. */ interactive?: boolean } = {},
 ): Promise<{ detected: number; connected: number; wired: string[] }> {
   const editors = opts.editors ?? detectEditors();
@@ -123,13 +124,22 @@ export async function connectDetectedAgents(
       // leaves an existing non-local entry alone) is reported by the warning below instead.
       if (files.includes(target.configPath)) {
         wired.push(target.name);
-        p.log.success(`${target.name}: align MCP connected${target.hooks ? ', pre-edit check hooked' : ''}`);
+        // "Connected" would be false where this folder's .mcp.json outranks the entry just written and Windows cannot
+        // start it. A caller that reports connections may not have written that file yet, so it decides on Windows.
+        const held = target.name === 'Claude Code'
+          && (opts.callerReportsConnections ? process.platform === 'win32' : claudeBlockedByProjectFile());
+        p.log.success(`${target.name}: align ${held ? 'added to your user config' : 'MCP connected'}${target.hooks ? ', pre-edit check hooked' : ''}`);
       }
     } catch (err) {
       // One unwritable config must not abort onboarding, or a stale Zed install stops a user
       // finishing setup.
       p.log.warn(`${target.name}: ${(err as Error).message}`);
     }
+  }
+
+  // Bare `align` -> keep my agent, and `align local start`, end here: nothing after this would say it.
+  if (!opts.callerReportsConnections && editors.some((e) => e.name === 'Claude Code') && claudeBlockedByProjectFile()) {
+    p.log.info(claudeWindowsStep(envName));
   }
 
   // Inside the wizard frame (p.log), not a bare stderr line outside it.

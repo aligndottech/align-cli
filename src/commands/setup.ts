@@ -15,6 +15,7 @@ import { detectEditors, type EditorTarget } from '../lib/mcp-setup.js';
 import { confirmWrites, planSetupWrites } from '../lib/write-confirm.js';
 import { offerToolCallChecksFor } from './tool-call-offer.js';
 import { connectDetectedAgents } from './connect-agents.js';
+import { claudeBlockedByProjectFile } from '../lib/claude-windows.js';
 import { setupAgentAlignment } from '../lib/agent-rules.js';
 import { isGitRepo } from '../lib/git.js';
 import { currentRepoIdentity } from '../lib/repo-identity.js';
@@ -815,7 +816,7 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
   // entire pitch is an agent on your own machine reading a graph that never leaves it.
   console.log('');
   const localAgents = writesConfirmed && !opts.repoOnly
-    ? await connectDetectedAgents('local', { verbose: opts.verbose, editors, projectMcpWritten: true, approved: true })
+    ? await connectDetectedAgents('local', { verbose: opts.verbose, editors, projectMcpWritten: true, approved: true, callerReportsConnections: true })
     : { detected: 0, connected: 0, wired: [] as string[] };
 
   // Whenever ANY agent was wired - the project .mcp.json counts. This used to print
@@ -823,7 +824,7 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
   // project file a few lines up, never saw it. The question itself moves to the outro's
   // last line, where it is the one thing left to do.
   const agents = orderAgents({ project: projectAgents, global: localAgents.wired });
-  for (const line of agentConnectionLines({ agents, projectAgents, envName: 'local' })) {
+  for (const line of agentConnectionLines({ agents, claudeBlocked: claudeBlockedByProjectFile(), envName: 'local' })) {
     console.log('');
     p.log.info(chalk.dim(line));
   }
@@ -1571,7 +1572,7 @@ async function runCloudSetup(ctx: {
   const writesDeclined = !writesConfirmed;
   if (!writesConfirmed) p.log.info('Left your agent config alone. Run align again when you want it connected.');
   const globalAgents = writesConfirmed && !opts.repoOnly
-    ? await connectDetectedAgents(envName, { verbose: ctx.opts.verbose, editors, approved: true })
+    ? await connectDetectedAgents(envName, { verbose: ctx.opts.verbose, editors, approved: true, callerReportsConnections: true })
     : { detected: 0, connected: 0, wired: [] as string[] };
 
   // ---- Step 5b: Deterministic auto-alignment files (hook + nudges) ----
@@ -1786,7 +1787,7 @@ async function runCloudSetup(ctx: {
   // Only when something was actually WIRED, not merely detected - and the project .mcp.json
   // counts, which it did not before: this printed only for a global config, so a
   // Claude-Code-only user never saw it.
-  for (const line of agentConnectionLines({ agents, projectAgents, envName })) {
+  for (const line of agentConnectionLines({ agents, claudeBlocked: claudeBlockedByProjectFile(), envName })) {
     console.log('');
     p.log.info(chalk.dim(line));
   }

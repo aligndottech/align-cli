@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as LaunchModule from '../lib/launch/launch.js';
 
 const runSetup = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
@@ -46,6 +46,8 @@ const output: string[] = [];
 vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { output.push(a.join(' ')); });
 
 import { runDefaultAction } from '../commands/default-action.js';
+import { inRepoWithCommittedMcpJson } from './helpers/committed-mcp-json.js';
+import { restorePlatform, setPlatform } from './helpers/platform.js';
 
 async function bare(): Promise<string> {
   output.length = 0;
@@ -170,6 +172,45 @@ describe('bare `align`', () => {
     const full = await bare();
     expect(full).toContain('Open Claude Code and ask: why did we switch to postgres?');
     expect(full.match(/and ask:/g)).toHaveLength(1);
+  });
+
+  // #764: the card is the screen a returning user sees, so it must not call a server Windows cannot start "wired".
+  describe('on a folder whose .mcp.json Windows cannot start', () => {
+    const FIX = 'claude mcp add --scope local align -- cmd /c align mcp --env local';
+    let leave: () => void;
+    beforeEach(() => {
+      leave = inRepoWithCommittedMcpJson();
+      getEnvironment.mockImplementation((n: string) =>
+        n === 'local' ? { mode: 'local-embedded', localDbPath: '/tmp/local.db' } : { mode: 'cloud' });
+      listDecisions.mockResolvedValue([{ id: 'a', title: 'switch to postgres' }]);
+      projectMcpAgents.mockReturnValue(['Claude Code']);
+    });
+    afterEach(() => { leave(); restorePlatform(); });
+
+    it('on Windows marks Claude Code as not connected yet, and makes the command the next step', async () => {
+      setPlatform('win32');
+      const out = await bare();
+      expect(out).toContain('Claude Code (not connected yet)');
+      expect(out).toContain(FIX);
+      expect(out).not.toMatch(/and ask:/);
+    });
+
+    it('keeps the ask line for another agent that does work, and still gives the command', async () => {
+      setPlatform('win32');
+      detectWiredEditors.mockReturnValue([{ name: 'Cursor' }]);
+      getAgent.mockReturnValue('cursor');
+      const out = await bare();
+      expect(out).toContain('Open Cursor and ask:');
+      expect(out).toContain(FIX);
+    });
+
+    it('on Linux lists Claude Code as it is', async () => {
+      setPlatform('linux');
+      const out = await bare();
+      expect(out).not.toContain('not connected yet');
+      expect(out).not.toContain('claude mcp add');
+      expect(out).toContain('Open Claude Code and ask:');
+    });
   });
 
   /**

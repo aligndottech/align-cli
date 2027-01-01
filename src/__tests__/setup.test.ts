@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearTelemetryEnv } from './helpers/telemetry-env.js';
 import { vendorFetch } from './helpers/vendor-fetch.js';
 import { restorePlatform, setPlatform } from './helpers/platform.js';
+import { inRepoWithCommittedMcpJson } from './helpers/committed-mcp-json.js';
 import type * as McpSetup from '../lib/mcp-setup.js';
 import type * as AgentRules from '../lib/agent-rules.js';
 import { Command } from 'commander';
@@ -517,10 +518,12 @@ describe('align setup', () => {
     it('team path on Windows: the committed .mcp.json is not a connection, and the command carries no --env for prod', async () => {
       const { log } = await import('@clack/prompts');
       setPlatform('win32');
+      const leave = inRepoWithCommittedMcpJson();
       try {
         mockSetupAgentAlignment.mockReturnValueOnce(['.mcp.json']);
         await makeProgram().parseAsync(['node', 'align', '--env', 'prod', '--approve']);
       } finally {
+        leave();
         restorePlatform();
       }
       const info = (log.info as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
@@ -2491,7 +2494,27 @@ describe('align setup', () => {
     // and Claude Code ranks that file above the user's own entry. "Connected" was false there.
     describe('on Windows, Claude Code wired only through the committed .mcp.json', () => {
       const FIX = 'claude mcp add --scope local align -- cmd /c align mcp --env local';
-      afterEach(restorePlatform);
+      let leave: () => void;
+      beforeEach(() => { leave = inRepoWithCommittedMcpJson(); });
+      afterEach(() => { leave(); restorePlatform(); });
+
+      it("a teammate's committed file this run did not write: Claude Code is not called connected, by either line", async () => {
+        setPlatform('win32');
+        const { detectEditors, writeMcpConfig } = await import('../lib/mcp-setup.js');
+        const { log } = await import('@clack/prompts');
+        vi.mocked(log.success).mockClear();
+        vi.mocked(detectEditors).mockReturnValue([{ name: 'Claude Code', configPath: '/h/.claude.json', format: 'mcpServers' }]);
+        vi.mocked(writeMcpConfig).mockReturnValue(['/h/.claude.json']);
+        mockSetupAgentAlignment.mockReturnValueOnce(['CLAUDE.md']);
+        await makeProgram().parseAsync(['node', 'align', '--local', '--approve']);
+        const info = await infoLines();
+        const success = vi.mocked(log.success).mock.calls.map((c) => String(c[0])).join('\n');
+        expect(info).not.toMatch(/Your agent is connected:.*Claude Code/);
+        expect(success).toContain('Claude Code: align added to your user config');
+        expect(success).not.toContain('Claude Code: align MCP connected');
+        // Said once: the per-agent step leaves the command to the summary.
+        expect(info.split(FIX)).toHaveLength(2);
+      });
 
       it('--repo-only: does not say Claude Code is connected, and gives the command that is', async () => {
         setPlatform('win32');
