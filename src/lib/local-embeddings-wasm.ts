@@ -29,6 +29,7 @@
  */
 import ortWasmPath from '../../node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm' with { type: 'file' };
 import ortMjsPath from '../../node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs' with { type: 'file' };
+import { asDownloadError } from './download-failure.js';
 import { EMBEDDING_DTYPE, EMBEDDING_MODEL_ID, setEmbeddingBackend } from './local-embeddings.js';
 import { modelCacheDir, modelFileCache } from './model-cache.js';
 
@@ -79,9 +80,9 @@ export async function createWasmEmbeddingPipeline(): Promise<EmbeddingPipeline> 
   // to appear on both backends or the two distributions write incompatible vectors - hence
   // both reading EMBEDDING_MODEL_ID/EMBEDDING_DTYPE from that one file rather than each
   // hardcoding its own copy.
-  return (await mod.pipeline('feature-extraction', EMBEDDING_MODEL_ID, {
-    dtype: EMBEDDING_DTYPE,
-  })) as EmbeddingPipeline;
+  env['fetch'] ??= fetch;
+  return (await asDownloadError(env as unknown as { fetch: typeof fetch }, () =>
+    mod.pipeline('feature-extraction', EMBEDDING_MODEL_ID, { dtype: EMBEDDING_DTYPE }))) as EmbeddingPipeline;
 }
 
 export function registerWasmEmbeddingBackend(): void {

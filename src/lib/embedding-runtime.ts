@@ -228,7 +228,7 @@ export async function ensureModel(opts: EnsureOptions): Promise<string> {
 
 export interface OrtApi {
   InferenceSession: {
-    create(path: string, options?: Record<string, unknown>): Promise<{
+    create(model: Uint8Array, options?: Record<string, unknown>): Promise<{
       inputNames: readonly string[];
       outputNames: readonly string[];
       run(feeds: Record<string, unknown>): Promise<Record<string, { data: Float32Array | ArrayLike<number> }>>;

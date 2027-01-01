@@ -10,6 +10,7 @@ describe('getEmbedding error surfacing (npm distribution)', () => {
   afterEach(() => {
     vi.resetModules();
     vi.doUnmock('../lib/distribution.js');
+    vi.unstubAllEnvs();
     native.create.mockReset();
   });
 
@@ -28,9 +29,21 @@ describe('getEmbedding error surfacing (npm distribution)', () => {
   });
 
   it('surfaces a clear error when the download fails, naming the cause and the cloud fallback', async () => {
-    native.create.mockRejectedValue(new Error('could not reach github.com: getaddrinfo ENOTFOUND'));
+    const { DownloadError } = await import('../lib/verified-download.js');
+    native.create.mockRejectedValue(new DownloadError('network', 'could not reach github.com: getaddrinfo ENOTFOUND'));
     const { getEmbedding } = await import('../lib/local-embeddings.js');
     await expect(getEmbedding('hello')).rejects.toThrow(/embedding model[\s\S]*connection or proxy[\s\S]*align login[\s\S]*ENOTFOUND/i);
+  });
+
+  // align-cli#764 item 1: a model that is on disk and fails to load is not a connection problem.
+  it('does not blame the connection when a downloaded model fails to load', async () => {
+    vi.stubEnv('ALIGN_MODEL_CACHE', '/somewhere/model-cache-here');
+    native.create.mockRejectedValue(new Error("Load model from C:\\cache\\model_quantized.onnx failed:system error number 3. File doesn't exist"));
+    const { getEmbedding } = await import('../lib/local-embeddings.js');
+    const message = await getEmbedding('hello').then(() => '', (e: Error) => e.message);
+    expect(message).toMatch(/on-device embedding model[\s\S]*not a download problem[\s\S]*align login[\s\S]*File doesn't exist/);
+    expect(message).not.toMatch(/internet|proxy/i);
+    expect(message).toContain('/somewhere/model-cache-here');
   });
 
   it('shares one setup between concurrent first calls instead of downloading once per caller', async () => {
@@ -59,6 +72,18 @@ describe('getEmbedding error surfacing (binary distribution)', () => {
     vi.resetModules();
     vi.doUnmock('../lib/distribution.js');
     native.create.mockReset();
+  });
+
+  it('blames the connection for a WASM backend only when the download failed', async () => {
+    vi.doMock('../lib/distribution.js', () => ({ alignDistribution: () => 'binary' }));
+    const { DownloadError } = await import('../lib/verified-download.js');
+    const { getEmbedding, setEmbeddingBackend } = await import('../lib/local-embeddings.js');
+    setEmbeddingBackend(async () => { throw new DownloadError('network', 'could not reach huggingface.co'); });
+    await expect(getEmbedding('hello')).rejects.toThrow(/connection or proxy[\s\S]*could not reach huggingface\.co/i);
+    setEmbeddingBackend(async () => { throw new Error('no available backend found'); });
+    const message = await getEmbedding('hello').then(() => '', (e: Error) => e.message);
+    expect(message).toMatch(/not a download problem[\s\S]*no available backend found/);
+    expect(message).not.toMatch(/internet|proxy/i);
   });
 
   it('names a missing WASM backend as a build defect, not a platform limit, and never tries the native path', async () => {
