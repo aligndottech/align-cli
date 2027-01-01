@@ -104,10 +104,6 @@ const LOCAL_ONLY_LINES = [
   `- For a graph that looks stale, or older history from sources the user connected, call ${SYNC_TOOL} (status, run) or ${BACKFILL_TOOL}. Neither takes a token; each returns the align connect command for the user.`,
 ];
 
-/** This server's check still answers with a status, in both modes, not with one of the four words. */
-const STATUS_LINE =
-  '- Here the answer is status: conflicting is Stop; question or possible_clash is Ask; aligned is Clear; else Not checked.';
-
 /**
  * Which decision graph THIS server reads, appended to the base instructions.
  *
@@ -144,10 +140,10 @@ function graphIdentity(env: EnvironmentConfig): string {
 export function instructionsFor(env: EnvironmentConfig): string {
   const base =
     env.mode === 'local-embedded'
-      ? renderMcpInstructions({ check_alignment: 'align_check_alignment', search: 'align_ask' }, [STATUS_LINE, ...LOCAL_ONLY_LINES])
+      ? renderMcpInstructions({ check_alignment: 'align_check_alignment', search: 'align_ask' }, LOCAL_ONLY_LINES)
       : renderMcpInstructions(
           { check_alignment: 'align_check_alignment', search: 'align_ask' },
-          [STATUS_LINE, ...CLOUD_ONLY_LINES],
+          CLOUD_ONLY_LINES,
         );
   return base + graphIdentity(env);
 }

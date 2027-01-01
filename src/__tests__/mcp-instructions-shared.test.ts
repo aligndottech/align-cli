@@ -61,8 +61,9 @@ describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local serve
     for (const word of words) expect(line).toContain(word);
   });
 
-  it('speaks the four answers, never the old words for them', () => {
-    expect(ALIGN_MCP_INSTRUCTIONS).not.toMatch(/conflict|unknown/i);
+  it('uses the old words only where it says which answer a status is', () => {
+    const rest = ALIGN_MCP_INSTRUCTIONS.split('\n').filter((l) => !l.startsWith('- By status: ')).join('\n');
+    expect(rest).not.toMatch(/conflict|unknown/i);
   });
 
   it('says only an ownerVerdict clears a Stop, once, for that exact action', () => {
@@ -129,15 +130,42 @@ describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local serve
   });
 });
 
-// This server's check still answers with a status, not with one of the four words, in both modes.
+// The text each mode really serves, which is what an agent reads.
 describe('how the local server names the four answers', () => {
   const config = { authToken: 't', gatewayUrl: 'https://example.invalid' };
-  it.each(['local-embedded', 'cloud'])('says which status is which answer in %s mode', (mode) => {
-    const text = instructionsFor({ ...config, mode } as Parameters<typeof instructionsFor>[0]);
-    const line = text.split('\n').find((l) => l.startsWith('- Here the answer is status:'));
-    expect(line).toBe(
-      '- Here the answer is status: conflicting is Stop; question or possible_clash is Ask; aligned is Clear; else Not checked.',
-    );
-    expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(2048);
+  const served = ['local-embedded', 'cloud'].map((mode) => instructionsFor({ ...config, mode } as Parameters<typeof instructionsFor>[0]));
+
+  // A check on most doors still answers with a status word, not one of the four. Every status it can carry maps to an answer.
+  const byStatus = (text: string) =>
+    (text.split('\n').find((l) => l.startsWith('- By status: ')) ?? '').replace(/^- By status: |\.$/g, '').split('; ');
+  const answersFor = (text: string, status: string) =>
+    byStatus(text).filter((clause) => clause.includes(status)).map((clause) => clause.slice(clause.lastIndexOf(' is ') + 4));
+
+  it.each([
+    ['conflicting', ['Stop']],
+    ['question', ['Ask']],
+    ['possible_clash', ['Ask']],
+    ['unknown', ['Not checked']],
+    ['no-context', ['Not checked']],
+    ['retrieved', ['Not checked']],
+    ['truncated', ['Not checked']],
+    ['adjudicated false', ['Not checked']],
+    ['aligned', ['Ask', 'Clear']],
+  ])('maps the %s status', (status, answers) => {
+    for (const text of served) expect(answersFor(text, status)).toEqual(answers);
+  });
+
+  it('reads a possible_clash on an aligned result as Ask, never Clear', () => {
+    for (const text of served) {
+      expect(byStatus(text)).toContain('question, or aligned with a possible_clash, is Ask');
+      expect(byStatus(text).at(-1)).toBe('else aligned is Clear');
+    }
+  });
+
+  it('says it once, and stays inside the budget', () => {
+    for (const text of served) {
+      expect(text.split('\n').filter((l) => /status/i.test(l) && l.includes('Stop'))).toHaveLength(1);
+      expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(2048);
+    }
   });
 });
