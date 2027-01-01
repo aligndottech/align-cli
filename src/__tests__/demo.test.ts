@@ -129,6 +129,12 @@ describe('isolatedEnv: what a child must never inherit', () => {
     expect(env['PATH']).toBe('/usr/bin');
   });
 
+  // The hook's background check outlives the hook. In the demo it would run on after the folder is deleted, against
+  // the caller's own local model, and tell the reader to expect a result on a next edit that never comes (#799).
+  it('turns the edit hook\'s background check off, whatever the caller set', () => {
+    expect(isolatedEnv(join(tmpdir(), 'align-demo-x'), { ALIGN_HOOK_DEFERRED: 'on' })['ALIGN_HOOK_DEFERRED']).toBe('off');
+  });
+
   it('forces the file token store, so no child can reach the OS keychain, which a temp HOME does not isolate', () => {
     // Distinct caller values: the caller's own choice must not win.
     expect(isolatedEnv(join(tmpdir(), 'align-demo-x'), { PATH: 'p', ALIGN_TOKEN_STORE: 'keychain' })['ALIGN_TOKEN_STORE']).toBe('file');
@@ -400,6 +406,9 @@ describe.skipIf(!haveModel)('align demo, end to end through the real CLI', () =>
   it('surfaces the decision, keeps the harmless edit silent, writes nothing under HOME, and cleans up', async () => {
     const { out, home, tmp } = await runCli([]);
     expect(out).toContain(TITLE);
+    // The one catch the demo is built to show must not call itself a guess.
+    expect(out).not.toContain('(weak match)');
+    expect(out).not.toContain('background check');
     expect(out).toMatch(/harmless/i);
     expect(out).toMatch(/your own repo/i);
     expect(existsSync(join(home, '.align'))).toBe(false);

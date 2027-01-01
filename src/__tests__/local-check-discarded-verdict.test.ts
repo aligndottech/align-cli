@@ -97,7 +97,7 @@ describe('local check: a judge item the contract refuses is never a pass', () =>
     const r = await client.checkAlignment(CHANGE);
     expect(r.status).toBe('unknown');
     expect(r.message).toContain('Could not verify 1 of the judge');
-    expect(r.message).toContain('flagged 1 decision');
+    expect(r.message).toMatch(/flagged 1 decision\(s\): "(Str\.format is the only template surface|Templates are rendered on the server)"/);
   });
 
   it('an entry that names no candidate, beside a clean one, is unknown and counted', async () => {

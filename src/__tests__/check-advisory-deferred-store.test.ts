@@ -81,6 +81,13 @@ const hashFor = (file: string, content: string): string => contentHashOf(['Write
 const conflict = { decision_id: 'd-9', title: 'Keep the audit log append-only', reason: 'Deletes rows', severity: 'critical' as const };
 
 describe('the verdict written by the background check reaches the next hook call, once', () => {
+  it('keeps which model judged a clean verdict through the store, and says it is not a pass', async () => {
+    recordVerdict(repo, SCOPE, { ts: Date.now(), filePath: path.join(repo, 'db.ts'), contentHash: hashFor('db.ts', 'x'), adjudicated: true, conflicts: [], judge: { provider: 'ollama', model: 'qwen2.5:7b', local: true } });
+
+    mockReadHookPayload.mockResolvedValue(edit('db.ts', 'add an index'));
+    expect(await runHook()).toContain('qwen2.5:7b judged it: small local models miss many broken decisions, so this is not a pass.');
+  });
+
   it('shows it for the same file, never for another, and not again after it was shown', async () => {
     const judged = hashFor('db.ts', 'drop the audit table');
     recordVerdict(repo, SCOPE, { ts: Date.now(), filePath: path.join(repo, 'db.ts'), contentHash: judged, adjudicated: true, conflicts: [conflict] });

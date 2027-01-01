@@ -222,6 +222,27 @@ describe('earlierVerdictNote', () => {
     expect(note).toContain('found no conflict');
   });
 
+  // #719: a clean background verdict from a model that misses must not read as a pass.
+  const judge = { provider: 'ollama', model: 'qwen2.5:7b', local: true };
+  const caution = 'qwen2.5:7b judged it: small local models miss many broken decisions, so this is not a pass.';
+
+  it.each([['same', 'same'], ['an earlier', 'other']])('a clean verdict about %s change names the model and is not a pass', (_which, current) => {
+    const note = earlierVerdictNote('src/db.ts', [verdict({ contentHash: 'same', conflicts: [], judge })], current) ?? '';
+    expect(note).toContain('found no conflict');
+    expect(note).toContain(caution);
+  });
+
+  it('a clean verdict counted beside a conflict carries the same caution', () => {
+    const note = earlierVerdictNote('src/db.ts', [verdict(), verdict({ contentHash: 'h3', conflicts: [], judge })]) ?? '';
+    expect(note).toContain('1 other earlier check of this file found no conflict');
+    expect(note).toContain(caution);
+  });
+
+  it('a verdict with no judge (a hosted gateway) adds no caution (control)', () => {
+    const note = earlierVerdictNote('src/db.ts', [verdict({ conflicts: [] })]) ?? '';
+    expect(note).not.toContain('not a pass');
+  });
+
   it('nothing to show is null, not an empty block', () => {
     expect(earlierVerdictNote('src/db.ts', [])).toBeNull();
   });

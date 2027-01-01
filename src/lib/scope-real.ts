@@ -18,15 +18,15 @@ export { SYNC_REPO_ENV };
  * The repo a scope choice belongs to: the one a background child was started for, else the folder's. Null outside a git repo, where
  * a choice is per machine. A scope is per repo so that picking a Linear team in one clone does not read it in every other.
  */
-export function scopeRepoKey(env: Record<string, string | undefined> = process.env): string | null {
+export function scopeRepoKey(env: Record<string, string | undefined> = process.env, at?: string): string | null {
   const given = env[SYNC_REPO_ENV];
   if (given !== undefined && given !== '') return given;
   // Git is asked once per directory in this process (a "not a repo" answer too): every scope read asks, and the answer does not move.
-  const dir = process.cwd();
+  const dir = at ?? process.cwd();
   const known = repoKeyByDir.get(dir);
   if (known !== undefined) return known;
   // A null (not a repo, or git timed out) is asked again next time: only a real identity is kept.
-  const found = currentRepoIdentitySync();
+  const found = currentRepoIdentitySync(at === undefined ? {} : { cwd: at });
   if (found !== null) repoKeyByDir.set(dir, found);
   return found;
 }
@@ -51,14 +51,16 @@ export function configScopeStore(config = createConfigStore(), repo: () => strin
 }
 
 /** The stored choice IN FORCE for a source (a waiting agent choice is not), or null when nothing was chosen. For callers outside the scope code. */
-export function activeStoredScope(source: string, config = createConfigStore()): ActiveScope | null {
-  const s = configScopeStore(config).getScope(source);
+export function activeStoredScope(source: string, config = createConfigStore(), repo: () => string | null = scopeRepoKey): ActiveScope | null {
+  const s = configScopeStore(config, repo).getScope(source);
   return s?.kind === 'team' && s.pending ? s.pending.previous : s;
 }
 
 /** What the sync status needs to know about the scope in force, from the stored choice. An unchosen source answers undefined (the most recently started row is used). */
-export function scopeStatusHooks(config = createConfigStore()): { activeScopeKey(id: string): string | undefined; pendingScope(id: string): string | undefined; blockedScope(id: string): string | undefined } {
-  const store = configScopeStore(config);
+export function scopeStatusHooks(config = createConfigStore(), repo: () => string | null = scopeRepoKey): {
+  activeScopeKey(id: string): string | undefined; pendingScope(id: string): string | undefined; blockedScope(id: string): string | undefined; skipped(id: string): boolean;
+} {
+  const store = configScopeStore(config, repo);
   /** The scope key a stored choice reads under: `yours`, or the team key with any narrowing. */
   const key = (source: string, s: ActiveScope | null): string | undefined =>
     s === null || s.kind === 'skip' || s.kind === 'unreadable' ? undefined : s.kind === 'yours' ? 'yours' : scopeKeyOf(source as ScopedSource, s.labels, s.narrow);
@@ -68,7 +70,8 @@ export function scopeStatusHooks(config = createConfigStore()): { activeScopeKey
       // A waiting choice is never in force. With nothing before it the default applies, whose key is `yours`.
       return s?.kind === 'team' && s.pending ? key(id, s.pending.previous) ?? 'yours' : key(id, s);
     },
-    blockedScope: (id) => (id === 'confluence' && !['team', 'skip'].includes(activeStoredScope(id, config)?.kind ?? '') ? CONFLUENCE_NEEDS_SPACES : undefined),
+    blockedScope: (id) => (id === 'confluence' && !['team', 'skip'].includes(activeStoredScope(id, config, repo)?.kind ?? '') ? CONFLUENCE_NEEDS_SPACES : undefined),
+    skipped: (id) => store.getScope(id)?.kind === 'skip',
     pendingScope: (id) => {
       const s = store.getScope(id);
       return s?.kind === 'team' && s.pending ? describeTeamScope(id as ScopedSource, s.labels, s.narrow) : undefined;

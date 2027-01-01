@@ -1,6 +1,7 @@
 import type { StoredVerdict, VerdictConflict, VerdictKey } from './advisory-verdict.js';
 import { mayRefuse } from './conflict-severity.js';
 import { decisionLinkFor } from './decision-links.js';
+import { judgeCaution } from './judge-caveat.js';
 
 /**
  * The edit hook's deferred verdict, as it works by default.
@@ -92,6 +93,8 @@ interface Tally {
   /** By decision, with how many of the changes behind this block it was found for. */
   conflicts: Map<string, { conflict: VerdictConflict; changes: number }>;
   clean: number;
+  /** A model that gave one of the clean answers, a local one first. */
+  judge?: StoredVerdict['judge'];
   /** Conflicts of a verdict wider than the cap that were not listed. */
   unlisted: number;
 }
@@ -126,6 +129,7 @@ export function earlierVerdictNote(filePath: string, verdicts: StoredVerdict[], 
     const tally = currentHash !== undefined && v.contentHash === currentHash ? same : earlier;
     if (v.conflicts.length === 0) {
       tally.clean += 1;
+      if (v.judge && !tally.judge?.local) tally.judge = v.judge;
       shown.push({ contentHash: v.contentHash, ts: v.ts });
       continue;
     }
@@ -147,19 +151,21 @@ export function earlierVerdictNote(filePath: string, verdicts: StoredVerdict[], 
     shown.push({ contentHash: v.contentHash, ts: v.ts });
   }
   const lines: string[] = [];
+  // A clean answer from a model is not a pass: say who gave it (#719).
+  const caution = (t: Tally) => (t.judge ? ` ${judgeCaution(t.judge)}` : '');
   const bullets = (t: Tally) => [...t.conflicts.values()].map(({ conflict, changes }) => `${conflictBullet(conflict)}${changes > 1 ? ` (found for ${changes} changes)` : ''}`);
   if (same.conflicts.size) {
     lines.push(`Align decision graph: the background check of this same change to ${file} has finished:`, ...bullets(same));
     if (same.unlisted) lines.push(unlistedLine(same.unlisted));
   } else if (same.clean) {
-    lines.push(`Align decision graph: the background check of this same change to ${file} has finished and found no conflict.`);
+    lines.push(`Align decision graph: the background check of this same change to ${file} has finished and found no conflict.${caution(same)}`);
   }
   if (earlier.conflicts.size) {
     lines.push(`Align decision graph: a check that did not fit the hook window for an EARLIER change to ${file} has finished. This is about that earlier change, not the change you are making now:`, ...bullets(earlier));
     if (earlier.unlisted) lines.push(unlistedLine(earlier.unlisted));
-    if (earlier.clean) lines.push(`${earlier.clean} other earlier check${earlier.clean > 1 ? 's' : ''} of this file found no conflict.`);
+    if (earlier.clean) lines.push(`${earlier.clean} other earlier check${earlier.clean > 1 ? 's' : ''} of this file found no conflict.${caution(earlier)}`);
   } else if (earlier.clean) {
-    lines.push(`Align decision graph: the check that did not fit the hook window for an EARLIER change to ${file} has finished and found no conflict. That is about the earlier change, not the change you are making now.`);
+    lines.push(`Align decision graph: the check that did not fit the hook window for an EARLIER change to ${file} has finished and found no conflict. That is about the earlier change, not the change you are making now.${caution(earlier)}`);
   }
   if (same.conflicts.size || earlier.conflicts.size) lines.push('This is advice and blocks nothing. Check whether the change each one is about still honours these decisions.');
   return lines.length ? { text: lines.join('\n'), shown } : null;

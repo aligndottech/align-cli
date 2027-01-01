@@ -32,6 +32,7 @@ import { pickRules } from './check-rules.js';
 import { docStanding } from './doc-status.js';
 import { changedLineTexts } from './rule-subject.js';
 import { judgeRules, type RuleVerdict } from './rule-judge.js';
+import { namedDecisions, noConflictMessage, withJudge } from './judge-caveat.js';
 
 /** How many of the five places an adjudicated check gives to the best rows for the changed lines alone. */
 const CHANGED_LINES_PLACES = 2;
@@ -1197,11 +1198,14 @@ export function createLocalGatewayClient(
       // same fact, at a number unrelated to any window. Send the diff uncut.
       const subject = { title: opts.title ?? 'Proposed change', summary: diff, decidedAt: null, platform: 'cli' };
       // ALIGN_DETECTOR (local-candidate-classify.ts): v0 types each candidate in turn, v1 types the set in one call.
-      const ruleJudged = await judgeRules(diff, subject.title, rulePick.picked.map(p => ({ title: p.rule.title, text: p.text })), { onProgress: opts.onProgress });
-      const { outcomes, cuts, unattributed: setUnattributed = 0 } = await classifyCandidates(subject, candidates.map(c => ({
-        id: c.id, title: c.title, summary: c.summary, similarity: c.score, platform: c.platform, decidedAt: c.decidedAt,
-        status: db.isSuperseded(c.id) ? 'superseded' : null,
-      })), 'candidate-first'); // the classifier asks how B relates to A: recorded decision A, proposed change B
+      const { result: [ruleJudged, classified], judge: answeredBy } = await withJudge(async () => [
+        await judgeRules(diff, subject.title, rulePick.picked.map(p => ({ title: p.rule.title, text: p.text })), { onProgress: opts.onProgress }),
+        await classifyCandidates(subject, candidates.map(c => ({
+          id: c.id, title: c.title, summary: c.summary, similarity: c.score, platform: c.platform, decidedAt: c.decidedAt,
+          status: db.isSuperseded(c.id) ? 'superseded' : null,
+        })), 'candidate-first'), // the classifier asks how B relates to A: recorded decision A, proposed change B
+      ] as const);
+      const { outcomes, cuts, unattributed: setUnattributed = 0 } = classified;
       const unattributed = setUnattributed + ruleJudged.unattributed;
       const typed = [];
       for (const [i, p] of rulePick.picked.entries()) {
@@ -1363,7 +1367,7 @@ export function createLocalGatewayClient(
           ...notes,
           message: `Could not verify ${unverified} of the judge's answer item(s) about ${relevant_decisions.length} related decision(s): ` +
             `it gave a verdict Align could not read (such as a conflict without its evidence quotes), so the item was set aside, not counted as "no conflict".${
-              conflicts.length ? ` It also flagged ${conflicts.length} decision(s).` : ''} ` +
+              conflicts.length ? ` It also flagged ${conflicts.length} decision(s): ${namedDecisions(conflicts)}.` : ''} ` +
             'This is NOT a pass: treat it as unchecked and review these decisions before proceeding.',
         };
       }
@@ -1376,7 +1380,7 @@ export function createLocalGatewayClient(
           relevant_decisions,
           conflicts: [],
           ...notes,
-          message: `A model flagged ${conflicts.length} decision(s), but it read only part of the text, so this change was not fully checked. ` +
+          message: `A model flagged ${conflicts.length} decision(s): ${namedDecisions(conflicts)}. It read only part of the text, so this change was not fully checked. ` +
             `This is NOT a pass: treat it as unchecked and review these decisions before proceeding. ${cutNote}`,
         };
       }
@@ -1390,18 +1394,20 @@ export function createLocalGatewayClient(
           conflicts: [],
           ...notes,
           message: `${rulePick.overflow} more written rule(s) name what this change touches than one check judges, so they were not judged.${
-            conflicts.length ? ` A model also flagged ${conflicts.length} decision(s).` : ''} ` +
+            conflicts.length ? ` A model also flagged ${conflicts.length} decision(s): ${namedDecisions(conflicts)}.` : ''} ` +
             'This is NOT a pass: split the change, or check it against those rules with --decisions-file.',
         };
       }
 
       return {
         status: 'aligned',
-        confidence,
+        // No confidence: the retrieval and relationship scores say nothing about how sure "no conflict" is.
+        confidence: 0,
         relevant_decisions,
         conflicts,
         ...notes,
-        message: `Found ${relevant_decisions.length} related decision(s) to review.`,
+        ...(answeredBy ? { judge: answeredBy } : {}),
+        message: noConflictMessage(answeredBy, `${relevant_decisions.length} related decision(s)`, rawConflicts.length - conflicts.length),
       };
     },
 

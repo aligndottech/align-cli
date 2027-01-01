@@ -30,6 +30,9 @@ import path from 'node:path';
 // null by default, which is "no local graph", so every case below that predates the fallback keeps its meaning.
 const fromGraph = vi.hoisted(() => vi.fn());
 vi.mock('../lib/context-from-graph.js', () => ({ decisionsFromLocalGraph: fromGraph }));
+// The sync note reads this machine's graph too, so it is mocked for the same reason. Null: nothing is behind.
+const syncNote = vi.hoisted(() => vi.fn());
+vi.mock('../lib/sync/session-note.js', () => ({ localSessionSyncNote: syncNote }));
 import { registerContextCommand } from '../commands/context.js';
 import { externalContextPath } from '../lib/decisions-context.js';
 
@@ -41,6 +44,7 @@ beforeEach(() => {
   prevCwd = process.cwd();
   process.chdir(repo);
   fromGraph.mockReset().mockResolvedValue(null);
+  syncNote.mockReset().mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -375,5 +379,44 @@ describe('align context inject --format <host>', () => {
         expect((await runInject(extra, JSON.stringify({ cwd: repo }))).stdout).toBe('');
       }
     });
+  });
+});
+
+/**
+ * A stalled sync was invisible in the session.
+ * - Given decisions and a source that is behind, the note comes first, then the file as it is.
+ * - Given no decisions in Claude's project hook, the note is printed alone.
+ * - Given no decisions in a user-level hook (it runs in any repo), nothing is printed.
+ * - Given a note that throws, the decisions still print.
+ */
+describe('align context inject - a sync that is behind', () => {
+  const NOTE = 'Align sync is behind. GitHub: the last sync read only part (run `align sync github`).';
+  const withFile = (): void => {
+    fs.mkdirSync(path.join(repo, '.align'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.align', 'decisions.md'), '# Decisions\n\n- Use Postgres 16\n');
+  };
+  const contextOf = (stdout: string): string => JSON.parse(stdout.trim()).hookSpecificOutput.additionalContext;
+
+  it('puts the note first and leaves the file as it is', async () => {
+    syncNote.mockReturnValue(NOTE);
+    withFile();
+    expect(contextOf((await runInject()).stdout)).toBe(`${NOTE}\n\n# Decisions\n\n- Use Postgres 16`);
+  });
+
+  it('prints the note alone in the project hook when there are no decisions', async () => {
+    syncNote.mockReturnValue(NOTE);
+    expect(contextOf((await runInject()).stdout)).toBe(NOTE);
+  });
+
+  it('prints nothing from a user-level hook in a folder with no decisions', async () => {
+    syncNote.mockReturnValue(NOTE);
+    const { stdout } = await runInject(['--format', 'codex'], JSON.stringify({ cwd: repo }));
+    expect(stdout).toBe('');
+  });
+
+  it('still prints the decisions when the note cannot be worked out', async () => {
+    syncNote.mockImplementation(() => { throw new Error('locked'); });
+    withFile();
+    expect(contextOf((await runInject()).stdout)).toBe('# Decisions\n\n- Use Postgres 16');
   });
 });

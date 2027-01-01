@@ -3,6 +3,7 @@ import { charsForTokens, estimateTokens } from './token-estimate.js';
 import { type EvidenceDecision, renderEvidence } from './ask-evidence.js';
 import { configuredOllamaHost, ollamaBaseUrl } from './ollama-host.js';
 import { whyNotThisMachine } from './this-machine.js';
+import { noteJudge } from './judge-caveat.js';
 import {
   LLM_PROVIDER_IDS,
   type LlmProviderId,
@@ -239,7 +240,7 @@ const usageFrom = (input: unknown, output: unknown): TokenUsage | undefined =>
   typeof input === 'number' && typeof output === 'number' ? { input, output } : undefined;
 
 type AdapterOutcome =
-  | { kind: 'answer'; text: string; usage?: TokenUsage }
+  | { kind: 'answer'; text: string; model: string; usage?: TokenUsage }
   | { kind: 'unavailable'; detail: string; unrecognisedModels?: string[] }
   | { kind: 'failed'; model: string; detail: string };
 
@@ -415,8 +416,12 @@ async function parseAdapterResponse<T>(
   const text = stripReasoningBlock(extract(data)?.trim() ?? '');
   if (!text) return { kind: 'failed', model, detail: 'empty response' };
   const usage = usageOf(data);
-  return { kind: 'answer', text, ...(usage ? { usage } : {}) };
+  return { kind: 'answer', text, model, ...(usage ? { usage } : {}) };
 }
+
+/** Does this answering model run on the user's own machine or network? Ollama answers a `-cloud` model from its servers. */
+const runsHere = (provider: string, model: string): boolean =>
+  provider === 'ollama' ? !/[:-]cloud$/i.test(model) : provider === 'custom' && isLocalEndpoint(process.env['ALIGN_LLM_BASE_URL'] ?? '');
 
 /** Set once for a process that promised its model calls stay on this machine. Never unset: see onlyModelsOnThisMachine. */
 let staysHere = false;
@@ -1331,7 +1336,10 @@ async function runChat(
   // runs on every machine, so counting its absence as a failed attempt would mean "set a
   // key" - the correct advice for someone who has configured nothing - is never shown again.
   const settle = (outcome: AdapterOutcome, provider: string, configured: boolean): ChatResult | undefined => {
-    if (outcome.kind === 'answer') return { ok: true, text: outcome.text, ...(outcome.usage ? { usage: outcome.usage } : {}) };
+    if (outcome.kind === 'answer') {
+      noteJudge({ provider, model: outcome.model, local: runsHere(provider, outcome.model) });
+      return { ok: true, text: outcome.text, ...(outcome.usage ? { usage: outcome.usage } : {}) };
+    }
     if (outcome.kind === 'failed') {
       return { ok: false, failure: { kind: 'provider_stopped', provider, model: outcome.model, detail: outcome.detail } };
     }

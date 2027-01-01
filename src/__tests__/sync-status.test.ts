@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createLocalDb } from '../lib/local-db.js';
-import { collectStatus, renderStatus, type StatusDeps, TEAMS_NOTE } from '../lib/sync/status.js';
+import { collectStatus, renderStatus, sessionSyncNote, type StatusDeps, TEAMS_NOTE } from '../lib/sync/status.js';
 import { beginRun, markNeedsReauth, saveRun } from '../lib/sync/sync-state.js';
 
 /**
@@ -213,6 +213,131 @@ describe('renderStatus', () => {
     beginRun(dbPath, key, null, 'x');
     saveRun(dbPath, key, { attemptAt: '2026-10-10T12:00:00.000Z', status: 'ok', high_water: null, pending_until: null, items: 12, skips: [], successAt: '2026-10-10T11:58:00.000Z' });
     expect(renderStatus(collectStatus(deps(['github'])))).toBe('GitHub (your own items): ok; last complete sync 2026-10-10 11:58 UTC; 12 items read last run.');
+  });
+});
+
+/**
+ * Test List (a stalled sync is visible, and says what to run):
+ * - Given a partial, failed or never-run source, its next step names `align sync <source>`.
+ * - Given only a discussion backlog, the next step counts it and names the command.
+ * - Given a sync running now, or a hole the sync no longer waits for, no "run it again".
+ * - The session note names each source that is behind and the command, and no repo name or item text.
+ * - Given everything up to date, a sync running, or only Teams behind, no session note.
+ */
+const GH = { source: 'github', scopeKey: 'repo:acme/secret-repo', scope: 'team' as const };
+const run = (status: 'ok' | 'partial' | 'error', key: { source: string; scopeKey: string; scope: 'yours' | 'team' } = GH, extra: { hole_sig?: string; hole_streak?: number } = {}) => {
+  beginRun(dbPath, key, null, '2026-10-10T11:00:00.000Z');
+  saveRun(dbPath, key, { attemptAt: '2026-10-10T12:00:00.000Z', status, high_water: null, pending_until: null, items: 3, skips: [], ...(status === 'ok' ? { successAt: '2026-10-10T12:00:00.000Z' } : {}), ...extra });
+};
+const pendingGithub = () => exec(`INSERT INTO decisions (id, title, summary, platform, detail_pending) VALUES ('a', 'SECRET-TITLE', 's', 'github', 1), ('b', 'b', 's', 'github', 1)`);
+const nextStep = (id: string, over: Partial<StatusDeps> = {}) => collectStatus(deps([id], over)).sources.find((s) => s.id === id)!.next_step;
+
+describe('a stalled sync says what to run', () => {
+  it('a partial source: carry on with align sync, and wait after a rate limit', () => {
+    run('partial');
+    expect(nextStep('github')).toBe('The last sync read only part. To carry on, run `align sync github`. After a rate limit, wait first.');
+  });
+
+  it('a failed source: try again with align sync', () => {
+    run('error', { source: 'jira', scopeKey: 'yours', scope: 'yours' });
+    expect(nextStep('jira')).toBe('The last sync failed. To try again, run `align sync jira`. After a rate limit, wait first.');
+  });
+
+  it('a source that never ran: read it with align sync', () => {
+    expect(nextStep('slack')).toBe('Nothing has been read yet. To read it, run `align sync slack`.');
+  });
+
+  it('a discussion backlog on its own is counted, with the command', () => {
+    run('ok');
+    pendingGithub();
+    expect(nextStep('github')).toBe('2 items still wait for their comments and reviews. Each `align sync github` reads more.');
+  });
+
+  it('says nothing to run while a sync is running', () => {
+    run('partial');
+    expect(nextStep('github', { syncRunning: () => true })).toBeUndefined();
+  });
+
+  it('does not ask for another run for a hole the sync no longer waits for', () => {
+    run('partial', GH, { hole_sig: 'auth:1', hole_streak: 99 });
+    const s = collectStatus(deps(['github'])).sources.find((x) => x.id === 'github')!;
+    expect(s.persistent_hole).toBeDefined();
+    expect(s.next_step).toBeUndefined();
+  });
+});
+
+describe('sessionSyncNote', () => {
+  const note = (connected: string[], over: Partial<StatusDeps> = {}) => sessionSyncNote(collectStatus(deps(connected, over)));
+
+  it('names what is behind and the command, with no repo name or item text', () => {
+    run('partial');
+    pendingGithub();
+    expect(note(['github'])).toBe(
+      'Align sync is behind. GitHub: the last sync read only part, and 2 items still wait for their comments and reviews (run `align sync github`). '
+      + 'If the user asks what Align knows or whether it is up to date, say this in one line. '
+      + 'For details, call align_sync with action "status", or run `align sync --status`.',
+    );
+  });
+
+  it('two sources behind are both named, a refused token with the reconnect command', () => {
+    run('error');
+    markNeedsReauth(dbPath, { source: 'jira', scopeKey: 'yours', scope: 'yours' }, null, '2026-10-10T11:00:00.000Z');
+    const text = note(['github', 'jira'])!;
+    expect(text).toContain('GitHub: the last sync failed (run `align sync github`).');
+    expect(text).toContain('Jira: the saved token was refused (run `align connect jira`).');
+  });
+
+  it('a backlog with a complete last run is still behind', () => {
+    run('ok');
+    pendingGithub();
+    expect(note(['github'])).toContain('GitHub: 2 items still wait for their comments and reviews (run `align sync github`).');
+  });
+
+  it('is absent when everything is up to date, never read, running now, or not connected', () => {
+    expect(note(['slack'])).toBeNull();
+    run('ok');
+    expect(note(['github'])).toBeNull();
+    run('partial');
+    expect(note(['github'], { syncRunning: () => true })).toBeNull();
+    expect(note([])).toBeNull();
+  });
+
+  it('leaves Teams out: its token lasts an hour and it is read by hand', () => {
+    run('error', { source: 'teams', scopeKey: 'yours', scope: 'yours' });
+    expect(note(['teams'])).toBeNull();
+  });
+});
+
+describe('a source the person skips in this repo', () => {
+  // `align sync <source>` answers "skipped in this repo", so telling anyone to run it would repeat for ever.
+  const skipped = (id: string): boolean => id === 'github' || id === 'jira';
+
+  it.each([
+    ['failed', () => run('error')],
+    ['read only part', () => run('partial')],
+    ['never ran', () => undefined],
+    ['has discussions waiting', () => { run('ok'); pendingGithub(); }],
+  ])('a skipped source that %s has no next step and no behind note', (_state, seed) => {
+    seed();
+    const r = collectStatus(deps(['github'], { skipped }));
+    expect(r.sources.find((s) => s.id === 'github')!.next_step).toBeUndefined();
+    expect(sessionSyncNote(r)).toBeNull();
+  });
+
+  it('a refused token on a skipped source asks for nothing either', () => {
+    markNeedsReauth(dbPath, { source: 'jira', scopeKey: 'yours', scope: 'yours' }, null, '2026-10-10T11:00:00.000Z');
+    const r = collectStatus(deps(['jira'], { skipped }));
+    expect(r.sources.find((s) => s.id === 'jira')!.next_step).toBeUndefined();
+    expect(sessionSyncNote(r)).toBeNull();
+  });
+
+  it('status says it is skipped, and a source that is not skipped is still behind', () => {
+    run('error');
+    run('error', { source: 'slack', scopeKey: 'yours', scope: 'yours' });
+    const r = collectStatus(deps(['github', 'slack'], { skipped }));
+    expect(renderStatus(r)).toMatch(/^GitHub \([^)]*\): .*skipped in this repo/m);
+    expect(sessionSyncNote(r)).toContain('Slack: the last sync failed');
+    expect(sessionSyncNote(r)).not.toContain('GitHub');
   });
 });
 

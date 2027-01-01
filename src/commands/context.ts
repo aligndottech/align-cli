@@ -117,6 +117,16 @@ export function outFileProblem(repoRoot: string, rel: string): string | null {
   return null;
 }
 
+/** Loaded only here, so the other `context` commands do not pull the sync's sources in. Fails open, as a hook must. */
+async function syncNote(repoDir: string): Promise<string | null> {
+  try {
+    const { localSessionSyncNote } = await import('../lib/sync/session-note.js');
+    return localSessionSyncNote(undefined, repoDir);
+  } catch {
+    return null;
+  }
+}
+
 export function registerContextCommand(program: Command): void {
   const context = program
     .command('context')
@@ -310,11 +320,15 @@ export function registerContextCommand(program: Command): void {
       // No decisions file: a local graph is read straight from this machine (context-from-graph.ts). A file that is there, even an
       // empty one, wins: the person wrote it with `align context sync`.
       const raw = (format === 'claude' ? readableDecisions(root) : findDecisions(root)) ?? await decisionsFromLocalGraph(root);
-      if (raw === null || !raw.trim()) return;
       // trimEnd only: a full trim() would also strip leading whitespace, which is
       // part of the file's real content (e.g. an indented code block) and would
       // contradict the "raw file content" claim in the test and docs above.
-      const content = raw.trimEnd();
+      const decisions = raw === null ? '' : raw.trimEnd();
+      // A user-level hook (every host but claude) runs in any repo, so it speaks about the sync only beside decisions.
+      const note = decisions || format === 'claude' ? await syncNote(root) : null;
+      // The note goes first: a host may cut a long context at the end.
+      const content = [note, decisions].filter(Boolean).join('\n\n');
+      if (!content) return;
 
       // Same shape Claude Code's own hooks already emit elsewhere in this codebase
       // (check.ts's buildAdvisoryOutput default case) - hookSpecificOutput.additionalContext,

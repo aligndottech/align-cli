@@ -38,9 +38,9 @@ export function realSyncEnv(dbPath: string, config = createConfigStore()): SyncE
   };
 }
 
-export function realStatusDeps(dbPath: string, config = createConfigStore()): StatusDeps {
+export function realStatusDeps(dbPath: string, config = createConfigStore(), repo?: () => string | null): StatusDeps {
   return {
-    dbPath, ...scopeStatusHooks(config),
+    dbPath, ...scopeStatusHooks(config, repo),
     isConnected: (id) => config.isConnected('local', id),
     syncRunning: (id) => lockHolder(`sync-${id}`) !== undefined,
     backfill: (id) => {

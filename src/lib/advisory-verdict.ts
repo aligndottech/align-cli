@@ -2,6 +2,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, st
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { tightenFile } from './private-files.js';
+import type { Judge } from './judge-caveat.js';
 import { createHash, randomUUID } from 'node:crypto';
 
 /**
@@ -86,6 +87,8 @@ export interface StoredVerdict {
    * the schema number above stays put - an older CLI ignores the field rather than choking on it.
    */
   pickedUp?: boolean;
+  /** Which model judged it (local graph), so a clean verdict can say how much it is worth. Absent for a hosted gateway. */
+  judge?: Judge;
 }
 
 /** Which verdict, not just which change: the same change can be judged again while an earlier verdict is on its way out. */
@@ -213,7 +216,15 @@ function toVerdict(raw: unknown): StoredVerdict | null {
     adjudicated: r['adjudicated'] === true,
     conflicts,
     ...(r['pickedUp'] === true ? { pickedUp: true } : {}),
+    ...toJudge(r['judge']),
   };
+}
+
+// The model name goes into the agent's context, so it is cleaned like every other string read from the store.
+function toJudge(raw: unknown): { judge?: Judge } {
+  const j = (raw ?? {}) as Record<string, unknown>;
+  const model = clean(j['model']);
+  return model ? { judge: { provider: clean(j['provider']), model, local: j['local'] === true } } : {};
 }
 
 function toPending(raw: unknown): PendingMark | null {

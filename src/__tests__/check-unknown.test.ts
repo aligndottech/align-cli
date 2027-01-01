@@ -129,6 +129,19 @@ describe('align check on an "unknown" result', () => {
     expect(exitCode).toBeUndefined(); // falls through, no explicit exit
     expect(out).toMatch(/Aligned with decision graph/);
   });
+
+  // #719: a model's "no conflict" is printed as that, with its caution, never as "Aligned".
+  it('a model verdict prints the judge and the caution, not an "Aligned" header', async () => {
+    mockCheckAlignment.mockResolvedValue({
+      status: 'aligned', confidence: 0, relevant_decisions: [], conflicts: [],
+      judge: { provider: 'ollama', model: 'qwen2.5:7b', local: true },
+      message: 'qwen2.5:7b found no conflict with 1 related decision(s). This is not proof: small local models miss many broken decisions. Read them before you rely on it.',
+    });
+    const { exitCode, console: out } = await runCheck([]);
+    expect(exitCode).toBeUndefined();
+    expect(out).toContain('qwen2.5:7b found no conflict with 1 related decision(s). This is not proof');
+    expect(out).not.toMatch(/Aligned with decision graph/);
+  });
 });
 
 // The same invariant, on the path where the check request fails (gateway outage, auth

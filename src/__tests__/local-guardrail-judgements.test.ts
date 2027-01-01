@@ -105,6 +105,9 @@ describe('local guardrail honours local judgements', () => {
     const r = await client.checkAlignment(diffOf('x.ts'));
     expect(r.status).toBe('aligned');
     expect(r.conflicts).toEqual([]);
+    // The model did flag them: the sentence must not say it found nothing.
+    expect(r.message).toContain('A model flagged 2 decision(s) that your saved marks left out. It found no other conflict.');
+    expect(r.message).not.toContain('found no conflict with');
   });
 
   it('a later real verdict for the set shows the hit again', async () => {

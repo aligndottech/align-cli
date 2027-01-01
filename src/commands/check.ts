@@ -41,6 +41,7 @@ import { gitHead, lastCheckFor, writeLastCheck } from '../lib/curation/last-chec
 import { quote } from '../lib/curation/text.js';
 import { detectDeterministicHits, ratifiedDeterministicRules, ruleDenyReason } from '../lib/inline-rules.js';
 import { dependencyIntentQuery } from '../lib/agent/dependency-intent.js';
+import { structureIntentQuery } from '../lib/agent/structure-intent.js';
 import { redactSecrets } from '../lib/share/secret-scan.js';
 import { addedLinesDiff, judgeWithSecretCheck, SECRET_PRECHECK_ID, secretDenyReason, secretHitsInDiff } from '../lib/secret-precheck.js';
 import { decisionLinkFor } from '../lib/decision-links.js';
@@ -409,9 +410,11 @@ export function registerCheckCommand(program: Command): void {
         if (!opts.hook) writeLastCheck(lastCheckFor(diff, result, undefined, undefined, await gitHead()));
 
         if (result.status === 'aligned') {
-          console.log(chalk.green('\n  Aligned with decision graph.\n'));
+          // One model's "no conflict" is not "aligned": say which model, and that it is not proof.
+          console.log(result.judge ? `\n  ${result.message}\n` : chalk.green('\n  Aligned with decision graph.\n'));
+          const mark = result.judge ? chalk.dim('-') : chalk.green('+');
           for (const d of result.relevant_decisions.slice(0, 3)) {
-            console.log(`  ${chalk.green('+')} ${chalk.bold(d.title)}${d.successor ? chalk.yellow(` (superseded by ${quote(d.successor.title)})`) : ''}`);
+            console.log(`  ${mark} ${chalk.bold(d.title)}${d.successor ? chalk.yellow(` (superseded by ${quote(d.successor.title)})`) : ''}`);
             if (d.summary) {
               const snippet = d.summary.slice(0, 120).replace(/\n/g, ' ');
               console.log(chalk.dim(`    "${snippet}${d.summary.length > 120 ? '...' : ''}"`));
@@ -819,10 +822,14 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // How far the graph is behind this repo: one git call, beside retrieval, and never more than a note.
     const head = importedHead(cwd).catch(() => null);
     let found: RelatedDecision[] | null = null;
+    // The search on the change's own text did not answer. The sentence searches below can still name decisions, but never clear the edit.
+    let retrievalFailed = false;
     let markNotes: string[] = [];
     // A dependency the edit adds is a sentence retrieval can match; raw JSON or an import line is not
     // (src/lib/agent/dependency-intent.ts). Asked beside the raw text, in the same retrieval window.
     const depQuery = dependencyIntentQuery(payload?.tool_input, payload?.cwd ?? cwd, targetPaths.length ? targetPaths : undefined);
+    // The same for the shape of the edit: new module-level state, said in words (src/lib/agent/structure-intent.ts).
+    const shapeQuery = structureIntentQuery(payload?.tool_input, payload?.cwd ?? cwd, targetPaths.length ? targetPaths : undefined);
     const related = (query: string, intent?: string): Promise<AlignmentResult | null> =>
       Promise.race([
         // The SAME embedding retrieval `align check` uses, minus the adjudication. Plain
@@ -836,12 +843,13 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
         new Promise<null>((resolve) => setTimeout(() => resolve(null), RETRIEVAL_TIMEOUT_MS)),
       ]);
     try {
-      const [result, depResult] = await Promise.all([
-        related(text, intentLine({ filePath: intentPathOf(targetPaths) ?? filePath, text })),
-        depQuery ? related(depQuery).catch(() => null) : Promise.resolve(null),
-      ]);
-      const merged = mergeRelated(result?.relevant_decisions, depResult?.relevant_decisions);
-      found = result === null && depResult === null ? null : merged;
+      const [result, ...sentences] = await Promise.all(
+        [related(text, intentLine({ filePath: intentPathOf(targetPaths) ?? filePath, text })), ...[depQuery, shapeQuery].flatMap((q) => (q ? [related(q)] : []))]
+          .map((search) => search.catch(() => null)),
+      );
+      const merged = [result, ...sentences].reduce<NonNullable<AlignmentResult['relevant_decisions']>>((all, r) => mergeRelated(all, r?.relevant_decisions), []);
+      retrievalFailed = !result;
+      found = retrievalFailed && !merged.length ? null : merged;
       markNotes = result?.notes ?? [];
     } catch {
       found = null;
@@ -956,8 +964,11 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     renderOpts.deferredStarted = started && deferredOn;
 
     // Also when the only news is an earlier verdict: every related decision was shown already, and that is no reason to hold it back.
-    if (fresh.length || wrote.length || renderOpts.earlierVerdict) {
-      const related = buildRelatedOutput(fresh, renderOpts, wrote, false, verdict, text);
+    // A failed search with nothing new to show is still a non-answer, so it is said, never silent.
+    if (retrievalFailed && !fresh.length && !wrote.length) {
+      emit(buildUnknownOutput(renderOpts));
+    } else if (fresh.length || wrote.length || renderOpts.earlierVerdict) {
+      const related = buildRelatedOutput(fresh, renderOpts, wrote, retrievalFailed, verdict, text);
       // A null render means this host has no channel for it at this event (Gemini, Cursor and Copilot
       // CLI on a pre-edit). Marking it surfaced would make the sibling post-edit hook, the only place
       // they can hear it, skip it as already shown.
@@ -966,7 +977,8 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     }
     // Decisions found. Only a verdict that actually came back says aligned or conflicting; a failed
     // one is unknown, and "not asked" or "did not fit the window" is just related.
-    const answer: AgentUse['verdict'] = verdict.kind === 'conflicting' ? 'conflicting' : verdict.kind === 'aligned' ? 'aligned' : verdict.kind === 'no_verdict' ? 'unknown' : 'related';
+    const unanswered = verdict.kind === 'no_verdict' || (retrievalFailed && !fresh.length && !wrote.length);
+    const answer: AgentUse['verdict'] = verdict.kind === 'conflicting' ? 'conflicting' : verdict.kind === 'aligned' ? 'aligned' : unanswered ? 'unknown' : 'related';
     // Counts toward the one-time star ask (star-use.ts): local, sent nowhere, swallows its own errors. Only an answer the agent was
     // shown is a use: decisions the sibling hook surfaced moments ago are filtered out above, and repeating them is not a second one.
     if (fresh.length || wrote.length) recordStarUse(config, answer);
@@ -1340,6 +1352,7 @@ async function runDeferredAdjudication(payloadFile: string, env: EnvName): Promi
       contentHash: payload.contentHash,
       adjudicated,
       conflicts,
+      ...(result.judge ? { judge: result.judge } : {}),
     }, undefined, payload.reservation);
   } catch {
     // Fail open: no verdict. The slot runs out (PENDING_TTL_MS) and a later hook
@@ -1353,7 +1366,7 @@ async function runDeferredAdjudication(payloadFile: string, env: EnvName): Promi
 }
 
 
-// Decisions from the raw-text retrieval first, then any the dependency sentence added, one per id.
+// Decisions from the raw-text retrieval first, then any the plain-words sentences added, one per id.
 function mergeRelated<T extends { id: string }>(a: T[] | undefined, b: T[] | undefined): T[] {
   const seen = new Set<string>();
   return [...(a ?? []), ...(b ?? [])].filter((d) => !seen.has(d.id) && !!seen.add(d.id));
