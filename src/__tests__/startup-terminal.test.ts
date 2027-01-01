@@ -4,7 +4,9 @@
  * 1. a terminal 0 columns wide is treated as 80
  * 2. a real width, and a pipe with no width, are left alone
  * 3. loading the startup module fixes the process's own output streams
+ * 4. a resize that reads 0 again, even after a real width at load, is treated as 80 too
  */
+import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { giveZeroWidthAWidth } from '../lib/startup-terminal.js';
 
@@ -14,6 +16,14 @@ describe('a terminal that says it is 0 columns wide', () => {
   it('is treated as 80 columns', () => {
     const stream = { isTTY: true, columns: 0 };
     giveZeroWidthAWidth(stream);
+    expect(stream.columns).toBe(80);
+  });
+
+  it.each([0, 120])('stays usable when a resize reads 0, having started at %s columns', (start) => {
+    const stream = Object.assign(new EventEmitter(), { isTTY: true, columns: start });
+    giveZeroWidthAWidth(stream);
+    stream.columns = 0; // what Node does on SIGWINCH: re-read the size, then emit
+    stream.emit('resize');
     expect(stream.columns).toBe(80);
   });
 
