@@ -1,16 +1,14 @@
 /**
  * Align brand rendering for the terminal.
  *
- * The header is text, not pixel art: a blue triangle, the name and version, then the
- * tagline, three rows in all, the way Claude Code and Codex open. Tom, 10 Nov 2026: the
- * 7-row block 'A' looked bad beside them. Before that the CLI went through a chevron,
- * a robot head and an alien head (both read as skulls), and that block 'A'. Every pixel
- * version failed the same way: a terminal cell is too coarse to draw a logo, and a font
- * glyph renders sharp in every terminal. U+25B2 is the A's silhouette.
+ * The header draws the logo beside the name, version and tagline: the peaked A with its
+ * counter, the blue bar, and the two feet. It uses only half blocks, which every terminal
+ * font has (they are in code page 437) and which terminals paint without gaps. A terminal
+ * too narrow for it gets a one-glyph header instead, so nothing wraps.
  *
- * On a dark terminal navy text is rendered WHITE, following the logo's white knockout:
- * navy on a dark background is invisible. The blue accent has two shades for the same
- * reason, a lighter one for dark terminals and a deeper one for light ones.
+ * On a dark terminal the navy of the logo is rendered WHITE, following the logo's white
+ * knockout: navy on a dark background is invisible. The blue accent has two shades for the
+ * same reason, a lighter one for dark terminals and a deeper one for light ones.
  */
 
 export const BRAND = {
@@ -32,23 +30,25 @@ const BLUE_ON_LIGHT_256 = 26;
 const NAVY_256 = 17;
 const WHITE_256 = 231;
 
-/** The mark: one glyph, in brand blue. */
+/** The one-glyph mark, for where the logo does not fit. */
 export const MARK = '▲';
 
-/**
- * The live positioning line, taken from align-frontend's hero (src/lib/seo.ts).
- * 'Collaboration with clarity built in' is RETIRED - do not reintroduce it.
- */
-export const TAGLINE_LINES = [
-  'Your AI agents know the code.',
-  "They don't know the company.",
+/** The logo: the A and its counter, the bar (LOGO_BAR), and the feet. 13 cells wide. */
+const LOGO = [
+  '     ▄█▄     ',
+  '   ▄█▀ ▀█▄   ',
+  '  ▀▀▀▀▀▀▀▀▀  ',
+  '▀▀▀▀▀▀▀▀▀▀▀▀▀',
+  ' ▀▀▀▀   ▀▀▀▀ ',
 ] as const;
+const LOGO_BAR = 3;
+const LOGO_GAP = '   ';
 
 /**
- * The part of the headline drawn in the brand blue. Everything else in it takes the
- * heading colour.
+ * The Control headline on align.tech (align-frontend src/lib/seo.ts). The second line is
+ * drawn in the brand blue.
  */
-export const TAGLINE_ACCENT = "don't know the company.";
+export const TAGLINE_LINES = ['Your company decides.', 'Your AI follows.'] as const;
 
 /** The setup prompts draw "│  " down the left, so their text starts at column 3. */
 const INDENT = '   ';
@@ -114,17 +114,11 @@ const RESET = '\x1b[0m';
 
 export interface BannerOptions extends RenderOptions {
   version: string;
+  /** Terminal width. Defaults to stdout's; 0 or absent means unknown, so assume wide. */
+  columns?: number;
 }
 
-/** Split the second headline line into its plain lead and its accented tail. */
-function splitAccent(line: string): [string, string] {
-  const i = line.indexOf(TAGLINE_ACCENT);
-  // Fall back to colouring the whole line rather than dropping the accent silently,
-  // so a reworded tagline degrades visibly instead of losing a colour nobody notices.
-  return i < 0 ? ['', line] : [line.slice(0, i), line.slice(i)];
-}
-
-/** The header: mark, name and version on one row, the tagline on the two below. */
+/** The header: the logo with the name, version and tagline beside it. */
 export function banner(opts: BannerOptions): string {
   const color = resolveColor(opts);
   const truecolor = resolveTruecolor(opts);
@@ -132,21 +126,31 @@ export function banner(opts: BannerOptions): string {
   const bold = color ? '\x1b[1m' : '';
   const dark = resolveDark(opts);
   const blue = color ? fg(dark ? BLUE_RGB : BLUE_ON_LIGHT_RGB, accent256({ dark }), truecolor) : '';
-  // The headline takes the heading colour, white on dark and navy on light, so it reads
-  // against whichever ground the terminal has.
-  const headline = color ? fg(dark ? WHITE_RGB : NAVY_RGB, dark ? WHITE_256 : NAVY_256, truecolor) : '';
+  // The headline and the letter take the heading colour, white on dark and navy on light,
+  // so they read against whichever ground the terminal has.
+  const ink = color ? fg(dark ? WHITE_RGB : NAVY_RGB, dark ? WHITE_256 : NAVY_256, truecolor) : '';
   const reset = color ? RESET : '';
-  const [lead, accent] = splitAccent(TAGLINE_LINES[1]);
 
   // Registered, not TM: Align is a registered trademark. Version only: a graph label
   // ('local graph', 'personal cloud') cannot go here, because both callers print this
   // BEFORE they know which graph is in play, and guessing 'local' at a cloud user
   // implies their data stayed on the machine when it did not.
-  return [
-    `${blue}${MARK}${reset}  ${bold}Align®${reset} ${dim}v${opts.version}${reset}`,
-    `${INDENT}${headline}${TAGLINE_LINES[0]}${reset}`,
-    `${INDENT}${headline}${lead}${reset}${blue}${accent}${reset}`,
-  ].join('\n');
+  const name = `${bold}Align®${reset} ${dim}v${opts.version}${reset}`;
+  const [first, second] = [`${ink}${TAGLINE_LINES[0]}${reset}`, `${blue}${TAGLINE_LINES[1]}${reset}`];
+
+  const columns = opts.columns || process.stdout.columns || 80;
+  const textWidth = Math.max(`Align® v${opts.version}`.length, ...TAGLINE_LINES.map((l) => l.length));
+  if (columns < LOGO[0].length + LOGO_GAP.length + textWidth) {
+    return [`${blue}${MARK}${reset}  ${name}`, `${INDENT}${first}`, `${INDENT}${second}`].join('\n');
+  }
+
+  const beside = ['', name, first, second, ''];
+  return LOGO.map((row, i) => {
+    const text = beside[i];
+    // No trailing blanks on the rows with nothing beside them.
+    const art = text ? row : row.trimEnd();
+    return `${i === LOGO_BAR ? blue : ink}${art}${reset}${text ? `${LOGO_GAP}${text}` : ''}`;
+  }).join('\n');
 }
 
 /** One consistent intro chip for every command: navy on blue, or white on the deeper blue. */
