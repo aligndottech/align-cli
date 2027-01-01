@@ -64,6 +64,33 @@ describe('resolveOllamaWindow via tryOllama', () => {
     expect(lines()[1]).toContain('6000');
   });
 
+  it('says a repeated warning once, and speaks again when the window recovers or goes back', async () => {
+    const lines = () => errorSpy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('context window') || l.includes('OLLAMA_CONTEXT_LENGTH='));
+    const window = (n: number) => ollamaWith({ ok: true, body: { model_info: { 'llama.context_length': n } } });
+    vi.stubEnv('OLLAMA_CONTEXT_LENGTH', 'abc');
+    ollamaWith({ ok: false, status: 404 });
+    await callChatDetailed('sys', 'usr');
+    await callChatDetailed('sys', 'usr');
+    expect(lines()).toHaveLength(1); // the floor warning
+
+    window(7000);
+    await callChatDetailed('sys', 'usr');
+    await callChatDetailed('sys', 'usr');
+    expect(lines().slice(1)).toEqual([expect.stringContaining('ignoring OLLAMA_CONTEXT_LENGTH="abc"'), expect.stringContaining('7000 tokens')]);
+
+    vi.stubEnv('OLLAMA_CONTEXT_LENGTH', ''); // its warning names the window, so it changes with it
+    window(7500);
+    await callChatDetailed('sys', 'usr');
+    window(7000);
+    await callChatDetailed('sys', 'usr');
+    expect(lines().slice(3).map((l) => /of (\d+) tokens/.exec(l)?.[1])).toEqual(['7500', '7000']);
+
+    ollamaWith({ ok: false, status: 404 });
+    await callChatDetailed('sys', 'usr');
+    expect(lines().at(-1)).toContain('HTTP 404');
+    expect(lines()).toHaveLength(6);
+  });
+
   it('sends the reported context_length as num_ctx', async () => {
     ollamaWith({ ok: true, body: { model_info: { 'llama.context_length': 8192 } } });
 
