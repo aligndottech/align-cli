@@ -123,11 +123,9 @@ decision graph". The JSON result keeps status `aligned` and exit code `0`, carri
 `"judge": {"provider", "model", "local"}`, and reports `confidence` 0. A hosted gateway sends no
 `judge`, and its output is unchanged. Do not read `aligned` with a `judge` as a guarantee.
 
-Models miss broken rules. In a small test (12 short diffs that each broke one decision of a public
-Python repo, eight rules per call), `qwen2.5:7b` caught between 1 and 4 of them, depending on where
-the broken rule sat in the list. It is one model and one repo, so read it as a warning, not as an
-accuracy figure. Rewording the prompt did not help in that test. A hosted model with your own key
-(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and the others) is a different judge, and it can miss too.
+Models miss broken rules, and a small local model can miss many of them. A hosted model with your own
+key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and the others) is a different judge, and it can miss
+too.
 
 ## Secrets in the diff
 
