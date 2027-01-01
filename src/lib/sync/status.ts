@@ -150,11 +150,51 @@ export function collectStatus(d: StatusDeps): { sources: SourceStatus[]; rows_aw
     else if (s.status === 'needs_reauth') s.next_step = `The provider refused the saved token. Ask the person to run: align connect ${id}`;
     else if (s.status === 'blocked') s.next_step = d.blockedScope!(id)!;
     else if (id === 'teams') s.next_step = TEAMS_NOTE;
+    else if (!s.running) {
+      const todo = whatToRun(s);
+      if (todo !== undefined) s.next_step = todo;
+    }
     const waiting = connected ? d.pendingScope?.(id) : undefined;
     if (waiting !== undefined) s.next_step = `Team scope for ${id} is waiting for you to confirm (${waiting}): run \`align sync ${id}\` (it will show what it reads)`;
     return s;
   });
   return { sources, rows_awaiting_relink: unfinishedCount(d.dbPath, EMBEDDING_MODEL_ID) };
+}
+
+/** What stopped and what to run, for a source that `align sync` can move on. A hole the sync no longer waits for is not one. */
+function whatToRun(s: SourceStatus): string | undefined {
+  const run = `\`align sync ${s.id}\``;
+  if (s.status === 'never') return `Nothing has been read yet. To read it, run ${run}.`;
+  if (s.status === 'error') return `The last sync failed. To try again, run ${run}. After a rate limit, wait first.`;
+  if (s.status === 'partial' && s.persistent_hole === undefined) return `The last sync read only part. To carry on, run ${run}. After a rate limit, wait first.`;
+  if (s.discussion_pending) return `${s.discussion_pending} items still wait for their comments and reviews. Each ${run} reads more.`;
+  return undefined;
+}
+
+/** Why one source is behind, for the session note, or undefined when it is not. */
+function behind(s: SourceStatus): string | undefined {
+  const run = `(run \`align sync ${s.id}\`)`;
+  if (s.status === 'needs_reauth') return `the saved token was refused (run \`align connect ${s.id}\`)`;
+  const pending = s.discussion_pending ? `${s.discussion_pending} items still wait for their comments and reviews` : undefined;
+  const stopped = s.status === 'error' ? 'the last sync failed'
+    : s.status === 'partial' && s.persistent_hole === undefined ? 'the last sync read only part'
+    : undefined;
+  if (stopped !== undefined) return `${stopped}${pending ? `, and ${pending}` : ''} ${run}`;
+  return pending ? `${pending} ${run}` : undefined;
+}
+
+/**
+ * One short note for the start of an agent session when a connected source is behind, or null. It carries source names,
+ * counts and commands only: no scope, no item text, no URL, so nothing a provider wrote reaches the model this way.
+ * Teams is left out: its token lasts about an hour and it is read by hand.
+ */
+export function sessionSyncNote(r: { sources: SourceStatus[] }): string | null {
+  const notes = r.sources
+    .filter((s) => s.connected && s.id !== 'teams' && !s.running)
+    .flatMap((s) => { const why = behind(s); return why === undefined ? [] : [`${s.label}: ${why}.`]; });
+  if (notes.length === 0) return null;
+  return `Align sync is behind. ${notes.join(' ')} If the user asks what Align knows or whether it is up to date, say this in one line. `
+    + 'For details, call align_sync with action "status", or run `align sync --status`.';
 }
 
 /** Plain text for the CLI and for the `text` field of the tool result. Connected sources only. */

@@ -142,6 +142,12 @@ on this machine, it reads the active decisions for this repo straight from the l
 instead, so a fresh setup starts every session with them. With neither it prints nothing. It
 makes no network call, so it fits inside a hook. `align setup` writes the hook.
 
+With a local graph, the hook also says when a connected source is behind: a refused token, a
+failed or partial sync, or items still waiting for their comments and reviews. It names the
+source, the count and the command to run, and nothing else from the source. With no decisions to
+print, only Claude Code's project hook prints that note. Teams is left out, because you refresh it
+by hand. `align sync --status` gives the full detail.
+
 ### What each agent allows (read 2026-11-18)
 
 Every cell below comes from the agent's own documentation on that date, not from the
