@@ -413,6 +413,14 @@ describe("connectDetectedAgents - the zero-editors message", () => {
     expect(all).toMatch(/^No agent found a GLOBAL config/);
     expect(all).toContain("per-machine entry");
   });
+
+  // align-cli#764 item 5: Claude Code ranks .mcp.json above the user entry, so the per-machine snippet cannot fix it there.
+  it("on Windows it tells a Claude Code user to add a local-scope entry, which outranks the project file", () => {
+    setPlatform("win32");
+    detectEditors.mockReturnValue([]);
+    connectDetectedAgents("local", { approved: true, projectMcpWritten: true });
+    expect(logged.join("\n")).toContain("claude mcp add --scope local align -- cmd /c align mcp --env local");
+  });
 });
 
 // mcp_wired is a funnel stage - the emitter fires from inside
@@ -533,7 +541,9 @@ describe('connectDetectedAgents - what it claims .mcp.json covers', () => {
     const all = logged.join('\n');
     expect(all).not.toContain('need nothing further');
     expect(all).toMatch(/Windows cannot spawn/i);
-    expect(all).toMatch(/claude code and pi need the per-machine entry/i);
+    // pi takes the per-machine entry; Claude Code ranks .mcp.json above it, so it gets a local-scope command.
+    expect(all).toMatch(/pi needs the per-machine entry/i);
+    expect(all).toContain('claude mcp add --scope local align -- cmd /c align mcp');
   });
 
   it('still says the project file covers them on macOS and Linux, where it does', async () => {

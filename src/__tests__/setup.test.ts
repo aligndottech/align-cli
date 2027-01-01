@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearTelemetryEnv } from './helpers/telemetry-env.js';
 import { vendorFetch } from './helpers/vendor-fetch.js';
+import { restorePlatform, setPlatform } from './helpers/platform.js';
 import type * as McpSetup from '../lib/mcp-setup.js';
 import type * as AgentRules from '../lib/agent-rules.js';
 import { Command } from 'commander';
@@ -513,6 +514,21 @@ describe('align setup', () => {
   });
 
   describe('deterministic auto-alignment', () => {
+    it('team path on Windows: the committed .mcp.json is not a connection, and the command carries no --env for prod', async () => {
+      const { log } = await import('@clack/prompts');
+      setPlatform('win32');
+      try {
+        mockSetupAgentAlignment.mockReturnValueOnce(['.mcp.json']);
+        await makeProgram().parseAsync(['node', 'align', '--env', 'prod', '--approve']);
+      } finally {
+        restorePlatform();
+      }
+      const info = (log.info as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+      expect(info).not.toContain('Your agent is connected: Claude Code.');
+      expect(info).toContain('claude mcp add --scope local align -- cmd /c align mcp');
+      expect(info).not.toContain('cmd /c align mcp --env');
+    });
+
     it('writes the PostToolUse hook + nudge files in the cloud path', async () => {
       await makeProgram().parseAsync(['node', 'align', '--env', 'prod', '--approve']);
       expect(mockSetupAgentAlignment).toHaveBeenCalledWith(
@@ -2468,6 +2484,42 @@ describe('align setup', () => {
         await makeProgram().parseAsync(['node', 'align', '--local', '--approve']);
         expect(await infoLines()).toContain('Your agent is connected: Claude Code.');
         expect(await fullOutro()).not.toContain('once a coding agent is installed');
+      });
+    });
+
+    // align-cli#764 item 5. The committed .mcp.json starts a bare `align`, which Windows cannot spawn,
+    // and Claude Code ranks that file above the user's own entry. "Connected" was false there.
+    describe('on Windows, Claude Code wired only through the committed .mcp.json', () => {
+      const FIX = 'claude mcp add --scope local align -- cmd /c align mcp --env local';
+      afterEach(restorePlatform);
+
+      it('--repo-only: does not say Claude Code is connected, and gives the command that is', async () => {
+        setPlatform('win32');
+        mockSetupAgentAlignment.mockReturnValueOnce(WITH_PROJECT_MCP);
+        await makeProgram().parseAsync(['node', 'align', '--local', '--repo-only', '--approve']);
+        const info = await infoLines();
+        expect(info).not.toContain('Your agent is connected: Claude Code.');
+        expect(info).toContain(FIX);
+      });
+
+      it('still names an agent connected through its own config, and still warns about Claude Code', async () => {
+        setPlatform('win32');
+        const { detectEditors } = await import('../lib/mcp-setup.js');
+        vi.mocked(detectEditors).mockReturnValue([CURSOR]);
+        mockSetupAgentAlignment.mockReturnValueOnce(WITH_PROJECT_MCP);
+        await makeProgram().parseAsync(['node', 'align', '--local', '--approve']);
+        const info = await infoLines();
+        expect(info).toContain('Your agent is connected: Cursor.');
+        expect(info).toContain(FIX);
+      });
+
+      it('the same flags on Linux say connected and print no Windows command', async () => {
+        setPlatform('linux');
+        mockSetupAgentAlignment.mockReturnValueOnce(WITH_PROJECT_MCP);
+        await makeProgram().parseAsync(['node', 'align', '--local', '--repo-only', '--approve']);
+        const info = await infoLines();
+        expect(info).toContain('Your agent is connected: Claude Code.');
+        expect(info).not.toContain('claude mcp add');
       });
     });
 

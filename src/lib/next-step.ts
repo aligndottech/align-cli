@@ -66,6 +66,31 @@ export function agentConnectedLine(agents: string[]): string | undefined {
   return `Your agent is connected: ${agents.join(', ')}.`;
 }
 
+/** Windows only: Claude Code's own command for a local-scope entry, the one scope ranked above .mcp.json. */
+export function claudeLocalScopeCommand(envName: EnvName): string {
+  return `claude mcp add --scope local align -- cmd /c align mcp${envName === 'prod' ? '' : ` --env ${envName}`}`;
+}
+
+/**
+ * What setup says about who can reach the graph. On Windows the project .mcp.json is not a
+ * connection: it is committed, so it starts a bare `align`, which Windows cannot spawn, and Claude
+ * Code ranks it above the user's own entry (local, then project, then user). Only a local-scope
+ * entry outranks it, so name that command instead of claiming Claude Code is connected.
+ */
+export function agentConnectionLines(o: { agents: string[]; projectAgents: string[]; envName: EnvName; platform?: string }): string[] {
+  const blocked = (o.platform ?? process.platform) === 'win32' && o.projectAgents.includes('Claude Code');
+  const connected = agentConnectedLine(blocked ? o.agents.filter((a) => a !== 'Claude Code') : o.agents);
+  const lines = connected ? [connected] : [];
+  if (blocked) {
+    lines.push(
+      "Claude Code needs one more step on Windows. This project's .mcp.json starts a bare `align`, which Windows " +
+      'cannot start, and Claude Code uses that file ahead of your user config. Unless you have done it already, ' +
+      `run this once in this folder: ${claudeLocalScopeCommand(o.envName)}`,
+    );
+  }
+  return lines;
+}
+
 /**
  * A decision title is only quoted into "why did we X?" when X is a base-form verb
  * phrase, so the result is a sentence. A raw commit subject is not one: "fix: error throwing in

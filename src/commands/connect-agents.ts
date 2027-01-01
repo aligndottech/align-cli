@@ -4,6 +4,7 @@ import { alignServerEntry, detectEditors, type EditorTarget, writeMcpConfig } fr
 import { codexHookTrustNotice, editedHookNotice } from '../lib/user-hooks.js';
 import type { EnvName } from '../lib/config.js';
 import { envFlag } from '../lib/destination-name.js';
+import { claudeLocalScopeCommand } from '../lib/next-step.js';
 import { foreignNotice, keptConnectionNotice } from '../lib/foreign-env.js';
 
 /**
@@ -46,8 +47,9 @@ export async function connectDetectedAgents(
     // On Windows the project file is NOT sufficient, and saying it is would be the same
     // defect restated in prose. `.mcp.json` is committed and read by the whole team, so it
     // keeps the portable bare `align` - which is exactly the command a Windows client cannot
-    // spawn. So on Windows those two clients need the per-machine entry as well, and this is
-    // the one place a user with no global agent config is told anything at all.
+    // spawn. So on Windows pi needs the per-machine entry as well, Claude Code needs a local-scope
+    // one (it ranks .mcp.json above the user entry), and this is the one place a user with no
+    // global agent config is told anything at all.
     const win = process.platform === 'win32';
     const covered = !win && opts.projectMcpWritten === true;
     // On POSIX the two project files connect Claude Code and pi, and "Your agent is connected" prints
@@ -58,7 +60,8 @@ export async function connectDetectedAgents(
     const projectNote = win
       ? `The project's .mcp.json and .pi/mcp.json${written ? ' (written above)' : ', if present,'} keep the portable ` +
         '`align` command so it works for the whole team, and Windows cannot spawn that one - so on this machine ' +
-        'Claude Code and pi need the per-machine entry below too. '
+        'pi needs the per-machine entry below too. Claude Code uses .mcp.json ahead of your user config, so for ' +
+        `Claude Code run this in the project folder: ${claudeLocalScopeCommand(envName)}. `
       : written
         ? 'Claude Code and pi already read the project files written above (.mcp.json for Claude Code, ' +
           '.pi/mcp.json for pi), so those need nothing further. '

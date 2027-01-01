@@ -45,7 +45,7 @@ import { printBanner } from '../lib/brand.js';
 import { guardedPrompt } from '../lib/prompt-guard.js';
 import { setupSummaryLine, unresolvedGaps } from '../lib/connect-prompt.js';
 import { createSetupFunnel, type SetupFunnel } from '../lib/setup-funnel.js';
-import { agentConnectedLine, agentNotConnectedLine, agentTryLead, orderAgents, projectAgentsFromWritten, renderStarterPrompts, shellEditBackstopLine, starterPrompts } from '../lib/next-step.js';
+import { agentConnectionLines, agentNotConnectedLine, agentTryLead, orderAgents, projectAgentsFromWritten, renderStarterPrompts, shellEditBackstopLine, starterPrompts } from '../lib/next-step.js';
 import { getHotFile } from '../lib/hot-file.js';
 import { claudeCodeExists } from '../lib/claude-presence.js';
 import { projectForeignNotice } from '../lib/foreign-env.js';
@@ -823,10 +823,9 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
   // project file a few lines up, never saw it. The question itself moves to the outro's
   // last line, where it is the one thing left to do.
   const agents = orderAgents({ project: projectAgents, global: localAgents.wired });
-  const connectedLine = agentConnectedLine(agents);
-  if (connectedLine) {
+  for (const line of agentConnectionLines({ agents, projectAgents, envName: 'local' })) {
     console.log('');
-    p.log.info(chalk.dim(connectedLine));
+    p.log.info(chalk.dim(line));
   }
 
   // The first checkpoint at which the local env is initialised, so a local-mode
@@ -1787,10 +1786,9 @@ async function runCloudSetup(ctx: {
   // Only when something was actually WIRED, not merely detected - and the project .mcp.json
   // counts, which it did not before: this printed only for a global config, so a
   // Claude-Code-only user never saw it.
-  const connectedLine = agentConnectedLine(agents);
-  if (connectedLine) {
+  for (const line of agentConnectionLines({ agents, projectAgents, envName })) {
     console.log('');
-    p.log.info(chalk.dim(connectedLine));
+    p.log.info(chalk.dim(line));
   }
 
   // The question names a decision the wizard just put in the graph, read straight back
