@@ -83,7 +83,7 @@ is listed on its own page, and a test keeps that page true.
   shell tool) shows no notice and sends nothing else. After the notice: a random id generated once for this machine,
   the CLI version, your OS on the first run, the command name (never its arguments), and on a
   handful of milestone pings (setup finished, an import finishing, an agent wired up or
-  opened, the first useful answer) which milestone it was, plus a count and the agent's name
+  opened, the first useful answer or exported decisions file) which milestone it was, plus a count and the agent's name
   for a session import, the agent's name when `align` opens it, and for each source a sync
   finishes, the kind of source (such as `github`), how many items it stored, how it went and
   what started it. Never code, decision text, or file, repo or org names.
