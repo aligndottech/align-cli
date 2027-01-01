@@ -6,28 +6,17 @@
  * font has (they are in code page 437) and which terminals paint without gaps. A terminal
  * too narrow for it gets a one-glyph header instead, so nothing wraps.
  *
- * On a dark terminal the navy of the logo is rendered WHITE, following the logo's white
- * knockout: navy on a dark background is invisible. The blue accent has two shades for the
- * same reason, a lighter one for dark terminals and a deeper one for light ones.
+ * The letter, the feet and the first headline line take the terminal's own text colour, and one blue reads on
+ * dark and light alike. Nothing asks whether the background is dark: most terminals do not say.
  */
 
-export const BRAND = {
-  /** The accent on a dark background. */
-  blue: '#8cb0ff',
-  /** The accent on a light background. */
-  blueOnLight: '#2f5bea',
-  navy: '#022863',
-} as const;
+export const BRAND = { blue: '#4b7bff' } as const;
 
-const BLUE_RGB: [number, number, number] = [140, 176, 255];
-const BLUE_ON_LIGHT_RGB: [number, number, number] = [47, 91, 234];
-const NAVY_RGB: [number, number, number] = [2, 40, 99];
+const BLUE_RGB: [number, number, number] = [75, 123, 255];
 const WHITE_RGB: [number, number, number] = [255, 255, 255];
 
 // 256-colour approximations, for terminals that report colour but not truecolor.
-const BLUE_256 = 111;
-const BLUE_ON_LIGHT_256 = 26;
-const NAVY_256 = 17;
+const BLUE_256 = 69;
 const WHITE_256 = 231;
 
 /** The one-glyph mark, for where the logo does not fit. */
@@ -58,8 +47,6 @@ export interface RenderOptions {
   color?: boolean;
   /** Use 24-bit colour. Defaults to reading COLORTERM. */
   truecolor?: boolean;
-  /** Dark terminal background, which decides whether text is white or navy. */
-  dark?: boolean;
 }
 
 function resolveColor(o: RenderOptions): boolean {
@@ -76,30 +63,14 @@ function resolveTruecolor(o: RenderOptions): boolean {
   return ct === 'truecolor' || ct === '24bit';
 }
 
-function resolveDark(o: RenderOptions): boolean {
-  if (typeof o.dark === 'boolean') return o.dark;
-  // COLORFGBG is "fg;bg"; a bg of 0-6 or 8 means a dark background. Absent on most
-  // terminals, and dark is the safer default: white text on an unexpectedly light
-  // background is faint, whereas navy on an unexpectedly dark one is unreadable.
-  const fgbg = process.env['COLORFGBG'];
-  if (fgbg) {
-    const bg = Number(fgbg.split(';').pop());
-    if (Number.isFinite(bg)) return bg <= 6 || bg === 8;
-  }
-  return true;
-}
-
 /** The accent as a hex string, for callers that style with chalk. */
-export function accentHex(o: RenderOptions = {}): string {
-  return resolveDark(o) ? BRAND.blue : BRAND.blueOnLight;
+export function accentHex(): string {
+  return BRAND.blue;
 }
 
-/**
- * The accent as a 256-colour code. Chosen by hand: chalk's nearest match for the light
- * background blue is much fainter on white.
- */
-export function accent256(o: RenderOptions = {}): number {
-  return resolveDark(o) ? BLUE_256 : BLUE_ON_LIGHT_256;
+/** The accent as a 256-colour code, chosen by hand rather than by chalk's nearest match. */
+export function accent256(): number {
+  return BLUE_256;
 }
 
 function fg(rgb: [number, number, number], c256: number, truecolor: boolean): string {
@@ -124,11 +95,7 @@ export function banner(opts: BannerOptions): string {
   const truecolor = resolveTruecolor(opts);
   const dim = color ? '\x1b[2m' : '';
   const bold = color ? '\x1b[1m' : '';
-  const dark = resolveDark(opts);
-  const blue = color ? fg(dark ? BLUE_RGB : BLUE_ON_LIGHT_RGB, accent256({ dark }), truecolor) : '';
-  // The headline and the letter take the heading colour, white on dark and navy on light,
-  // so they read against whichever ground the terminal has.
-  const ink = color ? fg(dark ? WHITE_RGB : NAVY_RGB, dark ? WHITE_256 : NAVY_256, truecolor) : '';
+  const blue = color ? fg(BLUE_RGB, BLUE_256, truecolor) : '';
   const reset = color ? RESET : '';
 
   // Registered, not TM: Align is a registered trademark. Version only: a graph label
@@ -136,7 +103,7 @@ export function banner(opts: BannerOptions): string {
   // BEFORE they know which graph is in play, and guessing 'local' at a cloud user
   // implies their data stayed on the machine when it did not.
   const name = `${bold}Align®${reset} ${dim}v${opts.version}${reset}`;
-  const [first, second] = [`${ink}${TAGLINE_LINES[0]}${reset}`, `${blue}${TAGLINE_LINES[1]}${reset}`];
+  const [first, second] = [TAGLINE_LINES[0], `${blue}${TAGLINE_LINES[1]}${reset}`];
 
   const columns = opts.columns || process.stdout.columns || 80;
   const textWidth = Math.max(`Align® v${opts.version}`.length, ...TAGLINE_LINES.map((l) => l.length));
@@ -149,19 +116,17 @@ export function banner(opts: BannerOptions): string {
     const text = beside[i];
     // No trailing blanks on the rows with nothing beside them.
     const art = text ? row : row.trimEnd();
-    return `${i === LOGO_BAR ? blue : ink}${art}${reset}${text ? `${LOGO_GAP}${text}` : ''}`;
+    const drawn = i === LOGO_BAR ? `${blue}${art}${reset}` : art;
+    return `${drawn}${text ? `${LOGO_GAP}${text}` : ''}`;
   }).join('\n');
 }
 
-/** One consistent intro chip for every command: navy on blue, or white on the deeper blue. */
+/** One consistent intro chip for every command: white on the brand blue. */
 export function commandIntro(label: string, opts: RenderOptions = {}): string {
   const color = resolveColor(opts);
   if (!color) return ` ${label} `;
   const truecolor = resolveTruecolor(opts);
-  const paint = resolveDark(opts)
-    ? `${bg(BLUE_RGB, BLUE_256, truecolor)}${fg(NAVY_RGB, NAVY_256, truecolor)}`
-    : `${bg(BLUE_ON_LIGHT_RGB, BLUE_ON_LIGHT_256, truecolor)}${fg(WHITE_RGB, WHITE_256, truecolor)}`;
-  return `${paint} ${label} ${RESET}`;
+  return `${bg(BLUE_RGB, BLUE_256, truecolor)}${fg(WHITE_RGB, WHITE_256, truecolor)} ${label} ${RESET}`;
 }
 
 /**

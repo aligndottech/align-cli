@@ -7,13 +7,15 @@ const ESC = '\x1b';
 // eslint-disable-next-line no-control-regex -- ESC is the thing under test here
 const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
 
-// The accent is a lighter blue on a dark terminal and a deeper one on a light terminal.
-const ON_DARK = '38;2;140;176;255';
-const ON_LIGHT = '38;2;47;91;234';
+// One blue for every terminal. The letter and headline use the terminal's own text colour, so nothing here
+// depends on guessing whether the background is dark.
+const ACCENT = '38;2;75;123;255';
+// eslint-disable-next-line no-control-regex -- ESC is the thing under test here
+const colourCodes = (line: string) => line.match(/\x1b\[[34]8;[0-9;]*m/g) ?? [];
 
 describe('BRAND palette', () => {
-  it('uses the exact brand hex values from the logo', () => {
-    expect(BRAND).toEqual({ blue: '#8cb0ff', blueOnLight: '#2f5bea', navy: '#022863' });
+  it('is one blue that reads on a dark and on a light background', () => {
+    expect(BRAND).toEqual({ blue: '#4b7bff' });
   });
 });
 
@@ -23,9 +25,7 @@ describe('the header', () => {
   const plain = (o: Partial<Parameters<typeof banner>[0]> = {}) =>
     strip(banner({ version: '1.2.3', color: false, columns: 80, ...o })).split('\n');
   const rows = (o: Partial<Parameters<typeof banner>[0]> = {}) =>
-    banner({ version: '1.2.3', color: true, truecolor: true, dark: true, columns: 80, ...o }).split('\n');
-  const WHITE = '38;2;255;255;255';
-  const NAVY = '38;2;2;40;99';
+    banner({ version: '1.2.3', color: true, truecolor: true, columns: 80, ...o }).split('\n');
 
   it('is the five-row logo with the name and tagline beside it', () => {
     expect(plain()).toEqual([
@@ -37,21 +37,21 @@ describe('the header', () => {
     ]);
   });
 
-  it('paints only the bar blue, and the rest of the logo in the heading colour', () => {
+  it('paints only the bar, and leaves the rest of the logo in the terminal\'s own colour', () => {
     const out = rows();
-    expect(out[3]).toContain(`\x1b[${ON_DARK}m▀▀▀▀▀▀▀▀▀▀▀▀▀`);
-    for (const i of [0, 1, 2, 4]) {
-      expect(out[i]).toContain(`\x1b[${WHITE}m`);
-      expect(strip(out[i] as string).slice(0, 13)).toMatch(/[▄█▀]/);
-    }
-    for (const i of [0, 4]) expect(out[i]).not.toContain(ON_DARK);
+    expect(out[3]).toContain(`\x1b[${ACCENT}m▀▀▀▀▀▀▀▀▀▀▀▀▀`);
+    for (const i of [0, 4]) expect(colourCodes(out[i] as string)).toEqual([]);
+    expect(colourCodes(out[1] as string)).toEqual([]);
   });
 
-  it('draws the logo navy with the deeper blue bar on a light terminal', () => {
-    const out = rows({ dark: false });
-    expect(out[0]).toContain(`\x1b[${NAVY}m`);
-    expect(out[3]).toContain(`\x1b[${ON_LIGHT}m▀`);
-    expect(out[0]).not.toContain(WHITE);
+  // A terminal that says it is light, or dark, or nothing, gets the same bytes: there is one logo.
+  it('ignores what the terminal says about its background', () => {
+    const drawn = ['15;0', '0;15', undefined].map((fgbg) => {
+      vi.stubEnv('COLORFGBG', fgbg);
+      return rows().join('\n');
+    });
+    vi.unstubAllEnvs();
+    expect(new Set(drawn).size).toBe(1);
   });
 
   it('emits no escape codes with colour off', () => {
@@ -59,10 +59,8 @@ describe('the header', () => {
   });
 
   it('uses 256 colours when truecolor is not available', () => {
-    expect(rows({ truecolor: false })[3]).toContain('\x1b[38;5;111m▀');
-    expect(rows({ truecolor: false })[0]).toContain('38;5;231m');
-    expect(rows({ truecolor: false, dark: false })[3]).toContain('\x1b[38;5;26m▀');
-    expect(rows({ truecolor: false, dark: false })[0]).toContain('38;5;17m');
+    expect(rows({ truecolor: false })[3]).toContain('\x1b[38;5;69m▀');
+    expect(colourCodes(rows({ truecolor: false })[0] as string)).toEqual([]);
   });
 
   it('sets the name bold and the version dim', () => {
@@ -114,20 +112,18 @@ describe('banner', () => {
 });
 
 describe('only the second headline line is blue', () => {
-  const WHITE = '38;2;255;255;255';
   const lineWith = (needle: string) =>
-    banner({ version: '1.2.3', color: true, truecolor: true, dark: true, columns: 36 })
+    banner({ version: '1.2.3', color: true, truecolor: true, columns: 36 })
       .split('\n')
       .find((l) => strip(l).includes(needle)) ?? '';
 
-  it('renders the first headline line in the heading colour, not the accent', () => {
-    const line = lineWith('Your company decides.');
-    expect(line).toContain(WHITE);
-    expect(line).not.toContain(ON_DARK);
+  it('renders the first headline line in the terminal\'s own colour', () => {
+    expect(lineWith('Your company decides.')).toContain('Your company decides.');
+    expect(colourCodes(lineWith('Your company decides.'))).toEqual([]);
   });
 
   it('renders the second line in the accent', () => {
-    expect(lineWith('Your AI follows.')).toContain(`\x1b[${ON_DARK}mYour AI follows.`);
+    expect(lineWith('Your AI follows.')).toContain(`\x1b[${ACCENT}mYour AI follows.`);
   });
 });
 
@@ -153,19 +149,14 @@ describe('commandIntro', () => {
 
   it('drops the off-brand magenta and ANSI blue the CLI used before', () => {
     // 15 intros were bgMagenta / bgBlue / unstyled. One helper, the brand colour, everywhere.
-    const out = commandIntro('align setup', { color: true, truecolor: true, dark: true });
+    const out = commandIntro('align setup', { color: true, truecolor: true });
     // eslint-disable-next-line no-control-regex -- ESC is the thing under test here
     expect(out).not.toMatch(/\x1b\[(45|44|105|104)m/);
   });
 
-  it('is navy on the lighter blue on a dark terminal', () => {
-    expect(commandIntro('align setup', { color: true, truecolor: true, dark: true }))
-      .toBe(`\x1b[48;2;140;176;255m\x1b[38;2;2;40;99m align setup \x1b[0m`);
-  });
-
-  it('is white on the deeper blue on a light terminal, where navy on blue is hard to read', () => {
-    expect(commandIntro('align setup', { color: true, truecolor: true, dark: false }))
-      .toBe(`\x1b[48;2;47;91;234m\x1b[38;2;255;255;255m align setup \x1b[0m`);
+  it('is white on the brand blue, which reads on any terminal', () => {
+    expect(commandIntro('align setup', { color: true, truecolor: true }))
+      .toBe(`\x1b[48;2;75;123;255m\x1b[38;2;255;255;255m align setup \x1b[0m`);
   });
 });
 
@@ -181,36 +172,20 @@ describe('agent screen theme', () => {
 
   const styles = ['brand', 'link', 'key'] as const;
 
-  it.each(styles)('%s is the dark-terminal blue when the terminal background is dark', (style) => {
-    vi.stubEnv('COLORFGBG', '15;0');
-    expect(theme[style]('x')).toContain(ON_DARK);
+  it.each(styles)('%s is the brand blue', (style) => {
+    expect(theme[style]('x')).toContain(ACCENT);
   });
 
-  it.each(styles)('%s is the light-terminal blue when the terminal background is light', (style) => {
-    vi.stubEnv('COLORFGBG', '0;15');
-    expect(theme[style]('x')).toContain(ON_LIGHT);
-  });
-
-  it('assumes a dark background when the terminal does not say', () => {
-    vi.stubEnv('COLORFGBG', undefined);
-    expect(theme.key('x')).toContain(ON_DARK);
-  });
-
-  // chalk would turn the lighter accent into bright white here, which is no accent at all.
-  it.each(['15;0', '0;15'])('keeps a blue accent in a 16-colour terminal (COLORFGBG %s)', (fgbg) => {
-    vi.stubEnv('COLORFGBG', fgbg);
+  // chalk would turn a light accent into bright white here, which is no accent at all.
+  it('keeps a blue accent in a 16-colour terminal', () => {
     chalk.level = 1;
     for (const style of styles) expect(theme[style]('x')).toContain(`${ESC}[94m`);
   });
 
-  it.each([
-    ['dark', '15;0', true, 111],
-    ['light', '0;15', false, 26],
-  ] as const)('uses the same 256-colour accent as the header on a %s terminal', (_, fgbg, dark, code) => {
-    vi.stubEnv('COLORFGBG', fgbg);
+  it('uses the same 256-colour accent as the header', () => {
     chalk.level = 2;
-    const header = banner({ version: '1.2.3', color: true, truecolor: false, dark, columns: 80 }).split('\n')[3];
-    expect(header).toContain(`${ESC}[38;5;${code}m▀`);
-    for (const style of styles) expect(theme[style]('x')).toContain(`${ESC}[38;5;${code}m`);
+    const header = banner({ version: '1.2.3', color: true, truecolor: false, columns: 80 }).split('\n')[3];
+    expect(header).toContain(`${ESC}[38;5;69m▀`);
+    for (const style of styles) expect(theme[style]('x')).toContain(`${ESC}[38;5;69m`);
   });
 });
