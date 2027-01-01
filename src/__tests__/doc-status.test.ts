@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { docStanding, docStatus, retiringRelationFor, standingOf } from '../lib/doc-status.js';
 
+const ADOC = 'https://github.com/o/r/blob/main/docs/adr/0002-graphql.adoc';
+
 /*
  * TEST LIST: a draft ADR must not retire an accepted decision or read as a current rule
  *
@@ -166,12 +168,45 @@ describe('8. review gaps, second round', () => {
 
 describe('9. review gaps, third round: AsciiDoc comments are not the status', () => {
   it('a "//" line comment in an AsciiDoc Status section is skipped', () => {
-    expect(docStatus('= GraphQL\n\n== Status\n\n// Draft\nAccepted\n\n== Decision\n\nUse GraphQL only.\n')).toBe('Accepted');
+    expect(docStatus('= GraphQL\n\n== Status\n\n// Draft\nAccepted\n\n== Decision\n\nUse GraphQL only.\n', ADOC)).toBe('Accepted');
   });
   it('a "////" block comment is skipped', () => {
-    expect(docStatus('= GraphQL\n\n////\nStatus: Draft\n////\n\nStatus: Accepted\n')).toBe('Accepted');
+    expect(docStatus('= GraphQL\n\n////\nStatus: Draft\n////\n\nStatus: Accepted\n', ADOC)).toBe('Accepted');
   });
   it('control: an uncommented AsciiDoc status is still read', () => {
-    expect(docStatus('= GraphQL\n\n== Status\n\nDraft\n\n== Decision\n')).toBe('Draft');
+    expect(docStatus('= GraphQL\n\n== Status\n\nDraft\n\n== Decision\n', ADOC)).toBe('Draft');
+  });
+});
+
+describe('10. "//" is a comment in AsciiDoc only (ALI-2503)', () => {
+  const MD = 'https://github.com/o/r/blob/main/docs/adr/0002-graphql.md';
+  it('a Markdown status value that starts with "//" is read', () => {
+    expect(docStatus('# GraphQL\n\n## Status\n\n// Draft\n\n## Decision\n', MD)).toBe('Draft');
+    expect(docStatus('# GraphQL\n\n## Status\n\n// Draft\nAccepted\n', ADOC)).toBe('Accepted');
+  });
+  it('a Markdown divider of slashes does not hide the status under it', () => {
+    const text = '# GraphQL\n\n////////////\n\nStatus: Draft\n';
+    expect(docStatus(text, MD)).toBe('Draft');
+    expect(docStatus(text, ADOC)).toBeNull();
+  });
+  it('the row\'s url carries the rule to the classifier verdict and the standing', () => {
+    const summary = '= GraphQL\n\n////\nStatus: Draft\n////\n\nStatus: Accepted\n';
+    expect(retiringRelationFor({ platform: 'docs', summary, sourceUrl: ADOC }, 'supersedes')).toBe('supersedes');
+    expect(docStanding('docs', summary, ADOC)).toBe('standing');
+    expect(docStanding('docs', summary, MD)).toBe('pending');
+  });
+});
+
+describe('11. YAML front matter (ALI-2503)', () => {
+  it('a "---" that is never closed is a divider, and the document is read as Markdown', () => {
+    expect(docStatus('---\n\n# GraphQL\n\n## Status\n\nDraft\n')).toBe('Draft');
+    expect(docStatus('---\n# GraphQL\n\n**Status:** Draft\n')).toBe('Draft');
+  });
+  it('a status line under an unclosed "---" is still read', () => {
+    expect(docStatus('---\nstatus: draft\n\n# GraphQL\n')).toBe('draft');
+  });
+  it('a code fence inside front matter hides neither its status nor the body\'s', () => {
+    expect(docStatus('---\nexample: |\n  ```\nstatus: draft\n---\n\n# GraphQL\n')).toBe('draft');
+    expect(docStatus('---\nnote: "```"\n---\n\n**Status:** Draft\n')).toBe('Draft');
   });
 });

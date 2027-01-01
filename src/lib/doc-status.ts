@@ -48,18 +48,21 @@ function statusWords(raw: string): string | null {
  * Read from front matter, a `## Status` section (Nygard), or a status line or table row before the first other `##`
  * section, so a "Status:" line in the body of a later section is the decision's prose. Fenced code and HTML comments
  * are never read (markdown-hidden.ts).
- * Pass the document text alone: front matter is only front matter on the first line.
+ * Pass the document text alone: front matter is only front matter on the first line. An opening "---" with no closing
+ * one is a divider, and the whole text is read as the document.
+ * `sourceUrl` says which markup it is: "//" and "////" are comments in an AsciiDoc file and plain text in Markdown.
  */
-export function docStatus(text: string): string | null {
+export function docStatus(text: string, sourceUrl?: string | null): string | null {
+  const asciidoc = /\.(?:adoc|asciidoc)(?:[#?]|$)/i.test(sourceUrl ?? '');
   const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
-  let frontMatter = lines[0]?.trim() === '---';
   let inStatusSection = false;
   let pastHeader = false;
   let valueNext = false;
   let asciiComment = false;
   // Fences and comments are found in the BODY only, by the same rule the ADR reader uses: a YAML value holding "<!--"
   // or "```" is not markdown. Front matter is read on its own terms below.
-  const fmEnd = frontMatter ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') : -1;
+  const fmEnd = lines[0]?.trim() === '---' ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') : -1;
+  let frontMatter = fmEnd > 0;
   const bodyStart = fmEnd + 1;
   const hidden = hiddenMarkdownLines(lines.slice(bodyStart));
   for (let i = frontMatter ? 1 : 0; i < lines.length; i++) {
@@ -72,8 +75,8 @@ export function docStatus(text: string): string | null {
     }
     if (hidden[i - bodyStart]) continue;
     // AsciiDoc comments: a "////" block, and a "//" line. Neither is the doc's status.
-    if (/^\/{4,}\s*$/.test(line)) { asciiComment = !asciiComment; continue; }
-    if (asciiComment || /^\/\/(?!\/)/.test(line)) continue;
+    if (asciidoc && /^\/{4,}\s*$/.test(line)) { asciiComment = !asciiComment; continue; }
+    if (asciidoc && (asciiComment || /^\/\/(?!\/)/.test(line))) continue;
     if (STATUS_HEADING.test(line)) { inStatusSection = true; continue; }
     if (ANY_SECTION.test(line) && !STATUS_LINE.test(line)) {
       if (inStatusSection || valueNext) return null;
@@ -103,8 +106,8 @@ export function standingOf(status: string | null): DocStanding {
 }
 
 /** The standing of a stored row's document text (its summary, not title + summary): only a docs row is read. */
-export function docStanding(platform: string | null | undefined, text: string): DocStanding {
-  return platform === 'docs' ? standingOf(docStatus(text)) : 'standing';
+export function docStanding(platform: string | null | undefined, text: string, sourceUrl: string | null | undefined): DocStanding {
+  return platform === 'docs' ? standingOf(docStatus(text, sourceUrl)) : 'standing';
 }
 
 /** May a doc of this standing replace another decision? Only one that is, or was, accepted. */
@@ -115,7 +118,7 @@ export const mayReplace = (s: DocStanding): boolean => s === 'standing' || s ===
  * verdict that it supersedes a decision is written as a conflict instead: the same answer the pair resolver gives a
  * proposed change, which has not been decided either (local-set-classifier.ts SetSubject).
  */
-export function retiringRelationFor(subject: { platform?: string | null; summary: string }, relation: string): string {
+export function retiringRelationFor(subject: { platform?: string | null; summary: string; sourceUrl?: string | null }, relation: string): string {
   if (relation !== 'supersedes' && relation !== 'partially_supersedes') return relation;
-  return mayReplace(docStanding(subject.platform, subject.summary)) ? relation : 'conflicts_with';
+  return mayReplace(docStanding(subject.platform, subject.summary, subject.sourceUrl)) ? relation : 'conflicts_with';
 }

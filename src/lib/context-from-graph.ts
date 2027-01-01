@@ -378,7 +378,7 @@ export function selectForFile(rows: ListedDecision[], limit: number): { decision
   }
   // A doc's declared status (doc-status.ts): a rejected, deprecated or superseded one governs nothing and is left out (it
   // stays in the graph); a draft or a proposal is listed apart with its status, never as a rule.
-  const statusOf = new Map(docs.map((r) => [r, docStatus(r.summary ?? '')] as const));
+  const statusOf = new Map(docs.map((r) => [r, docStatus(r.summary ?? '', r.source_url)] as const));
   const retired = new Set(docs.filter((r) => ['retired', 'rejected'].includes(standingOf(statusOf.get(r)!))));
   const pendingStatus = (r: ListedDecision): string | undefined => (standingOf(statusOf.get(r)!) === 'pending' ? statusOf.get(r)! : undefined);
   const listed = docs.filter((r) => !stale.includes(r) && !retired.has(r) && headingTitle.get(r) !== null);
