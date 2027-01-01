@@ -75,7 +75,6 @@ export const CHILD_ENV_NOT_PINNED: Record<string, string> = {
   GH_TOKEN: 'read by `align look-back` alone, which a person runs; the MCP server never reads it',
   NO_COLOR: 'output colour only',
   COLORTERM: 'output colour only',
-  COLORFGBG: 'output colour only',
   DO_NOT_TRACK: 'can only turn telemetry off; not pinned because the first align run that sees it stores the opt-out (storeEnvOptOut), so a trimmed MCP env needs no copy',
   ...Object.fromEntries([
     'GITHUB_ACTIONS', 'SSH_CONNECTION', 'SSH_TTY', 'SSH_CLIENT', 'CODESPACES', 'REMOTE_CONTAINERS', 'DISPLAY', 'WAYLAND_DISPLAY', 'TERM', 'LC_ALL', 'LC_CTYPE', 'LANG', 'SystemRoot',
