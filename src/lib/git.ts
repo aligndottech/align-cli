@@ -470,7 +470,7 @@ export function formatCommitAsText(commit: GitCommit, commitUrl?: string): strin
 }
 
 // Paths from the repo root even when the person set diff.relative, or a subdirectory's file is read as the root's.
-const ROOT_PATHS = ['-c', 'diff.relative=false'];
+const ROOT_PATHS = ['-c', 'diff.relative=false', '-c', 'diff.mnemonicprefix=false', '-c', 'diff.noprefix=false'];
 
 export async function getStagedDiff(): Promise<string> {
   const result = await execa('git', [...ROOT_PATHS, 'diff', ...PLAIN_DIFF_ARGS, '--staged']);

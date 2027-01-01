@@ -14,7 +14,7 @@ function argsFor(source: ChangeSource): string[] {
   // --no-renames: a rename is a delete plus an add, so the OLD path counts as touched too. With rename
   // detection on, `--name-only` prints only the new name and a moved changelog would hide the move.
   // -z: no path quoting, so a name with a space or a non-ASCII character comes back verbatim.
-  const base = ['diff', '--name-only', '--no-renames', '-z'];
+  const base = ['-c', 'diff.relative=false', 'diff', '--name-only', '--no-renames', '-z'];
   if (source.kind === 'base') return [...base, `${source.ref}...HEAD`];
   if (source.kind === 'staged') return [...base, '--staged'];
   return [...base, 'HEAD'];

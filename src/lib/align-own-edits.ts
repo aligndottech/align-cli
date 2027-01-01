@@ -3,7 +3,8 @@
  *
  * This is a gate, so it only skips text it can account for: the block exactly as setup writes it today, the one
  * `@.align/` import line and the `.align/` ignore lines. Anything else keeps the whole file. Never for a diff
- * against a base branch: that may be someone else's pull request.
+ * against a base branch: that may be someone else's pull request. Text removed from inside the old block is not
+ * judged either way: its markers say setup owns it.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -51,15 +52,18 @@ export async function dropAlignOwnEdits(diff: string, source: EditSource, cwd = 
     return r.exitCode === 0 ? r.stdout : undefined;
   };
   for (const section of sections) {
-    const file = /^diff --git a\/(.+) b\/\1$/.exec(section.split('\n', 1)[0] ?? '')?.[1];
+    // Only the header speaks for the file: content lines can hold text that looks like a status line.
+    const header = section.split('\n@@', 1)[0]!.split('\n');
+    const says = (status: string) => header.some((line) => line.startsWith(status));
+    const file = /^diff --git a\/(.+) b\/\1$/.exec(header[0] ?? '')?.[1];
     // A mode change is a change of its own, whatever the text says.
-    if (file === undefined || !AGENT_FILES.has(path.posix.basename(file)) || /^old mode /m.test(section)) {
+    if (file === undefined || !AGENT_FILES.has(path.posix.basename(file)) || says('old mode ')) {
       kept.push(section);
       continue;
     }
     top ??= (await execa('git', ['rev-parse', '--show-toplevel'], { cwd })).stdout;
-    const before = /^new file mode /m.test(section) ? '' : await show(`HEAD:${file}`);
-    const after = /^deleted file mode /m.test(section) ? ''
+    const before = says('new file mode ') ? '' : await show(`HEAD:${file}`);
+    const after = says('deleted file mode ') ? ''
       : source.kind === 'staged' ? await show(`:${file}`)
       : await readFile(path.join(top, file), 'utf8').catch(() => undefined);
     if (before !== undefined && after !== undefined && isOnlyAlign(path.posix.basename(file), before, after)) dropped.push(file);
