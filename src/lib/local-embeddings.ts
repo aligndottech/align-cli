@@ -130,12 +130,29 @@ const isDownloadFailure = (err: unknown): boolean => (err as Error).name === 'Do
 
 /** The files did not load, or could not be written. The connection is not the cause (#764). */
 async function loadFailure(err: Error): Promise<Error> {
-  const { modelCacheDir } = await import('./model-cache.js');
+  const advice = await freshCopiesAdvice();
   return new Error(
-    'Could not load the on-device embedding model. This is not a download problem. ' +
-    `Its files are kept in ${modelCacheDir()}: delete that folder to fetch fresh copies. ` +
+    `Could not load the on-device embedding model. This is not a download problem. ${advice}` +
     `Cloud mode (\`align login\`) works meanwhile. (${err.message})`,
   );
+}
+
+/**
+ * What to delete to fetch the files again. Only what Align put there is ever named: ALIGN_MODEL_CACHE can be a shared
+ * cache or a home folder. The npm loader keeps two versioned folders of its own under it. The binary writes its files
+ * straight into it, so it names the files it used.
+ */
+async function freshCopiesAdvice(): Promise<string> {
+  const { modelCacheDir, modelCacheFilesUsed } = await import('./model-cache.js');
+  if (alignDistribution() === 'binary') {
+    const files = modelCacheFilesUsed();
+    return files.length === 0 ? '' : `To fetch fresh copies, delete these files, which Align downloaded: ${files.join(', ')}. `;
+  }
+  const { modelDir, runtimeDir, runtimeKey } = await import('./embedding-assets.js');
+  const root = modelCacheDir();
+  const key = runtimeKey();
+  const folders = [modelDir(root), ...(key ? [runtimeDir(root, key)] : [])];
+  return `To fetch fresh copies, delete ${folders.join(' and ')}. Only Align's downloads are in there. `;
 }
 
 export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
