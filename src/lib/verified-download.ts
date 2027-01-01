@@ -44,14 +44,10 @@ function sha256Hex(data: Uint8Array): string {
 }
 
 async function readBody(url: string, maxBytes: number, timeoutMs: number, fetchImpl: typeof fetch): Promise<Buffer> {
-  if (url.startsWith('file:')) {
-    // Used by CI and mirrors that pre-stage the files. Same digest check applies afterwards.
-    const path = fileURLToPath(url);
-    // Regular file, size checked BEFORE reading: file:///dev/zero or a multi-GB file must not be slurped.
-    const st = statSync(path);
-    if (!st.isFile()) throw new DownloadError('network', `${url} is not a regular file`);
-    if (st.size > maxBytes) throw new DownloadError('size', `${url} is ${st.size} bytes, over the ${maxBytes} byte limit`);
-    return readFileSync(path);
+  if (url.startsWith('file:')) return readFileUrl(url, maxBytes);
+  // A mirror set without a scheme fails here by name, not as a bare "Invalid URL" further down.
+  if (!URL.canParse(url)) {
+    throw new DownloadError('network', `${url} is not a web address. A mirror set in ALIGN_ORT_RUNTIME_URL or HF_ENDPOINT must start with https:, http: or file:.`);
   }
   // An IDLE timeout, re-armed on every chunk: a slow link may take as long as it needs as long as
   // bytes keep arriving, while a stalled or silent server is cut after `timeoutMs`.
@@ -62,6 +58,21 @@ async function readBody(url: string, maxBytes: number, timeoutMs: number, fetchI
     return await readHttp(url, maxBytes, fetchImpl, ctl.signal, rearm);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Used by CI and mirrors that pre-stage the files. The same digest check applies afterwards. */
+function readFileUrl(url: string, maxBytes: number): Buffer {
+  try {
+    const path = fileURLToPath(url);
+    // Regular file, size checked BEFORE reading: file:///dev/zero or a multi-GB file must not be slurped.
+    const st = statSync(path);
+    if (!st.isFile()) throw new DownloadError('network', `${url} is not a regular file`);
+    if (st.size > maxBytes) throw new DownloadError('size', `${url} is ${st.size} bytes, over the ${maxBytes} byte limit`);
+    return readFileSync(path);
+  } catch (err) {
+    if (err instanceof DownloadError) throw err;
+    throw new DownloadError('network', `could not read ${url}: ${(err as Error).message}`);
   }
 }
 

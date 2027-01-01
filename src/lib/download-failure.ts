@@ -6,8 +6,11 @@
  */
 import { DownloadError } from './verified-download.js';
 
-/** The wording transformers.js uses for an HTTP error, and what a connection that drops mid-body reads like. */
-const DOWNLOAD_ERROR = /while trying to load file|(Unauthorized|Forbidden) access to file|Could not locate file|fetch failed|terminated|unable to connect|socket connection|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i;
+/**
+ * The wording transformers.js uses for an HTTP error, and what a connection that drops mid-body reads like. Bun reports a
+ * body that fails after the answer started as `<code> fetching "<url>"` (ZlibError, InvalidHTTPResponse, ...).
+ */
+const DOWNLOAD_ERROR = /while trying to load file|(Unauthorized|Forbidden) access to file|Could not locate file|fetch failed|fetching "https?:|TimeoutError|timed out|terminated|unable to connect|socket connection|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i;
 
 export async function asDownloadError<T>(env: { fetch: typeof fetch }, build: () => Promise<T>): Promise<T> {
   const real = env.fetch;
@@ -29,7 +32,7 @@ export async function asDownloadError<T>(env: { fetch: typeof fetch }, build: ()
     const message = (err as Error).message;
     // `failed` is set inside the fetch wrapper, which the compiler cannot see.
     const kind = failed as 'network' | 'http' | null;
-    if (kind === null && !DOWNLOAD_ERROR.test(message)) throw err;
+    if (kind === null && !DOWNLOAD_ERROR.test(`${(err as Error).name} ${message}`)) throw err;
     throw new DownloadError(kind ?? 'network', message);
   } finally {
     env.fetch = real;

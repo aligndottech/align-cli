@@ -53,3 +53,17 @@ describe('asDownloadError', () => {
     expect(e.fetch).toBe(real);
   });
 });
+
+describe('asDownloadError, the errors Bun reports once the answer has started arriving', () => {
+  const named = (name: string, message: string, code?: string): Error => Object.assign(new Error(message), { name, ...(code ? { code } : {}) });
+
+  it.each([
+    ['a timeout', named('TimeoutError', 'The operation timed out.')],
+    ['a broken compressed body', named('Error', 'ZlibError fetching "https://huggingface.co/m/onnx". For more information, pass `verbose: true`', 'ZlibError')],
+    ['a garbled reply', named('Error', 'InvalidHTTPResponse fetching "https://huggingface.co/m". For more information, pass `verbose: true`', 'InvalidHTTPResponse')],
+  ])('calls %s a download failure', async (_label, thrown) => {
+    const err = await caught(asDownloadError(env(answers(200)), async () => { throw thrown; }));
+    expect(err).toBeInstanceOf(DownloadError);
+    expect(err.message).toBe(thrown.message);
+  });
+});
