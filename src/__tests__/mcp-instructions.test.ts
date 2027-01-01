@@ -6,20 +6,18 @@ describe('ALIGN_MCP_INSTRUCTIONS', () => {
     expect(ALIGN_MCP_INSTRUCTIONS).toMatch(/BEFORE writing or changing/i);
     expect(ALIGN_MCP_INSTRUCTIONS).toContain('align_check_alignment');
     expect(ALIGN_MCP_INSTRUCTIONS).toContain('align_ask');
-    // a conflict should be treated as blocking
-    expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).toContain('conflict');
+    // a Stop is blocking
+    expect(ALIGN_MCP_INSTRUCTIONS).toContain('- Stop: do not do it.');
   });
 
   it('stays within the ~2KB server-instructions budget Claude Code truncates at', () => {
     expect(ALIGN_MCP_INSTRUCTIONS.length).toBeLessThan(2048);
   });
 
-  // The agent-facing half of the "needs a human" state. An agent branches on
-  // `status`, so it has to be told in words that `unknown` is not a pass - otherwise
-  // it reads the absence of a conflict as permission to proceed.
-  it('tells the agent that "unknown" means stop and ask the human', () => {
-    expect(ALIGN_MCP_INSTRUCTIONS).toContain('unknown');
-    expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).toMatch(/not a pass|ask the (human|user)/);
+  // A check that could not run has to be named as such in words, or the agent reads the absence
+  // of a Stop as permission to proceed.
+  it('tells the agent that Not checked is not a pass', () => {
+    expect(ALIGN_MCP_INSTRUCTIONS).toContain('- Not checked: NOT a pass, say why.');
   });
 
   // align_ask/align_search can return `decision_url` (cloud-only) and `source_url`

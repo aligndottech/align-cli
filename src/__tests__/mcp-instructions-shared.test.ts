@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALIGN_MCP_INSTRUCTIONS, TOOL_SCHEMAS } from '../commands/mcp.js';
+import { ALIGN_MCP_INSTRUCTIONS, instructionsFor, TOOL_SCHEMAS } from '../commands/mcp.js';
 import {
   MCP_INSTRUCTIONS_SHARED,
   renderMcpInstructions,
@@ -9,8 +9,7 @@ import {
 /**
  * The local server's instructions and the hosted server's (align-stack
  * connectors/mcp-align/src/mcpServer.ts) were two texts for one contract, and they had
- * drifted - the local one never told an agent to search the graph BEFORE reading the code,
- * and never said a matched decision whose own status is conflicted is a stop. One shared
+ * drifted - the local one never told an agent to search the graph BEFORE reading the code. One shared
  * text now, rendered per server through a tool-name table; mcp-instructions-parity.test.ts
  * pins that the shared file is byte-identical across the two repositories.
  */
@@ -50,10 +49,27 @@ describe('renderMcpInstructions', () => {
 });
 
 describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local server', () => {
-  it('says only an ownerVerdict clears a conflict, once, for that exact action', () => {
-    const conflictLine = ALIGN_MCP_INSTRUCTIONS.split('\n').find((l) => l.includes('STOP and confirm'));
-    expect(conflictLine).toContain('Only an ownerVerdict in the result clears it, once, for that exact action.');
-    expect(conflictLine).toContain('review_url');
+  // The four answers, each on its own line so another line's words cannot satisfy it.
+  it.each([
+    ['- Stop:', ['do not do it']],
+    ['- Ask:', ['never a refusal', 'Ask the person in this session first', 'carry on unless it cannot be undone']],
+    ['- Not checked:', ['NOT a pass', 'say why']],
+    ['- Clear:', ['carry on']],
+  ])('tells the agent what the %s answer means', (start, words) => {
+    const line = ALIGN_MCP_INSTRUCTIONS.split('\n').find((l) => l.startsWith(start));
+    expect(line).toBeDefined();
+    for (const word of words) expect(line).toContain(word);
+  });
+
+  it('uses the old words only where it says which answer a status is', () => {
+    const rest = ALIGN_MCP_INSTRUCTIONS.split('\n').filter((l) => !l.startsWith('- Follow result and do')).join('\n');
+    expect(rest).not.toMatch(/conflict|unknown/i);
+  });
+
+  it('says only an ownerVerdict clears a Stop, once, for that exact action', () => {
+    const stopLine = ALIGN_MCP_INSTRUCTIONS.split('\n').find((l) => l.startsWith('- Stop:'));
+    expect(stopLine).toContain('Only an ownerVerdict in the result clears it, once, for that exact action.');
+    expect(stopLine).toContain('review_url');
   });
 
   it('dropped the two phrases that paid for the ownerVerdict sentence', () => {
@@ -64,7 +80,6 @@ describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local serve
 
   it('carries the directives the local text used to lack', () => {
     expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).toMatch(/search the graph before reading the code/);
-    expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).toMatch(/own status|itself conflicted/);
     expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).toMatch(/never the chore|not the chore/);
   });
 
@@ -112,5 +127,60 @@ describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local serve
   it('leaves no unrendered token', () => {
     expect(ALIGN_MCP_INSTRUCTIONS).not.toMatch(/\{[a-z_]+\}/);
     expect(ALIGN_MCP_INSTRUCTIONS).toContain(MCP_INSTRUCTIONS_SHARED.slice(0, 40));
+  });
+});
+
+// The text each mode really serves, which is what an agent reads.
+describe('how the local server names the four answers', () => {
+  const config = { authToken: 't', gatewayUrl: 'https://example.invalid' };
+  const served = ['local-embedded', 'cloud'].map((mode) => instructionsFor({ ...config, mode } as Parameters<typeof instructionsFor>[0]));
+
+  // A check on most doors still answers with a status word, not one of the four. Every status it can carry maps to an answer.
+  const byStatus = (text: string) =>
+    (text.split('\n').find((l) => l.startsWith('- Follow result and do')) ?? '').replace(/^.*?by status: |\.$/g, '').split('; ');
+  const answersFor = (text: string, status: string) =>
+    byStatus(text).filter((clause) => clause.includes(status)).map((clause) => clause.slice(clause.lastIndexOf(' is ') + 4).replace(/^always /, ''));
+
+  it.each([
+    ['conflicting', ['Stop']],
+    ['question', ['Ask']],
+    ['possible_clash', ['Ask']],
+    ['unknown', ['Not checked']],
+    ['no-context', ['Not checked']],
+    ['retrieved', ['Not checked']],
+    ['truncated', ['Not checked']],
+    ['adjudicated false', ['Not checked']],
+    ['aligned', ['Ask', 'Clear']],
+  ])('maps the %s status', (status, answers) => {
+    for (const text of served) expect(answersFor(text, status)).toEqual(answers);
+  });
+
+  // A newer server names the answer itself, and its instruction beats the Ask line: an owner's no arrives as an Ask.
+  it('puts the reply\'s own result and do ahead of its status', () => {
+    for (const text of served) {
+      expect(text).toContain('\n- Follow result and do when given. Else by status: ');
+      expect(text).toContain('- Ask: never a refusal unless do says so.');
+    }
+  });
+
+  // A reply can carry two of these at once, say conflicting and truncated. Only this clause says which one wins.
+  it('makes conflicting Stop whatever else the reply says', () => {
+    for (const text of served) {
+      expect(byStatus(text)).toContain('conflicting is always Stop');
+    }
+  });
+
+  it('reads a possible_clash on an aligned result as Ask, never Clear', () => {
+    for (const text of served) {
+      expect(byStatus(text)).toContain('question, or aligned with a possible_clash, is Ask');
+      expect(byStatus(text).at(-1)).toBe('else aligned is Clear');
+    }
+  });
+
+  it('says it once, and stays inside the budget', () => {
+    for (const text of served) {
+      expect(text.split('\n').filter((l) => /status/i.test(l) && l.includes('Stop'))).toHaveLength(1);
+      expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(2048);
+    }
   });
 });
