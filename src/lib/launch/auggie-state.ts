@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import path from 'node:path';
 import { ancestors, optionValue, readText } from './layer-files.js';
 import { type AlignLocalState, isCanonicalLocalEntry, parseJsoncTrailingCommas, unreadableMentionsAlign } from './strict-entry.js';
@@ -14,7 +15,7 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
 
 function strictParse(text: string): boolean {
   try {
-    JSON.parse(text);
+    JSON.parse(stripBom(text));
     return true;
   } catch {
     return false;

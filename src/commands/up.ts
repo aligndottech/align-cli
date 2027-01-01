@@ -69,12 +69,13 @@ export async function runUp(
       if (o.approve) argv.push('--approve');
     }
     const code = await d.run(argv);
+    const what = step.argv[0] === 'context' && o.out ? `writing ${o.out}` : step.what;
     if (code !== 0 && step.optional) {
       d.out(`align up: ${step.what} failed (exit ${code}); carried on, since the repo's own decisions do not depend on it.`);
       continue;
     }
     if (code !== 0) {
-      d.out(`align up: ${step.what} failed (exit ${code}). Nothing after it ran.`);
+      d.out(`align up: ${what} failed (exit ${code}). Nothing after it ran.`);
       return code;
     }
   }

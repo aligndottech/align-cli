@@ -138,3 +138,23 @@ describe('fetchVerified timeouts and file: guards', () => {
     expect(err).toBeInstanceOf(DownloadError);
   });
 });
+
+// align-cli#764: a mirror that is set wrong is a download problem, and must not read as a model that will not load.
+describe('fetchVerified with a mirror that is set wrong', () => {
+  const pin = { sha256: '0'.repeat(64), maxBytes: 100 };
+
+  it('reports an address with no scheme as a DownloadError that names the setting', async () => {
+    const err = await fetchVerified('mirror.example.com/ort/align-ort.tgz', pin).catch((e: unknown) => e as Error);
+    expect((err as Error).name).toBe('DownloadError');
+    expect((err as Error).message).toContain('mirror.example.com/ort/align-ort.tgz');
+    expect((err as Error).message).toMatch(/ALIGN_ORT_RUNTIME_URL[\s\S]*https:/);
+  });
+
+  it('reports a file: mirror that is missing as a DownloadError that names the file', async () => {
+    const missing = pathToFileURL(join(tmpdir(), 'align-no-such-mirror', 'align-ort.tgz')).href;
+    const err = await fetchVerified(missing, pin).catch((e: unknown) => e as Error);
+    expect((err as Error).name).toBe('DownloadError');
+    expect((err as Error).message).toContain(missing);
+    expect((err as Error).message).toContain('ENOENT');
+  });
+});

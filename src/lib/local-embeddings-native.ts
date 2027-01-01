@@ -83,6 +83,8 @@ export async function createNativeEmbeddingPipeline(opts: Partial<EnsureOptions>
     JSON.parse(readFileSync(join(model, 'tokenizer.json'), 'utf8')),
     JSON.parse(readFileSync(join(model, 'tokenizer_config.json'), 'utf8')),
   );
-  const session = await ort.InferenceSession.create(join(model, 'onnx', 'model_quantized.onnx'), { executionProviders: ['cpu'] });
+  // Bytes, not the path: ONNX Runtime cannot open a path of 260 characters or more on Windows, and
+  // Node's fs can (#764). The cache root is the user's LOCALAPPDATA, so its length is not ours to pick.
+  const session = await ort.InferenceSession.create(readFileSync(join(model, 'onnx', 'model_quantized.onnx')), { executionProviders: ['cpu'] });
   return buildPipeline(tokenizer, session, (data, dims) => new ort.Tensor('int64', data, dims));
 }

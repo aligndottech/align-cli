@@ -5,6 +5,7 @@
  * 2. a graph holding anything private refuses --out and writes nothing, since a named file in the repo is one git add from public
  * 3. a path outside the repo, or not a .md file, is refused
  * 4. --limit N caps the decisions in the file
+ * 5. with no github.com or gitlab.com remote, a refusal caused by documents names the missing remote, not chats and tickets
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
@@ -65,6 +66,42 @@ describe('align context sync --out', () => {
     expect(fs.existsSync(path.join(repo, 'DECISIONS.md'))).toBe(false);
     expect(process.exitCode).toBe(1);
     expect(errs.join('\n')).toMatch(/DECISIONS\.md.*not from this repo/s);
+  });
+
+  describe('with no github.com or gitlab.com remote', () => {
+    const doc = { id: '2', title: 'ADRs live in docs/adr', summary: '', platform: 'docs', status: 'active', source_url: 'git://blob/local-0123456789ab/main/docs/adr/1.md' };
+    const commitRow = () => {
+      const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo }).toString().trim();
+      return { id: '5', title: 'Use Postgres instead of MySQL for the event store', summary: '', platform: 'git', status: 'active', source_url: `git://commit/${sha}` };
+    };
+    beforeEach(() => { execFileSync('git', ['remote', 'remove', 'origin'], { cwd: repo }); });
+
+    it.each([['no remote', null], ['a remote on another host', 'https://bitbucket.org/acme/api.git']])(
+      'with %s, says documents need that remote and how to fix it', async (_n, url) => {
+        if (url) execFileSync('git', ['remote', 'add', 'origin', url], { cwd: repo });
+        mockListDecisions.mockResolvedValue([doc, commitRow()]);
+        await run('--out', 'DECISIONS.md');
+        expect(fs.existsSync(path.join(repo, 'DECISIONS.md'))).toBe(false);
+        expect(process.exitCode).toBe(1);
+        const said = errs.join('\n');
+        expect(said).toMatch(/DECISIONS\.md: this repo has no github\.com or gitlab\.com remote named origin/);
+        expect(said).toContain('`align up --out DECISIONS.md`');
+        expect(said).not.toMatch(/chat|ticket/);
+      });
+
+    it('keeps the private-data message when a chat decision is there too, since a remote would not help', async () => {
+      mockListDecisions.mockResolvedValue([doc, { id: '9', title: 'Freeze deploys on Fridays', summary: '', platform: 'slack', status: 'active', source_url: 'https://acme.slack.com/archives/C1/p1' }]);
+      await run('--out', 'DECISIONS.md');
+      expect(errs.join('\n')).toMatch(/DECISIONS\.md.*not from this repo/s);
+      expect(errs.join('\n')).not.toMatch(/remote named origin/);
+    });
+  });
+
+  it('does not ask for a remote when the repo already has one', async () => {
+    mockListDecisions.mockResolvedValue([{ id: '2', title: 'x', summary: '', platform: 'docs', status: 'active', source_url: 'git://blob/local-0123456789ab/main/docs/adr/1.md' }]);
+    await run('--out', 'DECISIONS.md');
+    expect(errs.join('\n')).toMatch(/not from this repo/);
+    expect(errs.join('\n')).not.toMatch(/remote named origin/);
   });
 
   it('refuses a path outside the repo, and a file that is not markdown', async () => {

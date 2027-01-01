@@ -3,6 +3,7 @@ import './lib/startup-env.js'; // FIRST: snapshot the shell's env before any mod
 import './lib/startup-xdg.js'; // SECOND: drop a relative XDG_* before anything computes a directory from it
 import './lib/startup-backfill-track.js'; // THIRD: if align_backfill started this process, record how it ends
 import './lib/startup-git-env.js'; // FOURTH: no git call may start the file watcher a repository's config names
+import { stripBom } from './lib/bom.js';
 import fs, { writeSync } from 'node:fs';
 import path from 'node:path';
 import envPaths from 'env-paths';
@@ -56,7 +57,7 @@ try {
   // opening it normalises (rewrites) the config, which startup must not do on every run.
   const legacyGraphDirs = [legacyLocalDbDir(), envPaths('align-cli', { suffix: '' }).config];
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(alignConfigDir(), 'config.json'), 'utf8')) as { environments?: { local?: { localDbPath?: unknown } } };
+    const raw = JSON.parse(stripBom(fs.readFileSync(path.join(alignConfigDir(), 'config.json'), 'utf8'))) as { environments?: { local?: { localDbPath?: unknown } } };
     const saved = raw.environments?.local?.localDbPath;
     if (typeof saved === 'string' && isLegacyGraphPath(saved, legacyGraphDirs)) repointLegacyLocalDb(createConfigStore(), legacyGraphDirs, alignConfigDir());
   } catch { /* no config yet, or unreadable: nothing to repoint */ }

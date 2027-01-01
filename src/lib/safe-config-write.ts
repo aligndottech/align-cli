@@ -1,3 +1,4 @@
+import { stripBom } from './bom.js';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -708,7 +709,7 @@ export function safeWriteJson(file: string, update: (current: Json) => Json | un
       let cur: Json = {};
       if (raw !== null && raw.trim()) {
         try {
-          const parsed: unknown = JSON.parse(raw);
+          const parsed: unknown = JSON.parse(stripBom(raw));
           if (!isObject(parsed)) throw new Error('not an object');
           cur = parsed;
         } catch {
@@ -719,7 +720,9 @@ export function safeWriteJson(file: string, update: (current: Json) => Json | un
       const next = update(cur);
       if (next === undefined) return undefined;
       afterObj = next;
-      return JSON.stringify(next, null, 2) + (opts.trailingNewline ? '\n' : '');
+      const text = JSON.stringify(next, null, 2) + (opts.trailingNewline ? '\n' : '');
+      // The same text bar a byte-order mark is the same file: hand it back as found.
+      return raw !== null && stripBom(raw) === text ? raw : text;
     },
     opts,
     (snapshot) => ({ owned: ownedOf(beforeObj, afterObj, lookup?.(file)?.owned, snapshot) }),
@@ -964,7 +967,7 @@ export function undoWrittenConfigs(manifest: Record<string, WrittenConfig>, fs: 
     } else if (entry.owned && entry.owned.length > 0) {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(cur);
+        parsed = JSON.parse(stripBom(cur));
       } catch {
         parsed = undefined;
       }
@@ -977,7 +980,7 @@ export function undoWrittenConfigs(manifest: Record<string, WrittenConfig>, fs: 
         if (!cache.has(n)) {
           let parsedCopy: Json | null = null;
           try {
-            const o: unknown = JSON.parse(snapText(n) ?? 'null');
+            const o: unknown = JSON.parse(stripBom(snapText(n) ?? 'null'));
             parsedCopy = isObject(o) ? o : null;
           } catch {
             parsedCopy = null;
@@ -994,7 +997,7 @@ export function undoWrittenConfigs(manifest: Record<string, WrittenConfig>, fs: 
       const original = snapText(0);
       if (original !== null && left.length === 0) {
         try {
-          if (JSON.stringify(JSON.parse(original)) === JSON.stringify(parsed)) next = original;
+          if (JSON.stringify(JSON.parse(stripBom(original))) === JSON.stringify(parsed)) next = original;
         } catch {
           // the original is not JSON: keep the re-serialised text
         }

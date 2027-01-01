@@ -1,3 +1,4 @@
+import { stripBom } from './bom.js';
 import Conf from 'conf';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -244,6 +245,8 @@ export function createConfigStore(deps: ConfigStoreDeps = {}) {
     // This file holds the read-only tokens local mode asks for, so it is a credential file
     // rather than ordinary config. 0600 is also what the setup copy promises the user.
     configFileMode: 0o600,
+    // conf parses with JSON.parse and throws on a byte-order mark, which stopped every command.
+    deserialize: (text) => JSON.parse(stripBom(text)),
   });
   // configFileMode applies when conf WRITES the file, and conf creates the directory 0755. Re-check
   // both on every open, so a file an older version wrote 0644 is tightened before anything reads it.

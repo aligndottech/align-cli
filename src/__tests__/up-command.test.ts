@@ -47,6 +47,15 @@ describe('align up', () => {
     expect(r.out.join('\n')).toMatch(/align up: reading the repo's docs failed \(exit 3\)\. Nothing after it ran\./);
   });
 
+  it('names the file --out asked for when writing it fails, not the default file', async () => {
+    const r = recorder({ 'context sync --env local --out DECISIONS.md': 1 });
+    expect(await runUp({ out: 'DECISIONS.md' }, r.deps)).toBe(1);
+    expect(r.out.join('\n')).toMatch(/align up: writing DECISIONS\.md failed \(exit 1\)/);
+    const plain = recorder({ 'context sync --env local': 1 });
+    await runUp({}, plain.deps);
+    expect(plain.out.join('\n')).toMatch(/align up: writing \.align\/decisions\.md failed \(exit 1\)/);
+  });
+
   it('passes --env to every step that takes it', async () => {
     const r = recorder();
     await runUp({ env: 'local' }, r.deps);

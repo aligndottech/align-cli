@@ -107,6 +107,19 @@ export function committableFromRepo(rows: ReadonlyArray<{ platform: string; titl
   });
 }
 
+/**
+ * True when a missing hosted remote is what stands in the way: documents read without one carry a git://blob/ URL that
+ * names no repository, and every other row is already proven to be this repo's. A chat or a ticket in the graph makes it
+ * false, since adding a remote would not let the file be written then.
+ */
+export function needsHostedRemote(rows: Parameters<typeof committableFromRepo>[0], repoRoot: string): boolean {
+  const repo = currentRepoIdentitySync({ cwd: repoRoot });
+  if (repo === null || /^(github|gitlab)\.com\//.test(repo)) return false;
+  const isUnprovenDoc = (r: (typeof rows)[number]) => r.platform === 'docs' && r.source_url?.startsWith('git://blob/') === true;
+  const others = rows.filter((r) => !isUnprovenDoc(r));
+  return others.length < rows.length && (others.length === 0 || committableFromRepo(others, repoRoot));
+}
+
 /** The .gitignore rule that still ignores `relPath` (e.g. `.align/`), or null when git says it is not ignored. Never throws. */
 export function ignoringRule(repoRoot: string, relPath: string): string | null {
   // check-ignore takes plain paths (it rejects pathspec magic such as --literal-pathspecs) and exits 1 for "not ignored".

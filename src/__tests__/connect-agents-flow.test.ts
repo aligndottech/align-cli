@@ -1,4 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { restorePlatform, setPlatform } from './helpers/platform.js';
+import { inRepoWithCommittedMcpJson } from './helpers/committed-mcp-json.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -161,6 +163,17 @@ describe('align connect agents', () => {
       expect(await runConnectAgents(print.deps, { env: 'prod', print: true })).toBe(0);
       expect(print.all()).toContain('Claude Code');
     });
+  });
+
+  // align-cli#764 item 2: a config saved with a byte-order mark read as "not valid JSON" and was refused.
+  it('connects and undoes an agent config that was saved with a byte-order mark', async () => {
+    writeFileSync(claudeJson(), `\uFEFF${JSON.stringify(SETTINGS, null, 2)}`);
+    const r = rig();
+    expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(0);
+    expect(JSON.parse(read(claudeJson()))).toMatchObject({ theme: 'dark', mcpServers: { align: {} } });
+    writeFileSync(claudeJson(), `\uFEFF${read(claudeJson())}`);
+    expect(await runUndoAgents(r.deps, { env: 'prod' })).toBe(0);
+    expect(JSON.parse(read(claudeJson()).replace(/^\uFEFF/, ''))).toEqual(SETTINGS);
   });
 
   describe('--dry-run and --print', () => {
@@ -1291,5 +1304,20 @@ describe('align connect agents: the browser makes the token', () => {
     const hb = withHandoff(b, { token: PERSON, tokenId: null, expiresAt: null });
     expect(await runConnectAgents(b.deps, { env: 'prod', yes: true })).toBe(0);
     expect(hb).not.toHaveBeenCalled();
+  });
+});
+
+describe('align connect agents - Claude Code in a folder with a committed .mcp.json', () => {
+  let leave: () => void;
+  afterEach(() => { leave(); restorePlatform(); });
+
+  it.each([['win32', false], ['linux', true]] as const)('on %s, calls Claude Code connected: %s', async (platform, connected) => {
+    installClaudeCode();
+    leave = inRepoWithCommittedMcpJson();
+    setPlatform(platform);
+    const r = rig();
+    await runConnectAgents(r.deps, { env: 'prod' });
+    expect(r.all().includes('  Claude Code: connected')).toBe(connected);
+    expect(r.all().includes('claude mcp add --scope local align -- cmd /c align mcp --env prod-agent')).toBe(!connected);
   });
 });

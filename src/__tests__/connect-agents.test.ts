@@ -29,6 +29,7 @@ vi.mock('@clack/prompts', () => ({
 import { connectDetectedAgents } from '../commands/connect-agents.js';
 import { agentConnectedLine } from '../lib/next-step.js';
 import { restorePlatform, setPlatform } from './helpers/platform.js';
+import { inRepoWithCommittedMcpJson } from './helpers/committed-mcp-json.js';
 
 const CLAUDE = { name: 'Claude Desktop', configPath: '/home/d/.config/Claude/x.json', format: 'mcpServers' };
 const CURSOR = { name: 'Cursor', configPath: '/home/d/.cursor/mcp.json', format: 'mcpServers' };
@@ -413,6 +414,14 @@ describe("connectDetectedAgents - the zero-editors message", () => {
     expect(all).toMatch(/^No agent found a GLOBAL config/);
     expect(all).toContain("per-machine entry");
   });
+
+  // align-cli#764 item 5: Claude Code ranks .mcp.json above the user entry, so the per-machine snippet cannot fix it there.
+  it("on Windows it tells a Claude Code user to add a local-scope entry, which outranks the project file", () => {
+    setPlatform("win32");
+    detectEditors.mockReturnValue([]);
+    connectDetectedAgents("local", { approved: true, projectMcpWritten: true });
+    expect(logged.join("\n")).toContain("claude mcp add --scope local align -- cmd /c align mcp --env local");
+  });
 });
 
 // mcp_wired is a funnel stage - the emitter fires from inside
@@ -533,12 +542,63 @@ describe('connectDetectedAgents - what it claims .mcp.json covers', () => {
     const all = logged.join('\n');
     expect(all).not.toContain('need nothing further');
     expect(all).toMatch(/Windows cannot spawn/i);
-    expect(all).toMatch(/claude code and pi need the per-machine entry/i);
+    // pi takes the per-machine entry; Claude Code ranks .mcp.json above it, so it gets a local-scope command.
+    expect(all).toMatch(/pi needs the per-machine entry/i);
+    expect(all).toContain('claude mcp add --scope local align -- cmd /c align mcp');
   });
 
   it('still says the project file covers them on macOS and Linux, where it does', async () => {
     setPlatform('darwin');
     await connectDetectedAgents('local', { approved: true, projectMcpWritten: true });
     expect(logged.join('\n')).toContain('need nothing further');
+  });
+});
+
+/**
+ * #764: bare `align` then "keep my agent" and `align local start` end here, with no summary after them. In a folder
+ * whose .mcp.json Windows cannot start, this is the only place the command can be said.
+ */
+describe('connectDetectedAgents - Claude Code in a folder with a committed .mcp.json', () => {
+  const CLAUDE_CODE = { name: 'Claude Code', configPath: '/home/d/.claude.json', format: 'mcpServers' };
+  const FIX = 'claude mcp add --scope local align -- cmd /c align mcp --env local';
+  let leave: () => void;
+  beforeEach(() => {
+    logged.length = 0;
+    detectEditors.mockReset().mockReturnValue([CLAUDE_CODE]);
+    writeMcpConfig.mockReset().mockImplementation((t: { configPath: string }) => [t.configPath]);
+    leave = inRepoWithCommittedMcpJson();
+  });
+  afterEach(() => { leave(); restorePlatform(); });
+
+  it('on Windows does not say connected, and gives the command', async () => {
+    setPlatform('win32');
+    await connectDetectedAgents('local', { approved: true, projectMcpWritten: true });
+    const all = logged.join('\n');
+    expect(all).not.toContain('Claude Code: align MCP connected');
+    expect(all).toContain('Claude Code: align added to your user config');
+    expect(all).toContain(FIX);
+  });
+
+  it('gives the command when the user entry was left as it was, too', async () => {
+    setPlatform('win32');
+    writeMcpConfig.mockReturnValue([]);
+    await connectDetectedAgents('local', { approved: true });
+    expect(logged.join('\n')).toContain(FIX);
+  });
+
+  it('leaves the command to a caller that reports connections itself, and still does not say connected', async () => {
+    setPlatform('win32');
+    await connectDetectedAgents('local', { approved: true, callerReportsConnections: true });
+    const all = logged.join('\n');
+    expect(all).not.toContain('Claude Code: align MCP connected');
+    expect(all).not.toContain('claude mcp add');
+  });
+
+  it('on Linux says connected and prints no Windows command', async () => {
+    setPlatform('linux');
+    await connectDetectedAgents('local', { approved: true, projectMcpWritten: true });
+    const all = logged.join('\n');
+    expect(all).toContain('Claude Code: align MCP connected');
+    expect(all).not.toContain('claude mcp add');
   });
 });

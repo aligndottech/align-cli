@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
 import { BACKUP_SUFFIX, safeWriteJson, safeWriteText } from '../safe-config-write.js';
@@ -65,7 +66,7 @@ export function configWriteWouldChange(w: ConfigWrite, read: (file: string) => s
   try {
     const raw = read(w.file);
     if (w.kind === 'toml-mcp-entry') return appendTomlServer(w, raw) !== undefined;
-    const cur: unknown = raw && raw.trim() ? JSON.parse(raw) : {};
+    const cur: unknown = raw && raw.trim() ? JSON.parse(stripBom(raw)) : {};
     return !isObject(cur) || addJsonEntry(w, cur) !== undefined;
   } catch {
     return true;

@@ -42,6 +42,9 @@ describe('local embedding weights', () => {
       const { join } = await import('node:path');
       const model = mkdtempSync(join(tmpdir(), 'dtype-'));
       mkdirSync(join(model, 'onnx'));
+      // The model is handed over as bytes (#764), so the bytes say which file was opened.
+      writeFileSync(join(model, 'onnx', 'model_quantized.onnx'), 'q8 weights');
+      writeFileSync(join(model, 'onnx', 'model.onnx'), 'fp32 weights');
       writeFileSync(join(model, 'tokenizer_config.json'), '{}');
       writeFileSync(join(model, 'tokenizer.json'), JSON.stringify({ version: '1.0', model: { type: 'WordPiece', vocab: { '[UNK]': 0 }, unk_token: '[UNK]' } }));
       create.mockResolvedValue({ inputNames: [], outputNames: [], run: vi.fn() });
@@ -53,7 +56,7 @@ describe('local embedding weights', () => {
       vi.doMock('@huggingface/tokenizers', () => ({ Tokenizer: class { encode() { return { ids: [], attention_mask: [] }; } } }));
       const { createNativeEmbeddingPipeline } = await import('../lib/local-embeddings-native.js');
       await createNativeEmbeddingPipeline({ allowDownload: true });
-      expect(create).toHaveBeenCalledWith(join(model, 'onnx', 'model_quantized.onnx'), { executionProviders: ['cpu'] });
+      expect(create).toHaveBeenCalledWith(Buffer.from('q8 weights'), { executionProviders: ['cpu'] });
     });
   });
 });

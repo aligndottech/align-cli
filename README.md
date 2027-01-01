@@ -72,8 +72,10 @@ the reason where one was given. Fixes and chores are left out.
 Two protections. It never replaces a file it did not write, and it will not write into
 `CLAUDE.md` or `AGENTS.md`. And `--out` only writes when every decision comes from this repo's
 own commits, pull requests and committed docs, on your local graph. If any decision comes from a
-chat, a ticket, another repo or a doc you have not committed, `--out` refuses. Plain `align up`
-then writes a private `.align/decisions.md` that stays out of git.
+chat, a ticket, another repo or a doc you have not committed, `--out` refuses. A committed doc
+counts only when `origin` is a github.com or gitlab.com remote, because that is how Align proves
+the doc came from this repo. Plain `align up` then writes a private `.align/decisions.md` that
+stays out of git.
 
 Your lessons in a folder Align does not look for by name (say `spec/gotchas`)? Add `--docs-path spec/gotchas`
 to `align up`; repeat it for more folders. [More](docs/importing.md#your-own-docs-folder).

@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { readFile } from 'node:fs/promises';
 import type { PersonalImportItem } from '../personal-import.js';
 
@@ -101,7 +102,7 @@ function rawTextOf(d: Raw): string {
 
 export function parseMirsadExport(raw: string): MirsadRead {
   let data: unknown;
-  try { data = JSON.parse(raw); } catch (e) { throw new MirsadFileError(`This is not valid JSON: ${(e as Error).message}`); }
+  try { data = JSON.parse(stripBom(raw)); } catch (e) { throw new MirsadFileError(`This is not valid JSON: ${(e as Error).message}`); }
   if (!Array.isArray(data)) throw new MirsadFileError('A MIRSAD export is a JSON array of decisions, and this is not an array.');
 
   const items: PersonalImportItem[] = [];

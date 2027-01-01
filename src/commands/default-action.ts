@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import { createConfigStore } from '../lib/config.js';
 import pkg from '../../package.json' with { type: 'json' };
 import { printBanner } from '../lib/brand.js';
+import { claudeBlockedByProjectFile, claudeWindowsStep } from '../lib/claude-windows.js';
 import { detectWiredEditors, projectMcpAgents } from '../lib/mcp-setup.js';
 import { cardLabel, type CardValue, orderAgents, renderSecondRunCard } from '../lib/next-step.js';
 import { launchesAfterWizard, launchIfChosen, launchSuppressed } from '../lib/launch/launch.js';
@@ -188,6 +189,7 @@ export async function runDefaultAction(opts: Record<string, unknown> = {}): Prom
   console.log('');
   // The agent the user chose names the next step; the first wired one would be a guess.
   const chosen = agentByName(config.getAgent())?.label;
-  console.log(renderSecondRunCard({ graphLine, agents, chosen, hasDecisions, firstTitle, envName, value }));
+  const claudeStep = agents.includes('Claude Code') && claudeBlockedByProjectFile() ? claudeWindowsStep(envName) : undefined;
+  console.log(renderSecondRunCard({ graphLine, agents, chosen, hasDecisions, firstTitle, envName, value, ...(claudeStep ? { claudeStep } : {}) }));
   console.log('');
 }

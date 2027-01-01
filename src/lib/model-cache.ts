@@ -8,6 +8,10 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ensurePrivateDir, writePrivateFile } from './private-files.js';
 
+/** The files this process has read from or written to the cache: what a failed load can safely tell a person to delete. */
+const used = new Set<string>();
+export const modelCacheFilesUsed = (): string[] => [...used];
+
 /**
  * transformers.js asks a custom cache for a Response and hands one back to store. Keyed on the
  * request URL rather than a filename: two different repos can carry the same basename, and the
@@ -23,7 +27,9 @@ export function modelFileCache(dir: string) {
   return {
     async match(request: unknown): Promise<Response | undefined> {
       const path = keyFor(request);
-      return existsSync(path) ? new Response(readFileSync(path)) : undefined;
+      if (!existsSync(path)) return undefined;
+      used.add(path);
+      return new Response(readFileSync(path));
     },
     async put(request: unknown, response: Response): Promise<void> {
       // Owner-only like everything else align keeps (private-files.ts), and tightened when an older
@@ -31,6 +37,7 @@ export function modelFileCache(dir: string) {
       ensurePrivateDir(dir);
       // clone() because the caller still needs to read the body it handed us.
       writePrivateFile(keyFor(request), Buffer.from(await response.clone().arrayBuffer()));
+      used.add(keyFor(request));
     },
   };
 }

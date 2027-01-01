@@ -1,3 +1,4 @@
+import { stripBom } from './bom.js';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -226,7 +227,7 @@ function readHooksFile(file: string): Record<string, unknown> | null {
   }
   if (!raw.trim()) return null;
   try {
-    return JSON.parse(raw) as Record<string, unknown>;
+    return JSON.parse(stripBom(raw)) as Record<string, unknown>;
   } catch {
     throw new Error(`${file} contains invalid JSON - fix it manually before running align mcp --setup`);
   }

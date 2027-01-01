@@ -61,8 +61,18 @@ one string that spawns on both platforms. A Windows machine that wrapped it woul
 config that fails for every macOS and Linux checkout.
 
 **So on Windows that file is not enough by itself.** Claude Code and pi read it, and neither can
-spawn the bare `align` it contains, so run `align mcp --setup` as well - the per-machine entry it
-writes is wrapped. `align` says so on Windows when it finds no global agent config.
+spawn the bare `align` it contains.
+
+For Claude Code, a user-level entry does not help: Claude Code uses the project `.mcp.json` ahead
+of it. Add a local-scope entry, which Claude Code ranks first. Run this in the project folder
+(add `--env local` at the end for your local graph):
+
+```
+claude mcp add --scope local align -- cmd /c align mcp
+```
+
+For pi, run `align mcp --setup` as well. The per-machine entry it writes is wrapped. On Windows,
+`align` prints the Claude Code command whenever this folder's `.mcp.json` would stop Claude Code.
 
 **Claude Desktop** - `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS),
 `~/.config/Claude/claude_desktop_config.json` (Linux) or

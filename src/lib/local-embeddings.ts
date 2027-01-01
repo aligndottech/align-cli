@@ -71,8 +71,8 @@ async function setupPipeline(): Promise<EmbeddingPipeline> {
     try {
       built = await _backend();
     } catch (err) {
-      // Wrapped, because an unwrapped failure here reaches the user as a raw ORT or fetch
-      // error. The overwhelmingly likely cause is the one-time model download, so say that.
+      // Wrapped, because an unwrapped failure here reaches the user as a raw ORT or fetch error.
+      if (!isDownloadFailure(err)) throw await loadFailure(err as Error);
       throw new Error(
         'Could not start the on-device embedding model (~23MB, Xenova/all-MiniLM-L6-v2, ' +
         'downloaded once from huggingface.co and then cached). Check your internet ' +
@@ -113,7 +113,8 @@ async function setupPipeline(): Promise<EmbeddingPipeline> {
       if (isOldGlibc((err as Error).message)) throw new Error(glibcTooOldMessage((err as Error).message));
       if (isLoaderFailure((err as Error).message)) throw new Error(glibcRequiredMessage((err as Error).message));
       // Wrapped, because an unwrapped failure here reaches the user as a raw fetch or dlopen
-      // error. The common cause is the one-time download, so say that and where it came from.
+      // error. A failed download says where it came from; anything else must not blame the network.
+      if (!isDownloadFailure(err)) throw await loadFailure(err as Error);
       throw new Error(
         'Could not set up the on-device embedding model (~23MB model, ~20MB runtime, downloaded once from ' +
         'github.com and huggingface.co, then cached). Check your internet connection or proxy and try again. ' +
@@ -122,6 +123,36 @@ async function setupPipeline(): Promise<EmbeddingPipeline> {
     }
   }
   return built!;
+}
+
+/** Every failed fetch is a DownloadError (verified-download.ts, download-failure.ts). Matched by name: no import on this path. */
+const isDownloadFailure = (err: unknown): boolean => (err as Error).name === 'DownloadError';
+
+/** The files did not load, or could not be written. The connection is not the cause (#764). */
+async function loadFailure(err: Error): Promise<Error> {
+  const advice = await freshCopiesAdvice();
+  return new Error(
+    `Could not load the on-device embedding model. This is not a download problem. ${advice}` +
+    `Cloud mode (\`align login\`) works meanwhile. (${err.message})`,
+  );
+}
+
+/**
+ * What to delete to fetch the files again. Only what Align put there is ever named: ALIGN_MODEL_CACHE can be a shared
+ * cache or a home folder. The npm loader keeps two versioned folders of its own under it. The binary writes its files
+ * straight into it, so it names the files it used.
+ */
+async function freshCopiesAdvice(): Promise<string> {
+  const { modelCacheDir, modelCacheFilesUsed } = await import('./model-cache.js');
+  if (alignDistribution() === 'binary') {
+    const files = modelCacheFilesUsed();
+    return files.length === 0 ? '' : `To fetch fresh copies, delete these files, which Align downloaded: ${files.join(', ')}. `;
+  }
+  const { modelDir, runtimeDir, runtimeKey } = await import('./embedding-assets.js');
+  const root = modelCacheDir();
+  const key = runtimeKey();
+  const folders = [modelDir(root), ...(key ? [runtimeDir(root, key)] : [])];
+  return `To fetch fresh copies, delete ${folders.join(' and ')}. Only Align's downloads are in there. `;
 }
 
 export function cosineSimilarity(a: Float32Array, b: Float32Array): number {

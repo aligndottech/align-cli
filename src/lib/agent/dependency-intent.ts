@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import path from 'node:path';
@@ -64,7 +65,7 @@ function beforeAfter(disk: string | null, input: HookToolInput): { before: strin
 
 function depNames(manifestText: string): Set<string> | null {
   try {
-    const json = JSON.parse(manifestText) as Record<string, unknown>;
+    const json = JSON.parse(stripBom(manifestText)) as Record<string, unknown>;
     const names = new Set<string>();
     for (const key of DEP_KEYS) {
       const group = json[key];
@@ -97,7 +98,7 @@ function importedPackages(text: string): string[] {
 
 function readJson(file: string): Record<string, unknown> | null {
   try {
-    const parsed: unknown = JSON.parse(readOrNull(file) ?? '');
+    const parsed: unknown = JSON.parse(stripBom(readOrNull(file) ?? ''));
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;

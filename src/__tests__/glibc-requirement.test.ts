@@ -80,7 +80,8 @@ describe('local mode on a system without glibc', () => {
 
   it('still reports a network error as a connection problem', async () => {
     asGlibcLinux();
-    native.create.mockRejectedValue(new Error('could not reach github.com: getaddrinfo ENOTFOUND'));
+    const { DownloadError } = await import('../lib/verified-download.js');
+    native.create.mockRejectedValue(new DownloadError('network', 'could not reach github.com: getaddrinfo ENOTFOUND'));
     const { getEmbedding } = await import('../lib/local-embeddings.js');
     await expect(getEmbedding('hello')).rejects.toThrow(/internet connection/);
   });
