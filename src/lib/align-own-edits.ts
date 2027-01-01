@@ -66,8 +66,8 @@ export async function dropAlignOwnEdits(diff: string, source: EditSource, cwd = 
     const quoted = /^diff --git ("(?:\\.|[^"\\])*") ("(?:\\.|[^"\\])*")$/.exec(header[0] ?? '');
     const names = quoted ? `${unquoteGitPath(quoted[1]!)} ${unquoteGitPath(quoted[2]!)}` : (header[0] ?? '').slice('diff --git '.length);
     const file = /^a\/(.+) b\/\1$/.exec(names)?.[1];
-    // A mode change is a change of its own, whatever the text says.
-    if (file === undefined || !AGENT_FILES.has(path.posix.basename(file)) || says('old mode ')) {
+    // A mode change is a change of its own, whatever the text says, and so is a symlink (mode 120000).
+    if (file === undefined || !AGENT_FILES.has(path.posix.basename(file)) || says('old mode ') || header.some((line) => line.endsWith('120000'))) {
       kept.push(section);
       continue;
     }

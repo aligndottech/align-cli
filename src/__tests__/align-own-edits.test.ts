@@ -3,7 +3,7 @@
  * conflict out of the five candidates and produced a finding about a removed line of Align's own block.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -151,6 +151,21 @@ describe('dropAlignOwnEdits', () => {
     process.chdir(repo);
 
     expect((await dropAlignOwnEdits(await getHeadDiff(), { kind: 'head' }, repo)).dropped).toEqual(['CLAUDE.md']);
+  });
+
+  // Git writes this as a deletion plus a new link, and reading the link reads its target.
+  it('keeps both halves when an agent file is replaced by a symlink', async () => {
+    put('CLAUDE.md', 'Never log tokens.\n');
+    put('AGENTS.md', `${alignNudgeBody()}\n`);
+    git('add', '-A');
+    git('commit', '-qm', 'rules');
+    rmSync(join(repo, 'CLAUDE.md'));
+    symlinkSync('AGENTS.md', join(repo, 'CLAUDE.md'));
+
+    const out = await drop('HEAD');
+
+    expect(out.diff).toContain('new file mode 120000');
+    expect(out.dropped).toEqual([]);
   });
 
   it('keeps a mode change on an agent file', async () => {
