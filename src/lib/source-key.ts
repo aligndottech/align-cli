@@ -9,7 +9,8 @@
  * (its `./source-key-fixtures.json` export) against it and asserts it is the same function.
  *
  * `connectorItemKey` below is local policy, not part of the shared format: which rows may be
- * keyed at all.
+ * keyed at all. `itemKey` adds the one case that is not a connector: a docs entry whose url
+ * the docs reader says names it alone.
  */
 import { normaliseSourceKey } from '@aligndottech/connector-core';
 
@@ -56,4 +57,18 @@ export function connectorItemKey(platform: string, url: string | null | undefine
   const path = parsed.protocol === 'git:' ? `//${parsed.host}${parsed.pathname}` : parsed.pathname;
   if (!shapes.some(p => p.test(path))) return undefined;
   return `${platform}|${key}`;
+}
+
+/** How an import identifies an item: `true` by its platform's url shape, `by-url` by the whole url (a docs entry). */
+export type Keyed = boolean | 'by-url';
+
+/**
+ * The key for one imported row, or undefined when it keeps its (source_url, title) identity.
+ * A docs key holds the whole url, anchor included: `normaliseSourceKey` drops the fragment, which
+ * would make every entry of one file the same item.
+ */
+export function itemKey(platform: string, url: string | null | undefined, keyed: Keyed | undefined): string | undefined {
+  if (!keyed) return undefined;
+  if (keyed === 'by-url' && platform === 'docs') return url ? `docs|${url}` : undefined;
+  return connectorItemKey(platform, url);
 }

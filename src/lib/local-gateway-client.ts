@@ -597,7 +597,7 @@ export function createLocalGatewayClient(
     // already trim, and a raw url here made the two disagree about which twin they were looking at.
     const identity = identifyingSourceUrl(sourceUrl);
     if (platform === 'slack') db.deleteSlackTombstoneTwin(identity);
-    if (opts.keyed) db.foldPendingTwin(identity, title, platform, true);
+    if (opts.keyed) db.foldPendingTwin(identity, title, platform, opts.keyed);
     const existingId = db.findIdBySource(sourceUrl, title, platform, opts.keyed);
     // L3: an items-first arrival over a complete row merges onto the stored discussion; the row stays complete.
     let pending = opts.detailPending;
@@ -702,7 +702,7 @@ export function createLocalGatewayClient(
             titleOverride: item.title,
             sourceUrlOverride: item.source_url ?? null,
             createdAt: item.created_at, dateSource: item.date_source,
-            classify: opts.classify, keyed: opts.keyed, detailPending: item.detail_pending,
+            classify: opts.classify, keyed: opts.keyed && item.url_is_identity ? 'by-url' : opts.keyed, detailPending: item.detail_pending,
           }, session);
           if (r.changed && (r.platform === 'git' || r.platform === 'docs')) refreshLexical = true;
           // A docs section is the whole source of its rule, so every docs item re-syncs it, with or

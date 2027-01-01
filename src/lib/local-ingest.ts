@@ -3,6 +3,7 @@
  * re-ingested item would change anything, and which similar decisions to send to the paid
  * classifier. local-gateway-client.ts's ingestOne owns the I/O and calls these.
  */
+import type { Keyed } from './source-key.js';
 import type { DecisionRow } from './local-db.js';
 import type { EmbeddingMatrix } from './similarity/embedding-matrix.js';
 
@@ -32,7 +33,7 @@ export interface IngestOptions {
   classify?: boolean;
   /** L2: the call is a connector import, so a one-item-per-URL item gets a source_key.
    *  Omitted (capture, MCP align_capture, sessions) never keys, whatever the platform. */
-  keyed?: boolean;
+  keyed?: Keyed;
   /** L3: the item's discussion has not been fetched yet (GitHub items-first). Stored, never inferred. */
   detailPending?: boolean;
   /** The repo a stored row already carries, for a re-ingest run from another folder: a hosted URL still names its own repo first, and the folder it runs in is never stamped over it. */
@@ -56,6 +57,8 @@ export interface LocalBatchItem {
   date_source?: 'first-commit';
   /** A docs item's structured co-change rule (fetchers/docs.ts); ingestBatch stores it on the item's decision. */
   co_change_rule?: unknown;
+  /** A docs item whose `source_url` names it alone, so an edited title updates its row (fetchers/docs.ts). */
+  url_is_identity?: boolean;
 }
 
 /** `classify`: see IngestOptions. `deferEnrichment` is the cloud gateway's option and is

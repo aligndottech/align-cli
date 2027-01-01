@@ -503,7 +503,24 @@ const CONVENTION_SOURCES: Array<{ kind: DocKind; files: string[] }> = [
 ];
 
 /** An imported doc item, plus the structured co-change rule when its text states one. */
-export type DocsItem = PersonalImportItem & { co_change_rule?: CoChangeRule };
+export type DocsItem = PersonalImportItem & {
+  co_change_rule?: CoChangeRule;
+  /** `source_url` names this entry alone, so the graph keys it there and an edited title updates the row. */
+  url_is_identity?: boolean;
+};
+
+/**
+ * Mark the items whose url is their identity: a whole file, or an anchor nothing else in this read shares. Repeated
+ * headings are told apart by a counter (`#testing`, `#testing-2`) that follows their order, and a heading with no
+ * Latin letters has an empty anchor, so neither says which entry it is. Those keep the (url, title) identity.
+ */
+function markUrlIdentity(items: DocsItem[]): DocsItem[] {
+  const seen = new Map<string, number>();
+  for (const i of items) seen.set(i.source_url, (seen.get(i.source_url) ?? 0) + 1);
+  const positional = (url: string): boolean =>
+    /#(?:-\d+)?$/.test(url) || seen.has(`${url}-2`) || (/-\d+$/.test(url) && seen.has(url.replace(/-\d+$/, '')));
+  return items.map((i) => (seen.get(i.source_url) === 1 && !positional(i.source_url) ? { ...i, url_is_identity: true } : i));
+}
 
 async function conventionItemsForFile(
   repoRoot: string,
@@ -683,14 +700,15 @@ async function readDocsItems(opts: DocsReadOpts): Promise<{
   const remaining = opts.limit - adrItems.length;
   // Capped even at exact equality: the agent-rules files were never opened BECAUSE the
   // limit was already full, so something may have been left out and nobody counted it.
-  if (remaining <= 0) return { items: adrItems, scanned: adrFiles.length, capped: true, droppedShort: 0, droppedNonRule: 0, droppedRules: [], ...discovery, warnings, adrCuts };
+  if (remaining <= 0) return { items: markUrlIdentity(adrItems), scanned: adrFiles.length, capped: true, droppedShort: 0, droppedNonRule: 0, droppedRules: [], ...discovery, warnings, adrCuts };
 
   const { items: agentRulesItems, droppedShort, droppedRelease, droppedRules } = await readAgentRulesItems(repoRoot, remoteUrl, branch, localScope);
   const conventions = await readConventionItems(repoRoot, remoteUrl, branch, localScope);
   const logItems = await readDecisionLogItems(repoRoot, remoteUrl, branch, localScope);
   const candidates = adrFiles.length + agentRulesItems.length + conventions.items.length + logItems.length;
   return {
-    items: [...adrItems, ...agentRulesItems, ...conventions.items, ...logItems].slice(0, opts.limit),
+    // Marked before the cut: a shared url has to be seen even when the limit drops one of its entries.
+    items: markUrlIdentity([...adrItems, ...agentRulesItems, ...conventions.items, ...logItems]).slice(0, opts.limit),
     scanned: candidates + droppedShort + conventions.droppedShort + conventions.droppedNonRule + droppedRelease,
     // Strictly more than the limit: everything was read, so the cap bound the read only
     // if the slice actually cut something.
@@ -898,8 +916,9 @@ export async function fetchDocsItemsAtCommit(opts: CommitDocsOpts): Promise<{ it
     items.push(await adrItem(opts.cwd, useGit, relPath, raw, remoteUrl, branch, localScope));
   }
 
-  if (items.length > opts.limit) {
-    return { items: items.slice(0, opts.limit), incomplete: true };
+  const marked = markUrlIdentity(items);
+  if (marked.length > opts.limit) {
+    return { items: marked.slice(0, opts.limit), incomplete: true };
   }
-  return { items, incomplete: false };
+  return { items: marked, incomplete: false };
 }
