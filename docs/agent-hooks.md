@@ -272,6 +272,9 @@ host hook  ->  align check --advisory --format <host>  ->  host-shaped JSON on s
 - **Dependencies** - an edit that adds an npm dependency (a new key in `package.json`, or an import of a
   package the nearest `package.json` does not list) is also checked as the sentence "Add dependency X to
   package.json", so a rule about new dependencies surfaces. Other manifests are not covered yet.
+- **Module-level state** - an edit to a JS or TS file that adds a top-level `let`, `var` or empty or new
+  container `const` is also searched as the sentence "Adds module-level mutable state, a global variable",
+  so a rule about shared state surfaces. Test files and other languages are not covered.
 
 Adding a host is a payload case, an output case, and a writer. It is not a change to the
 check.

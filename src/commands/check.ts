@@ -41,6 +41,7 @@ import { gitHead, lastCheckFor, writeLastCheck } from '../lib/curation/last-chec
 import { quote } from '../lib/curation/text.js';
 import { detectDeterministicHits, ratifiedDeterministicRules, ruleDenyReason } from '../lib/inline-rules.js';
 import { dependencyIntentQuery } from '../lib/agent/dependency-intent.js';
+import { structureIntentQuery } from '../lib/agent/structure-intent.js';
 import { redactSecrets } from '../lib/share/secret-scan.js';
 import { addedLinesDiff, judgeWithSecretCheck, SECRET_PRECHECK_ID, secretDenyReason, secretHitsInDiff } from '../lib/secret-precheck.js';
 import { decisionLinkFor } from '../lib/decision-links.js';
@@ -825,6 +826,8 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
     // A dependency the edit adds is a sentence retrieval can match; raw JSON or an import line is not
     // (src/lib/agent/dependency-intent.ts). Asked beside the raw text, in the same retrieval window.
     const depQuery = dependencyIntentQuery(payload?.tool_input, payload?.cwd ?? cwd, targetPaths.length ? targetPaths : undefined);
+    // The same for the shape of the edit: new module-level state, said in words (src/lib/agent/structure-intent.ts).
+    const shapeQuery = structureIntentQuery(payload?.tool_input, payload?.cwd ?? cwd, targetPaths.length ? targetPaths : undefined);
     const related = (query: string, intent?: string): Promise<AlignmentResult | null> =>
       Promise.race([
         // The SAME embedding retrieval `align check` uses, minus the adjudication. Plain
@@ -838,12 +841,13 @@ async function runAdvisory(env: EnvName, opts: { blockOnCritical?: boolean; form
         new Promise<null>((resolve) => setTimeout(() => resolve(null), RETRIEVAL_TIMEOUT_MS)),
       ]);
     try {
-      const [result, depResult] = await Promise.all([
+      const [result, ...sentences] = await Promise.all([
         related(text, intentLine({ filePath: intentPathOf(targetPaths) ?? filePath, text })),
-        depQuery ? related(depQuery).catch(() => null) : Promise.resolve(null),
+        ...[depQuery, shapeQuery].flatMap((q) => (q ? [related(q).catch(() => null)] : [])),
       ]);
-      const merged = mergeRelated(result?.relevant_decisions, depResult?.relevant_decisions);
-      found = result === null && depResult === null ? null : merged;
+      const answers = [result, ...sentences];
+      const merged = answers.reduce<NonNullable<AlignmentResult['relevant_decisions']>>((all, r) => mergeRelated(all, r?.relevant_decisions), []);
+      found = answers.every((r) => r === null) ? null : merged;
       markNotes = result?.notes ?? [];
     } catch {
       found = null;
@@ -1356,7 +1360,7 @@ async function runDeferredAdjudication(payloadFile: string, env: EnvName): Promi
 }
 
 
-// Decisions from the raw-text retrieval first, then any the dependency sentence added, one per id.
+// Decisions from the raw-text retrieval first, then any the plain-words sentences added, one per id.
 function mergeRelated<T extends { id: string }>(a: T[] | undefined, b: T[] | undefined): T[] {
   const seen = new Set<string>();
   return [...(a ?? []), ...(b ?? [])].filter((d) => !seen.has(d.id) && !!seen.add(d.id));

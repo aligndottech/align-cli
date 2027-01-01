@@ -168,6 +168,17 @@ afterEach(() => {
   delete process.env.ALIGN_HOOK_VERDICT_DEADLINE_MS;
 });
 
+describe('the hook asks retrieval in plain words too', () => {
+  // ALI-2092: module-level state is a shape, and a rule about it is a sentence.
+  it('an edit that adds a module-level let also searches for that sentence', async () => {
+    mockReadHookPayload.mockResolvedValue({ ...PRE_PAYLOAD, tool_input: { file_path: 'src/cache.ts', content: 'let cache = {};\n' } });
+
+    await runCheck(['--advisory']);
+
+    expect(mockCheckAlignment).toHaveBeenCalledWith('Adds module-level mutable state, a global variable', 'src/cache.ts', { depth: 'related' });
+  });
+});
+
 describe('the hook asks for a verdict', () => {
   it('follows a non-empty retrieval with a depth "full" request for the same text and file path', async () => {
     await runCheck(['--advisory']);
