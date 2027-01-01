@@ -46,6 +46,8 @@ export interface CaptureSource {
   failedBatches?: number;
   /** L3: whose items a team-scope read covered, printed as one line under the source. */
   scopeNote?: string;
+  /** See CaptureFetchReport: print `scopeNote` as written. */
+  noteStandsAlone?: boolean;
   /** Things the read noticed and did not act on (two ADRs sharing a number), one line each, after the skips. */
   warnings?: string[];
   /** L3: GitHub items still without their discussion, of `discussionTotal` that could have had it. */
@@ -135,7 +137,7 @@ export function renderCaptureReport(sources: CaptureSource[]): string {
     }
     const stored = storedNote(s);
     lines.push(`    ${s.window !== undefined ? windowedLine(s, s.window) : `${s.label}: ${stored.count} ${noun(s, stored.count)}${stored.failed}${shortfall}${scannedNote}`}`);
-    if (s.scopeNote !== undefined) lines.push(`      reads ${s.scopeNote}`);
+    if (s.scopeNote !== undefined) lines.push(`      ${s.noteStandsAlone ? '' : 'reads '}${s.scopeNote}`);
     for (const skip of s.skips) lines.push(`      ${skip.count} ${skip.detail}`);
     for (const w of s.warnings ?? []) lines.push(`      warning: ${w}`);
   }
@@ -165,6 +167,7 @@ export function toCaptureSource(
     ...(result.report.oldestReached !== undefined ? { oldestReached: result.report.oldestReached } : {}),
     ...(result.report.discussionPending !== undefined ? { discussionPending: result.report.discussionPending } : {}),
     ...(result.report.scopeNote !== undefined ? { scopeNote: result.report.scopeNote } : {}),
+    ...(result.report.noteStandsAlone ? { noteStandsAlone: true } : {}),
     ...(result.report.warnings !== undefined && result.report.warnings.length > 0 ? { warnings: result.report.warnings } : {}),
     ...(result.report.discussionTotal !== undefined ? { discussionTotal: result.report.discussionTotal } : {}),
   };

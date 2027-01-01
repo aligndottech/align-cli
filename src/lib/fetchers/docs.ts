@@ -684,7 +684,7 @@ export async function fetchDocsItems(opts: DocsReadOpts): Promise<CaptureFetchRe
     report: {
       scanned,
       ...(capped ? { requested: opts.limit } : {}),
-      ...(discoveryNote ? { scopeNote: discoveryNote } : {}),
+      ...(discoveryNote ? { scopeNote: discoveryNote, noteStandsAlone: true } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
       skips: [
         ...(droppedShort > 0

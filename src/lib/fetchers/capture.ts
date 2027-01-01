@@ -52,6 +52,8 @@ export interface CaptureFetchReport {
   discussionTotal?: number;
   /** L3: one line saying whose items a team-scope read covered ("everyone's PRs and issues in o/r"). */
   scopeNote?: string;
+  /** The note is a sentence of its own, not a scope: the report prints it without "reads" in front. */
+  noteStandsAlone?: boolean;
   /** Things the read noticed and did not act on (two ADRs sharing a number), one line each. Nothing was dropped for them. */
   warnings?: string[];
   /** The person chose to skip this source in this repo, so nothing was fetched. */

@@ -76,12 +76,12 @@ describe('setupSummaryLine', () => {
 describe('statusGapLine', () => {
   it('renders one platform gap with its command', () => {
     expect(statusGapLine({ platform: 'confluence', decisions: 2, connectors: ['confluence'] }))
-      .toBe("  2 decisions cite Confluence I can't read - align connect confluence");
+      .toBe("  2 decisions cite Confluence refs I can't read - align connect confluence");
   });
 
   it('agrees the verb with a lone decision', () => {
     expect(statusGapLine({ platform: 'tracker', decisions: 1, connectors: ['jira', 'linear'] }))
-      .toBe("  1 decision cites ticket-tracker I can't read - align connect jira or align connect linear");
+      .toBe("  1 decision cites a ticket-tracker ref I can't read - align connect jira or align connect linear");
   });
 });
 

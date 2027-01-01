@@ -33,6 +33,24 @@ describe('renderCaptureReport', () => {
     expect(forward.indexOf('Git')).toBeLessThan(forward.indexOf('Slack'));
   });
 
+  // A scope says whose items were read. A docs note is already a sentence, and "reads no ADRs found" is not English.
+  it('puts "reads" in front of a scope, and prints a note that stands alone as written', () => {
+    const out = renderCaptureReport([
+      { label: 'Repo docs', unit: 'ADRs and sections', fetched: 1, skips: [], scopeNote: '1 git submodule not scanned: vendor/x', noteStandsAlone: true },
+      { label: 'GitHub', unit: 'PRs and issues', fetched: 1, skips: [], scopeNote: "everyone's PRs and issues in o/r" },
+    ]);
+    expect(out).toContain('\n      1 git submodule not scanned: vendor/x');
+    expect(out).toContain("\n      reads everyone's PRs and issues in o/r");
+  });
+
+  it('carries that from the fetcher into the report', () => {
+    const source = toCaptureSource(
+      { label: 'Repo docs', unit: 'ADRs and sections' },
+      { items: [], report: { scanned: 0, skips: [], scopeNote: 'no ADRs found: nothing here', noteStandsAlone: true } },
+    );
+    expect(renderCaptureReport([source])).toContain('\n      no ADRs found: nothing here');
+  });
+
   // R2a
   it('prints each skip once, indented under its source', () => {
     const out = renderCaptureReport([{
