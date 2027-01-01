@@ -41,6 +41,7 @@
 import { statusForConflicts } from './conflict-severity.js';
 import { type AlignmentResult, type ConflictsResult, GatewayError } from './gateway-client.js';
 import type { TimelineRow, TopicTimelineResult } from './mcp-timeline-tools.js';
+import { noConflictMessage } from './judge-caveat.js';
 
 /** An offset or `Z` at the end of the string - a timestamp that already names its zone. */
 const HAS_ZONE = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/;
@@ -173,7 +174,9 @@ export async function filterAlignmentAsOf(result: AlignmentResult, guard: AsOfGu
         : status === 'no-context'
           ? 'No related decisions found.'
           : status === 'aligned'
-            ? `No conflicts with ${keptRelevant.length} related decision(s).`
+            ? result.judge
+              ? noConflictMessage(result.judge, `${keptRelevant.length} related decision(s)`)
+              : `No conflicts with ${keptRelevant.length} related decision(s).`
             : `Found ${keptRelevant.length} related decision(s) to review.`;
 
   const out: AlignmentResult = {
@@ -184,7 +187,8 @@ export async function filterAlignmentAsOf(result: AlignmentResult, guard: AsOfGu
     // The gateway's confidence is a max over candidates that included a dropped decision, so it
     // is recomputed from the survivors' similarity ('unknown' already reports no confidence).
     ...(status !== 'unknown'
-      ? { confidence: Math.max(0, ...keptRelevant.map((d) => (typeof d.similarity === 'number' ? d.similarity : 0))) }
+      // A model's "no conflict" carries no confidence (judge-caveat.ts); similarity is not one.
+      ? { confidence: status === 'aligned' && result.judge ? 0 : Math.max(0, ...keptRelevant.map((d) => (typeof d.similarity === 'number' ? d.similarity : 0))) }
       : {}),
     message,
   };

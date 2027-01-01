@@ -409,9 +409,11 @@ export function registerCheckCommand(program: Command): void {
         if (!opts.hook) writeLastCheck(lastCheckFor(diff, result, undefined, undefined, await gitHead()));
 
         if (result.status === 'aligned') {
-          console.log(chalk.green('\n  Aligned with decision graph.\n'));
+          // One model's "no conflict" is not "aligned": say which model, and that it is not proof.
+          console.log(result.judge ? `\n  ${result.message}\n` : chalk.green('\n  Aligned with decision graph.\n'));
+          const mark = result.judge ? chalk.dim('-') : chalk.green('+');
           for (const d of result.relevant_decisions.slice(0, 3)) {
-            console.log(`  ${chalk.green('+')} ${chalk.bold(d.title)}${d.successor ? chalk.yellow(` (superseded by ${quote(d.successor.title)})`) : ''}`);
+            console.log(`  ${mark} ${chalk.bold(d.title)}${d.successor ? chalk.yellow(` (superseded by ${quote(d.successor.title)})`) : ''}`);
             if (d.summary) {
               const snippet = d.summary.slice(0, 120).replace(/\n/g, ' ');
               console.log(chalk.dim(`    "${snippet}${d.summary.length > 120 ? '...' : ''}"`));
@@ -1340,6 +1342,7 @@ async function runDeferredAdjudication(payloadFile: string, env: EnvName): Promi
       contentHash: payload.contentHash,
       adjudicated,
       conflicts,
+      ...(result.judge ? { judge: result.judge } : {}),
     }, undefined, payload.reservation);
   } catch {
     // Fail open: no verdict. The slot runs out (PENDING_TTL_MS) and a later hook

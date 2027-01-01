@@ -163,6 +163,8 @@ is listed on its own page, and a test keeps that page true.
   | llama3.2 (Ollama) | v1 | 30/51 (58.8%) | 30/51 (58.8%) |
 
   Method and full results: align-stack `packages/llm-eval/bench-runs/detector-phase-a/`.
+  These figures compare two decisions. They do not say how often a check catches a diff that breaks a
+  written rule, which is far lower for `qwen2.5:7b`: see [check.md](check.md#what-no-conflict-from-a-model-means).
 - **Links record which detector wrote them.** Links the v0 detector wrote are stamped `v0`, and
   are never re-typed on their own. A link the v1 detector typed is stamped
   `v1`. An untyped `relates` link that no detector judged (classification off, no provider key,

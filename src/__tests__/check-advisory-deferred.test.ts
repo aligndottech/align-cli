@@ -419,6 +419,16 @@ describe('the adjudicator itself (--adjudicate-deferred)', () => {
     expect(verdict.adjudicated).toBe(true);
   });
 
+  it('records which model gave a clean verdict, so the note can say how much it is worth', async () => {
+    const judge = { provider: 'ollama', model: 'qwen2.5:7b', local: true };
+    mockCheckAlignment.mockResolvedValue({ status: 'aligned', confidence: 0, relevant_decisions: [], conflicts: [], judge });
+
+    await runCheck(['--adjudicate-deferred', PAYLOAD_FILE]);
+
+    const [, , verdict] = mockRecordVerdict.mock.calls[0] as [string, string, StoredVerdict];
+    expect(verdict.judge).toEqual(judge);
+  });
+
   /**
    * The conflicts array is deliberately NON-EMPTY here. With `conflicts: []` the assertion
    * passes whether or not the status guard exists - both produce [] - which is the

@@ -20,6 +20,7 @@ import { conflictSeverity, statusForConflicts } from './conflict-severity.js';
 import type { AlignmentResult } from './gateway-client.js';
 import type { FileDecision } from './decisions-file.js';
 import { noProviderHintInline } from './local-llm.js';
+import { namedDecisions, noConflictMessage, withJudge } from './judge-caveat.js';
 import { judgeRules } from './rule-judge.js';
 
 export interface FileJudgeDeps {
@@ -35,7 +36,8 @@ export async function judgeAgainstDecisionsFile(
   deps: FileJudgeDeps = {},
 ): Promise<AlignmentResult> {
   const candidates = decisions.map((d, i) => ({ id: `${opts.file}#${i + 1}`, title: d.title, summary: d.why ? `${d.title}\n${d.why}` : d.title }));
-  const judged = await (deps.judge ?? judgeRules)(diff, opts.title ?? 'Proposed change', decisions.map(d => ({ title: d.title, text: d.why ?? '' })), { onProgress: deps.onProgress });
+  const { result: judged, judge: answeredBy } = await withJudge(() =>
+    (deps.judge ?? judgeRules)(diff, opts.title ?? 'Proposed change', decisions.map(d => ({ title: d.title, text: d.why ?? '' })), { onProgress: deps.onProgress }));
   const typed = candidates.map((c, i) => ({ c, d: decisions[i]!, v: judged.verdicts[i] ?? { kind: 'missing' as const } }));
   // Not a retrieval score: every decision in the file is judged.
   const relevant_decisions = typed.map(({ c, d }) => ({ id: c.id, title: c.title, summary: c.summary, similarity: 1, ...(d.url ? { url: d.url } : {}) }));
@@ -117,7 +119,7 @@ export async function judgeAgainstDecisionsFile(
       conflicts: [],
       message: `Could not verify ${unverified} of the judge's answer item(s) about the ${decisions.length} decision(s) in ${opts.file}: ` +
         `it gave a verdict Align could not read (such as a violation without a quoted changed line) or no answer at all, so the item was set aside, not counted as "no conflict".${
-          conflicts.length ? ` It also flagged ${conflicts.length} decision(s).` : ''} This is NOT a pass.`,
+          conflicts.length ? ` It also flagged ${conflicts.length} decision(s): ${namedDecisions(conflicts)}.` : ''} This is NOT a pass.`,
     };
   }
 
@@ -126,6 +128,7 @@ export async function judgeAgainstDecisionsFile(
     confidence,
     relevant_decisions,
     conflicts: [],
-    message: `Checked against ${decisions.length} decision(s) in ${opts.file}: no conflict found.`,
+    ...(answeredBy ? { judge: answeredBy } : {}),
+    message: noConflictMessage(answeredBy, `${decisions.length} decision(s) in ${opts.file}`),
   };
 }

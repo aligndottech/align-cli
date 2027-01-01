@@ -200,6 +200,7 @@ describe('--decisions-file: a judge item the contract refuses is never a pass', 
     const r = await runCheck(ciArgs());
     expect(r.exitCode).toBe(2);
     expect(String(json(r)['message'])).toContain('Could not verify 1 of the judge');
+    expect(String(json(r)['message'])).toContain('flagged 1 decision(s): "Use PostgreSQL for all persistent data"');
   });
 
   it('an entry naming a decision outside the file, beside a clean one, is exit 2 and counted', async () => {

@@ -115,6 +115,20 @@ a single name is listed in a note instead, since a word like "error" is in most 
 changes. A rule the model does not answer for, or a violation without a quoted changed line, is exit
 `2` too.
 
+## What "no conflict" from a model means
+
+When the CLI asks a model itself (a local graph, or `--decisions-file`), a clean answer is one model's
+opinion. `align check` then prints the model's name and says it is not proof, instead of "Aligned with
+decision graph". The JSON result keeps status `aligned` and exit code `0`, carries
+`"judge": {"provider", "model", "local"}`, and reports `confidence` 0. A hosted gateway sends no
+`judge`, and its output is unchanged. Do not read `aligned` with a `judge` as a guarantee.
+
+Models miss broken rules. In a small test (12 short diffs that each broke one decision of a public
+Python repo, eight rules per call), `qwen2.5:7b` caught between 1 and 4 of them, depending on where
+the broken rule sat in the list. It is one model and one repo, so read it as a warning, not as an
+accuracy figure. Rewording the prompt did not help in that test. A hosted model with your own key
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and the others) is a different judge, and it can miss too.
+
 ## Secrets in the diff
 
 A rule such as "never commit a real secret" may not be retrieved for a diff, so the judge never weighs it. Align

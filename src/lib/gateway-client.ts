@@ -4,6 +4,7 @@ import { notSetUpMessage } from './not-set-up.js';
 import { createLocalGatewayClient } from './local-gateway-client.js';
 import type { TopicTimelineResult } from './mcp-timeline-tools.js';
 import type { DecisionRelation } from './decision-relations.js';
+import type { Judge } from './judge-caveat.js';
 import type { StarterRuleOffer } from './inline-rules.js';
 import pkg from '../../package.json' with { type: 'json' };
 
@@ -252,6 +253,8 @@ export interface AlignmentResult {
   // 'question' = the only conflicts are a model's verdict (basis 'model'). Exit 0, never a refusal: a question for the
   // decision's owner. 'conflicting' is kept for a result that refuses, so a reader that stops on it stops only on a real refusal.
   status: 'aligned' | 'conflicting' | 'question' | 'no-context' | 'unknown' | 'retrieved';
+  /** Which model answered, when this CLI asked it itself (local graph, --decisions-file). A hosted gateway sends none. */
+  judge?: Judge;
   /** Populated only when `status` is `unknown`. */
   reason?: UnknownReason;
   /**

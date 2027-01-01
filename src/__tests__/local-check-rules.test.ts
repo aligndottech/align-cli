@@ -120,7 +120,7 @@ describe('local check: the cap on written rules', () => {
     judgeAll('Controller rule 1');
     const r = await client.checkAlignment(DIFF, 'main');
     expect(r.status).toBe('unknown');
-    expect(r.message).toContain('A model also flagged 1 decision(s)');
+    expect(r.message).toContain('A model also flagged 1 decision(s): "Controller rule 1"'); // named, so the reader can open it
   });
 
   it('the same conflict with every rule judged is a question naming the rule (control)', async () => {

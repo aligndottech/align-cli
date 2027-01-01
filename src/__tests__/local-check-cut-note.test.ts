@@ -63,6 +63,7 @@ describe('local align_check_alignment: a judge that read part of the text says s
     const r = await client.checkAlignment('Add Str.__mod__ for printf-style formatting');
     expect(r.status).toBe('unknown');
     expect(r.message).toContain('8,192-token window');
+    expect(r.message).toContain(`flagged 1 decision(s): "${TITLE}"`); // the reader has to know which one to open
   });
   it('the same model conflict with nothing cut stays a question', async () => {
     conflicts({ windowTokens: 32_768, subject: null, candidates: [null] });
