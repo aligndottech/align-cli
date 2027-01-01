@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
@@ -65,7 +66,7 @@ export interface FolderTrustOpts {
 }
 
 const readJsonFile = (file: string): unknown => {
-  try { return JSON.parse(readFileSync(file, 'utf8')) as unknown; } catch { return undefined; }
+  try { return JSON.parse(stripBom(readFileSync(file, 'utf8'))) as unknown; } catch { return undefined; }
 };
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const realSet = (paths: string[]): Set<string> => new Set(paths.map((p) => real(p) ?? p));

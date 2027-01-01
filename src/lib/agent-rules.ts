@@ -1,3 +1,4 @@
+import { stripBom } from './bom.js';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -319,7 +320,7 @@ export function writeProjectMcpConfig(cwd: string, env?: string, onForeign?: OnF
 /** The shared file's `align` entry, when a local run would leave it as the team's. */
 function keptSharedAlign(sharedFile: string): Record<string, unknown> | undefined {
   try {
-    const entry = (JSON.parse(readFileSync(sharedFile, 'utf8')) as { mcpServers?: Record<string, unknown> }).mcpServers?.['align'];
+    const entry = (JSON.parse(stripBom(readFileSync(sharedFile, 'utf8'))) as { mcpServers?: Record<string, unknown> }).mcpServers?.['align'];
     return isTeamAlignEntry(entry) && typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : undefined;
   } catch {
     return undefined; // no shared file, or not the JSON we wrote: nothing was kept

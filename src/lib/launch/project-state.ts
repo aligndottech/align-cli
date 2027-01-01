@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ALIGN_NUDGE_START, isAlignHookGroup } from '../agent-rules.js';
@@ -18,7 +19,7 @@ type Json = Record<string, unknown>;
 
 function readJson(file: string): Json | null {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    const parsed: unknown = JSON.parse(stripBom(readFileSync(file, 'utf8')));
     return typeof parsed === 'object' && parsed !== null ? (parsed as Json) : null;
   } catch {
     return null;

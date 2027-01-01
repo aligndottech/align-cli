@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { hasSymlinkOnPath, recordedWrite, safeWriteJson, safeWriteText } from '../safe-config-write.js';
@@ -61,7 +62,7 @@ function withoutOurs(app: AppAdapter, entry: unknown): unknown {
 
 function isJson(file: string): boolean {
   try {
-    JSON.parse(readFileSync(file, 'utf8'));
+    JSON.parse(stripBom(readFileSync(file, 'utf8')));
     return true;
   } catch {
     return false;
@@ -111,7 +112,7 @@ export function hasHook(app: AppAdapter, m: Machine): boolean {
   try {
     const cur = readFileSync(app.hook.path(m), 'utf8');
     if (app.hook.kind === 'file') return cur.startsWith(OWNED);
-    const hooks = (JSON.parse(cur) as { hooks?: unknown }).hooks;
+    const hooks = (JSON.parse(stripBom(cur)) as { hooks?: unknown }).hooks;
     return isRecord(hooks) && listAt(hooks, app.hook.event).some((e) => withoutOurs(app, e) !== e);
   } catch {
     return false;
@@ -140,7 +141,7 @@ export function removeHook(app: AppAdapter, m: Machine): boolean {
     unlinkSync(file);
     return true;
   }
-  const config = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  const config = JSON.parse(stripBom(readFileSync(file, 'utf8'))) as Record<string, unknown>;
   const hooks = hooksOf(config, file);
   const rest = listAt(hooks, app.hook.event).map((e) => withoutOurs(app, e)).filter((e) => e !== OURS);
   if (rest.length > 0) hooks[app.hook.event] = rest;

@@ -1,3 +1,4 @@
+import { stripBom } from './bom.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { carriesLocalEnv, type OnForeign } from './foreign-env.js';
@@ -265,7 +266,7 @@ function codexBlock(env?: string): string {
 
 function readConfig(configPath: string, format: McpFormat): string {
   try {
-    return readFileSync(configPath, 'utf8');
+    return stripBom(readFileSync(configPath, 'utf8'));
   } catch (err) {
     if ((err as { code?: string }).code !== 'ENOENT') {
       // JSON formats fail loudly on a corrupt file so we never clobber it; TOML is
@@ -505,7 +506,7 @@ export function detectWiredEditors(): EditorTarget[] {
  */
 export function projectMcpAgents(cwd: string): string[] {
   try {
-    const raw = readFileSync(path.join(cwd, '.mcp.json'), 'utf8');
+    const raw = stripBom(readFileSync(path.join(cwd, '.mcp.json'), 'utf8'));
     const servers = (JSON.parse(raw) as Record<string, unknown>)['mcpServers'];
     return typeof servers === 'object' && servers !== null && 'align' in servers ? ['Claude Code'] : [];
   } catch {

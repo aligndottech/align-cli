@@ -36,6 +36,7 @@
  * turn out to be real, `parseMemoryFile` already returns them under `extra` and a follow-up
  * can promote them without touching any caller.
  */
+import { stripBom } from '../bom.js';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -162,7 +163,7 @@ function readAutoMemoryDirectory(): string | null {
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(stripBom(raw));
   } catch {
     // A settings file we cannot parse is not ours to repair, and guessing past it would be
     // worse than falling back to the documented default location.

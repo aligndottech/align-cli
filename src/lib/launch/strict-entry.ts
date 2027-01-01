@@ -7,6 +7,7 @@
  * Deliberately separate from project-state.ts's isLocalAlignServer (Claude Code, pi, Cursor),
  * which matches any command line that mentions align and mcp.
  */
+import { stripBom } from '../bom.js';
 import { resolveTrustedAlignBin } from '../trusted-align-bin.js';
 
 export type StrictHost = 'mcpServers' | 'codex' | 'copilot' | 'droid' | 'auggie';
@@ -96,7 +97,7 @@ export function stripJsonComments(text: string): string {
 export function parseJsonc(text: string | null): Json | null {
   if (text === null) return null;
   try {
-    const parsed: unknown = JSON.parse(stripJsonComments(text));
+    const parsed: unknown = JSON.parse(stripJsonComments(stripBom(text)));
     return isObject(parsed) ? parsed : null;
   } catch {
     return null;
@@ -109,7 +110,7 @@ export function parseJsonc(text: string | null): Json | null {
  */
 export function parseJsoncTrailingCommas(text: string | null): Json | null {
   if (text === null) return null;
-  const stripped = stripJsonComments(text);
+  const stripped = stripJsonComments(stripBom(text));
   let out = '';
   for (let i = 0; i < stripped.length; i++) {
     const c = stripped[i]!;

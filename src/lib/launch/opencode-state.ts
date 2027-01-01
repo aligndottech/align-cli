@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ALIGN_NUDGE_START } from '../agent-rules.js';
@@ -23,7 +24,7 @@ function readJson(file: string): Json | null {
   const text = readText(file);
   if (text === null) return null;
   try {
-    const parsed: unknown = JSON.parse(text);
+    const parsed: unknown = JSON.parse(stripBom(text));
     return typeof parsed === 'object' && parsed !== null ? (parsed as Json) : null;
   } catch {
     return null;

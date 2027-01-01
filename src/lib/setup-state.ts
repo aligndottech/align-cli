@@ -1,3 +1,4 @@
+import { stripBom } from './bom.js';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { alignConfigDir } from './private-files.js';
@@ -17,7 +18,7 @@ export function isAlignSetUp(cwd: string): boolean {
   if (process.env['ALIGN_ENV'] || process.env['ALIGN_TOKEN']) return true;
   if (existsSync(path.join(path.resolve(cwd), '.align'))) return true;
   try {
-    const saved = JSON.parse(readFileSync(path.join(alignConfigDir(), 'config.json'), 'utf8')) as { environments?: Record<string, SavedEnv> };
+    const saved = JSON.parse(stripBom(readFileSync(path.join(alignConfigDir(), 'config.json'), 'utf8'))) as { environments?: Record<string, SavedEnv> };
     return Object.values(saved.environments ?? {}).some((e) => Boolean(e?.authToken) || e?.mode === 'local-embedded' || e?.mode === 'demo');
   } catch {
     return false;

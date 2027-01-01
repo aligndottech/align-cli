@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -106,7 +107,7 @@ function entryProblem(target: EditorTarget, text: string | null | Error): string
       const entry = (parseToml(text) as { mcp_servers?: Record<string, unknown> }).mcp_servers?.['align'];
       return typeof entry === 'object' && entry !== null ? null : 'no [mcp_servers.align] table';
     }
-    const servers = (JSON.parse(text) as Record<string, unknown>)[jsonTopKey(target.format)];
+    const servers = (JSON.parse(stripBom(text)) as Record<string, unknown>)[jsonTopKey(target.format)];
     const entry = typeof servers === 'object' && servers !== null && !Array.isArray(servers) ? (servers as Record<string, unknown>)['align'] : undefined;
     return typeof entry === 'object' && entry !== null ? null : `"${jsonTopKey(target.format)}" is not an object that can hold it`;
   } catch (err) {
@@ -120,7 +121,7 @@ function entryProblem(target: EditorTarget, text: string | null | Error): string
 function hookProblem(text: string | null | Error): string | null {
   if (text === null || text instanceof Error) return 'the hook file was not written';
   try {
-    const root = JSON.parse(text) as unknown;
+    const root = JSON.parse(stripBom(text)) as unknown;
     return typeof root === 'object' && root !== null && !Array.isArray(root) && typeof (root as { hooks?: unknown }).hooks === 'object' ? null : 'its hook file does not hold a hooks object';
   } catch {
     return 'its hook file is not valid JSON';

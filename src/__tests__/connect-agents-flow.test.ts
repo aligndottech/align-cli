@@ -163,6 +163,17 @@ describe('align connect agents', () => {
     });
   });
 
+  // align-cli#764 item 2: a config saved with a byte-order mark read as "not valid JSON" and was refused.
+  it('connects and undoes an agent config that was saved with a byte-order mark', async () => {
+    writeFileSync(claudeJson(), `\uFEFF${JSON.stringify(SETTINGS, null, 2)}`);
+    const r = rig();
+    expect(await runConnectAgents(r.deps, { env: 'prod', yes: true })).toBe(0);
+    expect(JSON.parse(read(claudeJson()))).toMatchObject({ theme: 'dark', mcpServers: { align: {} } });
+    writeFileSync(claudeJson(), `\uFEFF${read(claudeJson())}`);
+    expect(await runUndoAgents(r.deps, { env: 'prod' })).toBe(0);
+    expect(JSON.parse(read(claudeJson()).replace(/^\uFEFF/, ''))).toEqual(SETTINGS);
+  });
+
   describe('--dry-run and --print', () => {
     it('--dry-run shows each diff and asks for nothing: no prompt, no token, no request to the server', async () => {
       const original = installClaudeCode();

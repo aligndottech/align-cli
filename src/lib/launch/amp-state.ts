@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import path from 'node:path';
 import { ancestors, optionValue, readText } from './layer-files.js';
 import { type AlignLocalState, isCanonicalLocalEntry, parseJsonc } from './strict-entry.js';
@@ -23,7 +24,7 @@ export function ampSettingsFile(home: string, env: Record<string, string | undef
 
 function strictParse(text: string): boolean {
   try {
-    JSON.parse(text);
+    JSON.parse(stripBom(text));
     return true;
   } catch {
     return false;

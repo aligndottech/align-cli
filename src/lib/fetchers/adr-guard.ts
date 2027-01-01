@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { readFile } from 'node:fs/promises';
 
 /**
@@ -100,7 +101,7 @@ export async function readAdrGuardExport(file: string): Promise<AdrGuardRead> {
   }
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(stripBom(text));
   } catch {
     throw new AdrGuardFileError(`${file} is not valid JSON`);
   }

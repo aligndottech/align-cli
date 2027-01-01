@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -289,7 +290,7 @@ async function archiveSettings(dir: string): Promise<{ roots: string[][]; layout
     const text = await readText(file);
     if (text === null) continue;
     try {
-      const block = (JSON.parse(text) as { archive?: { root?: unknown; layout?: unknown } } | null)?.archive;
+      const block = (JSON.parse(stripBom(text)) as { archive?: { root?: unknown; layout?: unknown } } | null)?.archive;
       if (block && typeof block === 'object') take(block.root, block.layout);
     } catch { /* unreadable: today's behaviour */ }
   }
@@ -317,7 +318,7 @@ async function folderDate(dir: string, folder: string[], layouts: Map<string, Se
   const text = await readText(path.join(dir, ...folder, 'run', 'shift-policy.json'));
   if (text === null) return undefined;
   try {
-    const created = (JSON.parse(text) as { createdAt?: unknown } | null)?.createdAt;
+    const created = (JSON.parse(stripBom(text)) as { createdAt?: unknown } | null)?.createdAt;
     return typeof created === 'string' ? /^\d{4}-\d{2}-\d{2}/.exec(created)?.[0] : undefined;
   } catch { return undefined; }
 }

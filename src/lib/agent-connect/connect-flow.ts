@@ -1,3 +1,4 @@
+import { stripBom } from '../bom.js';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parse as parseToml } from 'smol-toml';
@@ -469,7 +470,7 @@ function entryState(target: EditorTarget, dest: string): EntryState {
     if (raw === null) return 'absent';
     const entry = target.format === 'codex'
       ? (parseToml(raw) as { mcp_servers?: Record<string, unknown> }).mcp_servers?.['align']
-      : ((JSON.parse(raw) as Record<string, Record<string, unknown> | undefined>)[jsonTopKey(target.format)])?.['align'];
+      : ((JSON.parse(stripBom(raw)) as Record<string, Record<string, unknown> | undefined>)[jsonTopKey(target.format)])?.['align'];
     if (entry === undefined) return 'absent';
     return runsDestination(entry, dest) ? 'ours' : 'foreign';
   } catch {
