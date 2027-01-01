@@ -1,0 +1,50 @@
+/** The wiring: what `align check` sends to be judged has Align's own setup edits taken out. */
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Command } from 'commander';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { registerCheckCommand } from '../commands/check.js';
+
+const checkAlignment = vi.fn();
+vi.mock('../lib/config.js', () => ({
+  createConfigStore: vi.fn(() => ({ getEnvironment: vi.fn(() => ({ gatewayUrl: 'http://test', authToken: 'tok', tenantId: 'tid', mode: 'auth' })) })),
+}));
+vi.mock('../lib/resolve-env.js', () => ({ resolveEnv: vi.fn(() => 'prod'), resolveImportEnv: vi.fn(() => 'prod') }));
+vi.mock('../lib/gateway-client.js', () => ({ createGatewayClient: vi.fn(() => ({ checkAlignment })) }));
+
+let repo: string;
+let from: string;
+const git = (...args: string[]) => execFileSync('git', args, { cwd: repo });
+
+beforeEach(() => {
+  from = process.cwd();
+  repo = mkdtempSync(join(tmpdir(), 'align-own-check-'));
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 't@example.com');
+  git('config', 'user.name', 't');
+  writeFileSync(join(repo, 'CLAUDE.md'), '# Rules\n');
+  writeFileSync(join(repo, 'app.ts'), 'export const a = 1;\n');
+  git('add', '-A');
+  git('commit', '-qm', 'init');
+  writeFileSync(join(repo, 'CLAUDE.md'), '# Rules\n\n@.align/decisions.md\n');
+  writeFileSync(join(repo, 'app.ts'), 'export const a = 2;\n');
+  process.chdir(repo);
+  checkAlignment.mockReset().mockResolvedValue({ status: 'aligned', confidence: 1, relevant_decisions: [], conflicts: [] });
+});
+afterEach(() => { process.chdir(from); rmSync(repo, { recursive: true, force: true }); });
+
+it('judges the code change without the import line setup added', async () => {
+  const program = new Command();
+  registerCheckCommand(program);
+  const exit = vi.spyOn(process, 'exit').mockImplementation(((): never => { throw new Error('__exit__'); }));
+  const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  await program.parseAsync(['node', 'align', 'check', '--ci']).catch(() => {});
+  exit.mockRestore();
+  write.mockRestore();
+
+  const sent = String(checkAlignment.mock.calls[0]?.[0]);
+  expect(sent).toContain('app.ts');
+  expect(sent).not.toContain('CLAUDE.md');
+});
