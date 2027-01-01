@@ -34,10 +34,10 @@ export type SharedMcpToolKey = (typeof SHARED_MCP_TOOL_KEYS)[number];
 export const MCP_INSTRUCTIONS_SHARED = `Align is this team's decision graph - what was decided, why, and by whom. Use these tools proactively, without being asked:
 
 - BEFORE writing or changing non-trivial code, call {check_alignment} with the diff, phrased as the DECISION and its value ("set the worker pool to 12"), never the chore ("wire up a worker").
-- Stop ("conflicting"): Do not do it. Only an ownerVerdict in the result clears it, once, for that exact action. Give the user any review_url.
-- Ask ("question" or possible_clash): never blocks. Carry on unless it cannot be undone, and ask the user in this session.
-- Not checked ("unknown", "no-context", "retrieved"): NOT a pass, say why.
-- Clear ("aligned", no possible_clash): carry on.
+- Stop: do not do it. Only an ownerVerdict in the result clears it, once, for that exact action. Give the user any review_url.
+- Ask: never a refusal. Ask the person in this session first; carry on unless it cannot be undone.
+- Not checked: NOT a pass, say why.
+- Clear: carry on.
 - To answer "why did we decide X" or to understand a convention, call {search}.
 - Also for behaviour questions that name no decision: "what happens when X fails", "does it fail open".
 - Cite a decision by its cite value when present; link via decision_url if present, else source_url if present, else say no link - never present one as the other.

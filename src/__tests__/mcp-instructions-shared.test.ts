@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALIGN_MCP_INSTRUCTIONS, TOOL_SCHEMAS } from '../commands/mcp.js';
+import { ALIGN_MCP_INSTRUCTIONS, instructionsFor, TOOL_SCHEMAS } from '../commands/mcp.js';
 import {
   MCP_INSTRUCTIONS_SHARED,
   renderMcpInstructions,
@@ -51,22 +51,22 @@ describe('renderMcpInstructions', () => {
 describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local server', () => {
   // The four answers, each on its own line so another line's words cannot satisfy it.
   it.each([
-    ['- Stop', ['"conflicting"', 'Do not do it']],
-    ['- Ask', ['"question"', 'possible_clash', 'never blocks', 'cannot be undone', 'ask the user in this session']],
-    ['- Not checked', ['"unknown"', '"no-context"', '"retrieved"', 'NOT a pass']],
-    ['- Clear', ['"aligned"', 'no possible_clash']],
+    ['- Stop:', ['do not do it']],
+    ['- Ask:', ['never a refusal', 'Ask the person in this session first', 'carry on unless it cannot be undone']],
+    ['- Not checked:', ['NOT a pass', 'say why']],
+    ['- Clear:', ['carry on']],
   ])('tells the agent what the %s answer means', (start, words) => {
     const line = ALIGN_MCP_INSTRUCTIONS.split('\n').find((l) => l.startsWith(start));
     expect(line).toBeDefined();
     for (const word of words) expect(line).toContain(word);
   });
 
-  it('no longer tells the agent that a conflicted match opposes the change', () => {
-    expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).not.toContain('conflicted');
+  it('speaks the four answers, never the old words for them', () => {
+    expect(ALIGN_MCP_INSTRUCTIONS).not.toMatch(/conflict|unknown/i);
   });
 
   it('says only an ownerVerdict clears a Stop, once, for that exact action', () => {
-    const stopLine = ALIGN_MCP_INSTRUCTIONS.split('\n').find((l) => l.startsWith('- Stop'));
+    const stopLine = ALIGN_MCP_INSTRUCTIONS.split('\n').find((l) => l.startsWith('- Stop:'));
     expect(stopLine).toContain('Only an ownerVerdict in the result clears it, once, for that exact action.');
     expect(stopLine).toContain('review_url');
   });
@@ -126,5 +126,18 @@ describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local serve
   it('leaves no unrendered token', () => {
     expect(ALIGN_MCP_INSTRUCTIONS).not.toMatch(/\{[a-z_]+\}/);
     expect(ALIGN_MCP_INSTRUCTIONS).toContain(MCP_INSTRUCTIONS_SHARED.slice(0, 40));
+  });
+});
+
+// This server's check still answers with a status, not with one of the four words, in both modes.
+describe('how the local server names the four answers', () => {
+  const config = { authToken: 't', gatewayUrl: 'https://example.invalid' };
+  it.each(['local-embedded', 'cloud'])('says which status is which answer in %s mode', (mode) => {
+    const text = instructionsFor({ ...config, mode } as Parameters<typeof instructionsFor>[0]);
+    const line = text.split('\n').find((l) => l.startsWith('- Here the answer is status:'));
+    expect(line).toBe(
+      '- Here the answer is status: conflicting is Stop; question or possible_clash is Ask; aligned is Clear; else Not checked.',
+    );
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(2048);
   });
 });
