@@ -31,15 +31,19 @@ export type SharedMcpToolKey = (typeof SHARED_MCP_TOOL_KEYS)[number];
  * Lines about the tools BOTH servers expose. No backtick anywhere in the prose: this is a
  * template literal, and a stray one ends it silently (align-stack mcpServer.test.ts).
  */
-export const MCP_INSTRUCTIONS_SHARED = `Align is this team's decision graph - what was decided, why, and by whom. Use these tools proactively, without being asked:
+export const MCP_INSTRUCTIONS_SHARED = `Align is this team's decision graph - what was decided, why, and by whom. Use these tools without being asked:
 
-- BEFORE writing or changing non-trivial code, call {check_alignment} with the diff, phrased as the DECISION and its value ("set the worker pool to 12"), never the chore ("wire up a worker"). A "conflict" result, or a matched decision whose OWN status is conflicted, means a past decision opposes the change - STOP and confirm with the user. Only an ownerVerdict in the result clears it, once, for that exact action. Give the user its review_url, if any.
-- An "unknown" status means the check could not run - it is NOT a pass. Surface it to the user and do not proceed as if aligned.
+- BEFORE writing or changing non-trivial code, call {check_alignment} with the diff, phrased as the DECISION and its value ("set the worker pool to 12"), never the chore ("wire up a worker").
+- Stop: do not do it. Only an ownerVerdict in the result clears it, once, for that exact action. Give the user any review_url.
+- Ask: never a refusal unless do says so. Ask the person in this session first; carry on unless it cannot be undone.
+- Not checked: NOT a pass, say why.
+- Clear: carry on.
+- Follow result and do when given. Else by status: conflicting is always Stop; question, or aligned with a possible_clash, is Ask; unknown, no-context, retrieved, truncated or adjudicated false is Not checked; else aligned is Clear.
 - To answer "why did we decide X" or to understand a convention, call {search}.
 - Also for behaviour questions that name no decision: "what happens when X fails", "does it fail open".
 - Cite a decision by its cite value when present; link via decision_url if present, else source_url if present, else say no link - never present one as the other.
-- When the question was only a question, REPORT what the graph returned, and do not re-derive it from the code. Read the code to confirm only when you are about to change behaviour.
-- Search the graph BEFORE reading the code: it spans repositories, so grepping this checkout misses other repositories' decisions.
+- When the question was only a question, REPORT what the graph returned, and do not re-derive it from the code. Read the code only when you are about to change behaviour.
+- Search the graph BEFORE reading the code: it spans repositories, and this checkout does not.
 - Read each {search} hit's later_on_topic before answering; answer from one that reversed it.`;
 
 /**
