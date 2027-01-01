@@ -28,9 +28,10 @@ describe('the word an align_check_alignment reply carries', () => {
     const out = await reply({ ...base, status: 'aligned', possible_clash: CLASH, ownerVerdict: { verdict: 'still_holds' } });
     expect(out).toMatchObject({ result: 'Ask', do: REFUSED });
   });
-  it.each(['allow_once', 'not_a_conflict'])('Ask, owner said %s: no instruction to ask again', async (verdict) => {
+  it.each(['allow_once', 'not_a_conflict'])('an owner yes (%s) clears the ask: the agent is not told to ask again', async (verdict) => {
     const out = await reply({ ...base, status: 'aligned', possible_clash: CLASH, ownerVerdict: { verdict } });
-    expect(out['result']).toBe('Ask');
+    expect(out['status']).toBe('aligned');
+    expect(out).not.toHaveProperty('result');
     expect(out).not.toHaveProperty('do');
   });
   it('a refusal on an aligned reply with no clash listed is still said', async () => {

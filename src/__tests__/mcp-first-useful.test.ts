@@ -75,6 +75,16 @@ describe('MCP first_useful_decision', () => {
     },
   );
 
+  // An aligned reply re-labelled Ask or Not checked still handed the agent decisions from the graph.
+  it.each([{ deterministic: true }, { adjudicated: false }, { possible_clash: [{ decision_id: 'r-1' }] }])(
+    'an aligned check shown as Ask or Not checked (%o) still records the stage',
+    async (extra) => {
+      const reply = { status: 'aligned', confidence: 0.8, relevant_decisions: [HIT], message: 'm', ...extra };
+      await call(client({ checkAlignment: vi.fn().mockResolvedValue(reply) }), 'align_check_alignment', { diff: '+ x' });
+      expect(recordFunnelStage).toHaveBeenCalledWith(env, 'first_useful_decision', 'mcp');
+    },
+  );
+
   // A check that could not run is NOT a pass, and it is not a useful decision either.
   it.each(['no-context', 'unknown'] as const)('align_check_alignment with status %s records nothing', async (status) => {
     const c = client({ checkAlignment: vi.fn().mockResolvedValue({ status, confidence: 0, relevant_decisions: [], message: '' }) });

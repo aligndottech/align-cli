@@ -171,10 +171,10 @@ describe('align check on an aligned reply that asks', () => {
     expect((await runCheck(['--ci'])).stderr).toContain(REFUSED_LINE);
   });
 
-  it.each(['allow_once', 'not_a_conflict'])('an owner answer of %s is not a refusal', async (verdict) => {
+  it.each(['allow_once', 'not_a_conflict'])('an owner answer of %s clears the ask', async (verdict) => {
     mockCheckAlignment.mockResolvedValue({ ...ASK_REPLY, ownerVerdict: { verdict } });
     const { console: out } = await runCheck([]);
-    expect(out).toContain('Ask:');
+    expect(out).not.toContain('Ask:');
     expect(out).not.toContain(REFUSED_LINE);
   });
 

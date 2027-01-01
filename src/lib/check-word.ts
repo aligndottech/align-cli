@@ -46,12 +46,14 @@ export function askOf(result: AlignmentResult): Ask | null {
   const clashes = Array.isArray(result.possible_clash) ? result.possible_clash : [];
   const refused = ownerRefused(result);
   if (clashes.length === 0 && !refused) return null;
+  // The owner's yes clears the ask for this exact action.
+  if ('ownerVerdict' in result && !refused) return null;
   // An aligned reply's message is the gateway's sentence about the clash. Any other status uses its message for
   // why the check did not run, so the sentence is built here.
   if (result.status === 'aligned' && result.message) return { text: oneLine(result.message), refused, clashes };
   const first = clashes[0];
   const next = 'ownerVerdict' in result
-    ? `Its owner said ${refused ? 'no' : 'yes'}.`
+    ? 'Its owner said no.'
     : `Ask ${first?.owner ?? "the rule's owner"} before relying on this.`;
   if (!first) return { text: `The owner was asked about this. ${next}`, refused, clashes };
   const more = clashes.length > 1 ? ` and ${clashes.length - 1} more` : '';

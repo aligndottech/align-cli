@@ -460,7 +460,9 @@ export function isFirstUsefulToolResult(name: string, result: unknown): boolean 
     return Array.isArray(results) && results.length > 0;
   }
   if (name === 'align_check_alignment') {
-    const status = (result as { status?: string } | undefined)?.status;
+    const { status, result: word, why } = (result ?? {}) as { status?: string; result?: string; why?: string };
+    // An aligned reply re-labelled Ask or Not checked still handed over decisions.
+    if (word === 'Ask' || why !== undefined) return true;
     return status === 'aligned' || status === 'conflicting' || status === 'question' || status === 'retrieved';
   }
   return false;
