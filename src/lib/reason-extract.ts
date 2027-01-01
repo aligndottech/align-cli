@@ -242,7 +242,7 @@ function toUnits(text: string): Array<{ text: string; bullet: boolean }> {
   return units;
 }
 
-const SENTENCE_SPLIT = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs|cf|[Mm]r|[Mm]rs|[Mm]s|[Dd]r|Inc|Ltd|[Jj]r|[Ss]r|St)\.)\s+(?=[A-Z0-9"'(`[])/;
+export const SENTENCE_SPLIT = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs|cf|[Mm]r|[Mm]rs|[Mm]s|[Dd]r|Inc|Ltd|[Jj]r|[Ss]r|St)\.)\s+(?=[A-Z0-9"'(`[])/;
 
 export function extractReason(title: string, body: string | null | undefined): string | null {
   if (!body) return null;

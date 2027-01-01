@@ -18,7 +18,7 @@ export const CONTRIBUTING_FILES = ['CONTRIBUTING.md', '.github/CONTRIBUTING.md',
 export const CHANGELOG_FILES = ['CHANGELOG.md', 'docs/changelog.md', 'docs/CHANGELOG.md', 'changelog.md'];
 
 /** A line that states an obligation or prohibition. */
-const RULE_MARKER = /\b(?:must(?: not)?|never|always|every|do not|don't|required?|ensure|make sure|should)\b/i;
+export const RULE_MARKER = /\b(?:must(?: not)?|never|always|every|do not|don't|required?|ensure|make sure|should)\b/i;
 
 /** Headings under which a README section can be a rule. CONTRIBUTING needs no heading, but still needs a RULE_MARKER line. */
 const CONVENTION_HEADING =

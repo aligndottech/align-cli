@@ -16,7 +16,7 @@
  * author has said the items are rules, so a numbered list splits, and so do rules written as plain commands
  * ("Reproduce before you fix"): a list passes the modal gate as before, or every item is a rule of three or more
  * words (continuation lines count) that is not a bare link or a `Label: command` line. Prose still keeps it whole.
- * Indented continuation lines and sub-bullets stay with their parent rule.
+ * Continuation lines (indented, or wrapped with no blank line) and sub-bullets stay with their parent rule.
  */
 export interface SplitRule {
   /** The rule's first line exactly as written, list marker removed. Verbatim so the committed-file check finds it. */
@@ -36,6 +36,8 @@ export const MODAL_SHARE = 0.6;
 const MARKER = /^[-*+]\s+(\S.*)$/;
 /** `* * *`, `- - -`, `***`: a thematic break, never a list item. */
 const THEMATIC_BREAK = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+/** A line that opens a block of its own, so it never continues the list item above it. */
+const BLOCK_START = /^(?:```|~~~|[#|>]|<)/;
 const NUMBERED = /^\s*\d{1,3}[.)]\s/;
 const NUMBERED_ITEM = /^\d{1,3}[.)]\s+(\S.*)$/;
 const MODAL = /\b(?:never|always|must|do not|don't|dont|should|avoid|prefer|only|require[ds]?)\b/i;
@@ -43,7 +45,7 @@ const MODAL = /\b(?:never|always|must|do not|don't|dont|should|avoid|prefer|only
  * A heading that declares its list to be rules: it must END in the rules word ("Core principles", "Agent rules").
  * "Rules engine", "Standard library" and "Privacy policy" name something else and never match.
  */
-const RULES_HEADING = /(?:^|\s)(?:principles|rules|guidelines|conventions|constraints|guardrails|policies|standards|tenets)\s*$/i;
+export const RULES_HEADING = /(?:^|\s)(?:principles|rules|guidelines|conventions|constraints|guardrails|policies|standards|tenets)\s*$/i;
 /** Under a rules heading every item must read as a sentence, so a list of tools or libraries stays whole. */
 const MIN_RULE_WORDS = 3;
 /** An item that is only a link, or a `Label: command` line: never a rule, whatever the heading says. */
@@ -67,8 +69,11 @@ export function splitRuleList(rawBody: string, heading?: string): RuleList | nul
   let intro = '';
   let group: string | undefined;
   let seenList = false;
+  let blank = false;
   for (const line of lines) {
-    if (!line.trim()) continue;
+    if (!line.trim()) { blank = true; continue; }
+    const afterBlank = blank;
+    blank = false;
     if (THEMATIC_BREAK.test(line)) return null;
     if (NUMBERED.test(line) && !/^\s{2,}/.test(line) && !declared) return null;
     const indented = /^\s{2,}\S|^\t/.test(line);
@@ -87,8 +92,9 @@ export function splitRuleList(rawBody: string, heading?: string): RuleList | nul
       intro += `${line} `;
       continue;
     }
-    // Indented text under a rule belongs to it; unindented text after a rule is prose or a lazy continuation.
-    if (indented) {
+    // Indented text under a rule belongs to it, and so does an unindented line with no blank line before it (markdown's
+    // lazy continuation, which hard-wrapped lists use). Unindented text after a blank line is prose.
+    if (indented || (!afterBlank && !BLOCK_START.test(line))) {
       rules[rules.length - 1]!.lines.push(line.trim());
       continue;
     }

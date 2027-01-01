@@ -150,8 +150,10 @@ function titleIsInCommittedFile(repoRoot: string, relPath: string, title: string
     // what has to be in the file. The mark itself is Align's, and the committed text rarely holds it at that point.
     const printed = squash(title.replace(/\s*\.\.\.$/, ''));
     if (!printed) return false;
-    // The printed prose has its emphasis marks stripped, the committed file keeps them.
-    return squash(committed).includes(printed) || squash(committed.replace(/\*\*|__/g, '')).includes(printed);
+    // The printed prose has its emphasis marks stripped, the committed file keeps them. A quoted sentence is printed
+    // joined, without the `>` that starts each of its lines.
+    const plain = committed.replace(/\*\*|__/g, '');
+    return [committed, plain, plain.replace(/^[ \t]*(?:>[ \t]?)+/gm, '')].some((t) => squash(t).includes(printed));
   } catch { return false; }
 }
 
