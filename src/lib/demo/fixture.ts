@@ -36,7 +36,7 @@ export const DEMO_COMMIT_SUBJECT = 'Keep all app state in src/store.ts';
 
 export const DEMO_COMMIT_BODY = [
   'State had spread across several modules and nobody could say where a value changed.',
-  'Decision: all app state lives in src/store.ts, so every change goes through one place.',
+  'Decision: all app state lives in src/store.ts. Other modules must not declare their own state variables.',
 ].join('\n');
 
 export const DEMO_EDITS = {

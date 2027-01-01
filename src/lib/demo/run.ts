@@ -43,6 +43,7 @@ const HOOK_TIMEOUT_MS = 30_000;
  *  - the on-device model cache stays the CALLER's (absolute, outside ~/.align), so a warm cache is
  *    reused instead of downloading about 50 MB into a folder that is then deleted.
  * Telemetry is off for the children; the caller's own DO_NOT_TRACK and friends pass through.
+ * So is the edit hook's background check: it would outlive the folder it was started in.
  */
 export function isolatedEnv(root: string, base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
   const home = join(root, 'home');
@@ -58,6 +59,7 @@ export function isolatedEnv(root: string, base: Record<string, string | undefine
     LOCALAPPDATA: join(home, 'AppData', 'Local'),
     ALIGN_MODEL_CACHE: modelCache,
     ALIGN_TELEMETRY: '0',
+    ALIGN_HOOK_DEFERRED: 'off',
   };
   const exact = new Set<string>([...PROVIDER_ENV_VARS, OPENROUTER_KEY_ENV, OPENROUTER_MODEL_ENV, 'ALIGN_TOKEN', 'ALIGN_TENANT_ID', 'ALIGN_GATEWAY_URL', 'ALIGN_ENV', 'ALIGN_TOKEN_STORE', 'ALIGN_DETECTOR', 'ALIGN_ORT_RUNTIME_URL']);
   for (const k of Object.keys(env)) {
