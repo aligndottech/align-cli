@@ -1,3 +1,4 @@
+import { CAPTURE_SOURCES } from '../lib/capture-sources.js';
 import { describe, expect, it } from 'vitest';
 import { createCaptureCollector, renderCaptureReport, toCaptureSource } from '../lib/capture-report.js';
 
@@ -243,5 +244,20 @@ describe('git capture report denominators', () => {
     const report = gitCaptureReport({ scanned: 500, kept: 124, rejectedByRationale: 189, limit: 500 });
     const out = renderCaptureReport([toCaptureSource({ label: 'Git', unit: 'commits' }, { items: new Array(124).fill({}), report } as never)]);
     expect(out).toContain('(stopped at the limit of 500)');
+  });
+});
+
+describe('a count of one takes the singular noun', () => {
+  it('says "1 ADR or section", and keeps the plural for a partial "1 of 2"', () => {
+    expect(renderCaptureReport([{ ...CAPTURE_SOURCES.docs, fetched: 1, skips: [] }])).toContain('Repo docs: 1 ADR or section');
+    expect(renderCaptureReport([{ ...CAPTURE_SOURCES.docs, fetched: 2, stored: 1, skips: [] }])).toContain('1 of 2 ADRs and sections');
+  });
+  it('does so on a windowed line too', () => {
+    expect(renderCaptureReport([{ ...CAPTURE_SOURCES.git, fetched: 1, skips: [], window: 'the last 30 days' }])).toContain('Git: imported 1 commit from the last 30 days');
+  });
+  it('carries the singular through toCaptureSource', () => {
+    const source = toCaptureSource(CAPTURE_SOURCES.slack, { items: [{ source_url: 'u', platform: 'x', raw_text: 't' }], report: { scanned: 1, skips: [] } });
+    expect(renderCaptureReport([source])).toContain('Slack: 1 thread');
+    expect(renderCaptureReport([source])).not.toContain('1 threads');
   });
 });

@@ -41,6 +41,15 @@ const post = (port: number, body: unknown): Promise<number> =>
     req.end(data);
   });
 
+/** A port nobody holds right now. Fixed ports collided between two test runs on one machine (TIME-WAIT, another worktree). */
+const freePort = (): Promise<number> =>
+  new Promise((resolve) => {
+    const s = http.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number };
+      s.close(() => resolve(port));
+    });
+  });
+
 const env = (url: string): EnvironmentConfig => ({ gatewayUrl: url, authToken: null, tenantId: null, mode: 'auth' });
 const ID = '22222222-2222-4222-8222-222222222222';
 
@@ -55,7 +64,7 @@ describe('requestAgentTokenViaBrowser', () => {
   it('opens the sign-in page with mint=agent, the days and the name, and returns what the page posts', async () => {
     const opened: string[] = [];
     const out = await requestAgentTokenViaBrowser({
-      env: env('http://127.0.0.1:1'), name: 'align-agent-x-ab12', days: 7, say: () => {}, ports: [47811, 47812],
+      env: env('http://127.0.0.1:1'), name: 'align-agent-x-ab12', days: 7, say: () => {}, ports: [await freePort(), await freePort()],
       fetchFn: gatewayFor('http://127.0.0.1:1') as unknown as typeof fetch,
       open: async (u) => {
         opened.push(u);
@@ -73,7 +82,7 @@ describe('requestAgentTokenViaBrowser', () => {
   it('ignores a post with the wrong nonce, then takes the right one', async () => {
     let status = 0;
     const out = await requestAgentTokenViaBrowser({
-      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [47813],
+      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [await freePort()],
       fetchFn: gatewayFor('http://127.0.0.1:1') as unknown as typeof fetch,
       open: async (u) => {
         const q = new URL(u).searchParams;
@@ -88,7 +97,7 @@ describe('requestAgentTokenViaBrowser', () => {
 
   it('a token_id that is not a UUID is dropped, not trusted', async () => {
     const out = await requestAgentTokenViaBrowser({
-      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [47814],
+      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [await freePort()],
       fetchFn: gatewayFor('http://127.0.0.1:1') as unknown as typeof fetch,
       open: async (u) => { const q = new URL(u).searchParams; void post(Number(q.get('port')), { token: 't-12345678', token_id: '../../x', cli_nonce: q.get('nonce') }); return true; },
     });
@@ -97,7 +106,7 @@ describe('requestAgentTokenViaBrowser', () => {
 
   it('times out with a reason and no token when nobody answers', async () => {
     const out = await requestAgentTokenViaBrowser({
-      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [47815], timeoutMs: 50,
+      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [await freePort()], timeoutMs: 50,
       fetchFn: gatewayFor('http://127.0.0.1:1') as unknown as typeof fetch,
       open: async () => true,
     });
@@ -108,7 +117,7 @@ describe('requestAgentTokenViaBrowser', () => {
     const open = vi.fn().mockResolvedValue(true);
     const team: EnvironmentConfig = { kind: 'team', gatewayUrl: 'http://127.0.0.1:1', appUrl: 'http://127.0.0.1:2', authToken: null, tenantId: null, mode: 'auth' } as EnvironmentConfig;
     const out = await requestAgentTokenViaBrowser({
-      env: team, name: 'n', days: 7, say: () => {}, ports: [47816], open,
+      env: team, name: 'n', days: 7, say: () => {}, ports: [await freePort()], open,
       fetchFn: gatewayFor('https://evil.example') as unknown as typeof fetch,
     });
     expect(out).toEqual({ error: expect.stringContaining("is not this destination's gateway or web app") });
@@ -119,7 +128,7 @@ describe('requestAgentTokenViaBrowser', () => {
     for (const mutate of [(q: URLSearchParams) => q.set('port', '9999'), (q: URLSearchParams) => q.set('nonce', 'attacker')]) {
       const open = vi.fn().mockResolvedValue(true);
       const out = await requestAgentTokenViaBrowser({
-        env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [47818], open,
+        env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [await freePort()], open,
         fetchFn: (async (u: string) => {
           const q = new URL(u).searchParams;
           const a = new URL(`http://127.0.0.1:1/cli-login?port=${q.get('port')}&nonce=${q.get('nonce')}`);
@@ -135,7 +144,7 @@ describe('requestAgentTokenViaBrowser', () => {
   it('strips a scope, days or name the server put in the address: only the CLI chooses them', async () => {
     const opened: string[] = [];
     await requestAgentTokenViaBrowser({
-      env: env('http://127.0.0.1:1'), name: 'mine', days: 7, say: () => {}, ports: [47819], timeoutMs: 80,
+      env: env('http://127.0.0.1:1'), name: 'mine', days: 7, say: () => {}, ports: [await freePort()], timeoutMs: 80,
       fetchFn: (async (u: string) => {
         const q = new URL(u).searchParams;
         return { ok: true, status: 200, json: async () => ({ url: `http://127.0.0.1:1/cli-login?port=${q.get('port')}&nonce=${q.get('nonce')}&scope=owner&days=90&name=evil&mint=human` }) } as Response;
@@ -152,7 +161,7 @@ describe('requestAgentTokenViaBrowser', () => {
     const said: string[] = [];
     let signal: AbortSignal | undefined;
     const out = await requestAgentTokenViaBrowser({
-      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: (l) => said.push(l), ports: [47820], timeoutMs: 50, open,
+      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: (l) => said.push(l), ports: [await freePort()], timeoutMs: 50, open,
       fetchFn: (async (u: string, init?: { signal?: AbortSignal }) => {
         signal = init?.signal ?? undefined;
         await new Promise((r) => setTimeout(r, 150));
@@ -169,7 +178,7 @@ describe('requestAgentTokenViaBrowser', () => {
 
   it('says so when the server cannot be asked for the page', async () => {
     const out = await requestAgentTokenViaBrowser({
-      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [47817],
+      env: env('http://127.0.0.1:1'), name: 'n', days: 7, say: () => {}, ports: [await freePort()],
       fetchFn: (async () => ({ ok: false, status: 500 })) as unknown as typeof fetch,
     });
     expect(out).toEqual({ error: expect.stringContaining('answered 500') });

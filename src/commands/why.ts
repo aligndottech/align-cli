@@ -1,3 +1,4 @@
+import { countOf, sourceLabel } from '../lib/human-text.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -101,11 +102,11 @@ function evidenceOf(d: SearchHit): EvidenceDecision {
 }
 
 /** The indented link under a source line - where it was DECIDED, clickable. */
-function sourceLink(d: SearchHit): string | null {
+function sourceLink(d: SearchHit, showRepo = false): string | null {
   // A cloud result can carry a synthetic align://claimed/... identity
   // rather than a real place - navigableSourceUrl drops it so nothing renders a dead link.
   const url = navigableSourceUrl(d.source_url);
-  return url ? chalk.dim(`      ${url}`) : null;
+  return url ? chalk.dim(`      ${sourceLabel(url, { showRepo })}`) : null;
 }
 
 /**
@@ -129,7 +130,7 @@ function printGapHints(rows: SearchHit[], isConnected: (connectorId: string) => 
 function crossToolHeader(results: SearchHit[]): string | null {
   const platforms = [...new Set(results.map((d) => d.platform).filter(Boolean))] as string[];
   if (platforms.length < 2) return null;
-  return chalk.dim(`  ${results.length} decisions across ${platforms.join(', ')}`);
+  return chalk.dim(`  ${countOf(results.length, 'decision')} across ${platforms.join(', ')}`);
 }
 
 export function registerAskCommand(program: Command): void {
@@ -407,7 +408,8 @@ export function registerAskCommand(program: Command): void {
             }
             for (const d of shown) {
               console.log(sourceLine(d));
-              const link = sourceLink(d);
+              // No scope means several repos were searched (--all, a widened search, or no repo here).
+              const link = sourceLink(d, !results.scope);
               if (link) console.log(link);
             }
             printGapHints(shown, isConnected, false);
@@ -551,7 +553,7 @@ export function registerAskCommand(program: Command): void {
           // navigableSourceUrl drops a synthetic align://claimed/... identity
           // - it is not a place anyone can open, so nothing should print it as one.
           const sourceUrl = navigableSourceUrl(d.source_url);
-          if (sourceUrl) console.log(chalk.dim(`  ${sourceUrl}`));
+          if (sourceUrl) console.log(chalk.dim(`  ${sourceLabel(sourceUrl, { showRepo: !results.scope })}`));
           // Who to talk to.
           if (d.author?.name) console.log(chalk.cyan(`  talk to: ${d.author.name}`));
           console.log('');

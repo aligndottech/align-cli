@@ -1,3 +1,4 @@
+import { countOf } from '../lib/human-text.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import type { Command } from 'commander';
 import chalk from 'chalk';
@@ -38,7 +39,7 @@ export function registerSearchCommand(program: Command): void {
           return;
         }
 
-        console.log(chalk.bold(`\n${results.count} result(s)  [${results.strategy}]\n`));
+        console.log(chalk.bold(`\n${countOf(results.count, 'result')}  [${results.strategy}]\n`));
         // Named for the same reason ask does - a reader should know what was
         // searched before wondering why a decision they expect is not in the list.
         if (results.scope) {

@@ -17,6 +17,7 @@
  *  - The ONNX graph runs at the default optimisation level ('all'). The q8 model's dynamic
  *    quantisation is sensitive to fusion: 'disabled' or 'basic' moves cosine by up to 6e-03.
  */
+import { noticeLine } from './human-text.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Tokenizer } from '@huggingface/tokenizers';
@@ -74,7 +75,7 @@ export async function createNativeEmbeddingPipeline(opts: Partial<EnsureOptions>
   const ensure: EnsureOptions = {
     // A hook runs on every edit and must never wait on a 20MB download (embedding-runtime.ts).
     allowDownload: !inHookContext(),
-    notice: (m) => process.stderr.write(`${m}\n`),
+    notice: (m) => process.stderr.write(noticeLine(m, Boolean(process.stderr.isTTY))),
     ...opts,
   };
   const [runtime, model] = [await ensureRuntime(ensure), await ensureModel(ensure)];

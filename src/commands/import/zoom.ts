@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/human-text.js';
 import type { Command } from 'commander';
 import { subcommandOpts } from '../../lib/command-opts.js';
 import * as p from '@clack/prompts';
@@ -66,7 +67,7 @@ export function registerImportZoomCommand(importCmd: Command): void {
           ...fetchWindow('zoom', window), limit: parseInt(opts.limit, 10),
         });
         const { items } = fetched;
-        spinner.stop(`Found ${items.length} recordings with transcripts`);
+        spinner.stop(`Found ${countOf(items.length, 'recording')} with transcripts`);
         sayIfCapped({ source: 'zoom', read: items.length, limit: parseInt(opts.limit, 10) });
         const importResult: { stored?: number; failedBatches?: number } = {};
         await runPersonalImport(items, client, { result: importResult, label: 'Zoom', approve: opts.approve, appUrl: resolveAppUrl(env), funnel: { env, source: 'zoom' } });

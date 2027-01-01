@@ -1,3 +1,4 @@
+import { countOf, previewSource } from './human-text.js';
 import chalk from 'chalk';
 import ora from 'ora';
 import * as p from '@clack/prompts';
@@ -134,14 +135,14 @@ export async function runPersonalImport(
   if (!opts.quiet) {
     const preview = items.slice(0, 10);
     const more = items.length - preview.length;
-    console.log(chalk.bold(`\nFound ${items.length} items from ${opts.label}\n`));
+    console.log(chalk.bold(`\nFound ${countOf(items.length, 'item')} from ${opts.label}\n`));
     renderTable(
       [
         { header: 'SOURCE', width: 48 },
         { header: 'TITLE', width: 50 },
       ],
       preview.map(i => [
-        i.source_url.replace(/https?:\/\//, '').slice(0, 46),
+        previewSource(i.source_url, 46),
         (i.title ?? i.raw_text.split('\n')[0]).slice(0, 48),
       ]),
     );
@@ -151,7 +152,7 @@ export async function runPersonalImport(
 
   if (!opts.approve) {
     const confirmed = await p.confirm({
-      message: `Import ${items.length} items to your decision graph?`,
+      message: `Import ${countOf(items.length, 'item')} to your decision graph?`,
     });
     if (p.isCancel(confirmed) || !confirmed) {
       p.cancel('Cancelled.');
@@ -168,7 +169,7 @@ export async function runPersonalImport(
   let relatedCount = 0;
   let done = 0;
   const failures: Array<{ batch: number; message: string }> = [];
-  const spinner = opts.quiet ? null : ora(`Importing 0/${batches.length} batches...`).start();
+  const spinner = opts.quiet ? null : ora(`Importing 0/${countOf(batches.length, 'batch', 'batches')}...`).start();
 
   type BatchResult = Awaited<ReturnType<typeof client.ingestBatch>>;
   // L1: classify:false on every batch. Every caller of this function is a connector import,
@@ -181,7 +182,7 @@ export async function runPersonalImport(
         return await ingestBatchResilient(() => client.ingestBatch(batch, { deferEnrichment: opts.deferEnrichment, classify: false, keyed: true }));
       } finally {
         done++;
-        if (spinner) spinner.text = `Importing ${done}/${batches.length} batches...`;
+        if (spinner) spinner.text = `Importing ${done}/${countOf(batches.length, 'batch', 'batches')}...`;
       }
     }),
     BATCH_CONCURRENCY,
@@ -243,15 +244,15 @@ export async function runPersonalImport(
     : '';
 
   if (failures.length === 0) {
-    spinner!.succeed(`Imported ${total} decisions from ${opts.label}${knownNote}`);
+    spinner!.succeed(`Imported ${countOf(total, 'decision')} from ${opts.label}${knownNote}`);
   } else {
-    spinner!.warn(`Imported ${total} decisions (${failures.length} batch${failures.length > 1 ? 'es' : ''} failed)`);
+    spinner!.warn(`Imported ${countOf(total, 'decision')} (${countOf(failures.length, 'batch', 'batches')} failed)`);
     for (const line of failureLines(failures)) p.log.warn(line);
     if (!opts.noDoctorHint) p.log.info(doctorHint(opts.local));
   }
 
   if (relatedCount > 0) {
-    console.log(chalk.cyan(`${relatedCount} connections found with existing decisions in your graph.`));
+    console.log(chalk.cyan(`${countOf(relatedCount, 'connection')} found with existing decisions in your graph.`));
   }
   if (opts.noFooter) {
     console.log('');

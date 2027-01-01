@@ -16,7 +16,7 @@ import type { EnvironmentConfig } from './config.js';
 export const MIN_NODE = '22.19.0';
 
 export type CheckStatus = 'pass' | 'fail' | 'skip';
-export type CheckId = 'node' | 'path' | 'gateway' | 'whoami' | 'embeddings' | 'tokens' | 'ask';
+export type CheckId = 'node' | 'path' | 'setup' | 'gateway' | 'whoami' | 'embeddings' | 'tokens' | 'ask';
 
 export interface DoctorCheck {
   id: CheckId;
@@ -29,6 +29,10 @@ export interface DoctorCheck {
 
 export interface DoctorDeps {
   nodeVersion: string;
+  /** No graph and no account on this machine, and no --env asked for one: there is nothing further to probe. */
+  notSetUp?: boolean;
+  /** Team graphs joined with `align join`, named when the env checked has no token. */
+  teamDestinations?: string[];
   envName: string;
   mode: EnvironmentConfig['mode'];
   gatewayUrl: string;
@@ -135,6 +139,17 @@ export async function runDoctor(d: DoctorDeps): Promise<DoctorCheck[]> {
         },
   );
 
+  if (d.notSetUp) {
+    checks.push({
+      id: 'setup',
+      label: 'Set up',
+      status: 'fail',
+      detail: 'Align is not set up on this machine',
+      next: 'Run: align  (a graph on this machine, no account), or for a team graph: align login',
+    });
+    return checks;
+  }
+
   const local = d.mode === 'local-embedded';
 
   // 3. gateway reachable
@@ -173,7 +188,7 @@ export async function runDoctor(d: DoctorDeps): Promise<DoctorCheck[]> {
       label: 'Token accepted',
       status: 'fail',
       detail: `no token saved for ${d.envName}`,
-      next: `Run: ${loginCommand(d.envName)}`,
+      next: `Run: ${loginCommand(d.envName)}${d.teamDestinations?.length ? `  (to check your team graph instead: align doctor --env ${d.teamDestinations[0]})` : ''}`,
     });
   } else {
     checks.push(

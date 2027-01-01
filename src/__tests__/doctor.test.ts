@@ -276,3 +276,31 @@ describe('where connector tokens are stored', () => {
     expect((await runDoctor(deps())).some((c) => c.id === 'tokens')).toBe(false);
   });
 });
+
+describe('a machine Align was never set up on', () => {
+  it('says so and names the next step, instead of asking for a cloud login', async () => {
+    const whoami = vi.fn();
+    const probeGateway = vi.fn();
+    const checks = await runDoctor(deps({ notSetUp: true, hasToken: false, whoami, probeGateway }));
+
+    expect(checks.map((c) => c.id)).toEqual(['node', 'path', 'setup']);
+    const c = byId(checks, 'setup');
+    expect(c.status).toBe('fail');
+    expect(c.detail).toBe('Align is not set up on this machine');
+    expect(c.next).toMatch(/Run: align .*align login/);
+    expect(whoami).not.toHaveBeenCalled();
+    expect(probeGateway).not.toHaveBeenCalled();
+  });
+});
+
+describe('no token for the env, and a team was joined', () => {
+  it('also names the command that checks the team', async () => {
+    const c = byId(await runDoctor(deps({ hasToken: false, teamDestinations: ['acme'] })), 'whoami');
+    expect(c.next).toContain('align login --env prod');
+    expect(c.next).toContain('align doctor --env acme');
+  });
+  it('says nothing about teams when none was joined', async () => {
+    const c = byId(await runDoctor(deps({ hasToken: false, teamDestinations: [] })), 'whoami');
+    expect(c.next).toBe('Run: align login --env prod');
+  });
+});

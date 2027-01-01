@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/human-text.js';
 import type { Command } from 'commander';
 import chalk from 'chalk';
 import { skippedText } from '../../lib/scope.js';
@@ -115,7 +116,7 @@ export function registerImportConfluenceCommand(importCmd: Command): void {
           ...(spaces ? { spaces } : {}),
         });
         const { items } = fetched;
-        spinner.stop(`Found ${items.length} pages`);
+        spinner.stop(`Found ${countOf(items.length, 'page')}`);
         sayIfCapped({ source: 'confluence', read: items.length, limit: parseInt(opts.limit, 10) });
         const importResult: { stored?: number; failedBatches?: number } = {};
         await runPersonalImport(items, client, { result: importResult, label: 'Confluence', approve: opts.approve, appUrl: resolveAppUrl(env), funnel: { env, source: 'confluence' } });

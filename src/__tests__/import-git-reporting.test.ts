@@ -85,7 +85,7 @@ describe('align import git - scanned/kept/dropped reporting', () => {
     });
     await run(['connect', 'git']);
     const message = stopMock.mock.calls.at(-1)?.[0] as string;
-    expect(message).toBe('Found 1 commits worth importing');
+    expect(message).toBe('Found 1 commit worth importing');
   });
 
   it('the capture report names both drop reasons separately, never as one number', async () => {
@@ -156,7 +156,7 @@ describe('align import git - scanned/kept/dropped reporting', () => {
       expect(asked.keep).toBe(2_000);
       expect(asked.from).toBeUndefined();
       const printed = logSpy.mock.calls.flat().join('\n');
-      expect(printed).toContain('Git: 1 commits');
+      expect(printed).toMatch(/Git: 1 commit\b/);
       expect(printed).not.toMatch(/from the last/);
     });
 
@@ -174,7 +174,7 @@ describe('align import git - scanned/kept/dropped reporting', () => {
       const asked = vi.mocked(getCommitHistoryDetailed).mock.calls.at(-1)![0];
       expect(asked.limit).toBe(5000);
       expect(Math.round((Date.now() - Date.parse(asked.from!)) / 86_400_000)).toBe(30);
-      expect(logSpy.mock.calls.flat().join('\n')).toContain('Git: imported 1 commits from the last 30 days');
+      expect(logSpy.mock.calls.flat().join('\n')).toContain('Git: imported 1 commit from the last 30 days');
     });
 
     it('an explicit --limit 500 is honoured with --since: it is told apart from the untouched default by its source', async () => {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import { canPty } from './helpers/share-harness.js';
 import { type JoinPtyHarness, MINTED, startJoinHarness } from './helpers/join-pty-harness.js';
 
@@ -9,7 +10,8 @@ import { type JoinPtyHarness, MINTED, startJoinHarness } from './helpers/join-pt
  */
 vi.setConfig({ testTimeout: 90_000 });
 // Linux only: the browser stand-in rides on xdg-open's $BROWSER fallback; macOS `open` and Windows `start` have no such hook.
-const posix = process.platform === 'linux';
+// Not WSL either: there `open` goes through PowerShell, which ignores $BROWSER and opens a real Windows browser tab.
+const posix = process.platform === 'linux' && !/microsoft/i.test(os.release());
 let h: JoinPtyHarness;
 beforeAll(async () => { if (posix && canPty) h = await startJoinHarness(); });
 afterAll(async () => { await h?.close(); });

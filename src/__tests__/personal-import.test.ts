@@ -160,7 +160,7 @@ describe('runPersonalImport', () => {
       const client = makeClient();
       await runPersonalImport(makeItems(1), client, { label: 'repo docs', approve: true, appUrl: 'http://x', local: true, noFooter: true });
       const output = consoleLog.mock.calls.map(c => String(c[0])).join('\n');
-      expect(output).toMatch(/Found 1 items from repo docs/);
+      expect(output).toMatch(/Found 1 item from repo docs/);
       expect(output).not.toMatch(/align local status|align ask|Tip:/);
     });
   });

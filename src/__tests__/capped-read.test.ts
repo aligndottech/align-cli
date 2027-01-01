@@ -86,13 +86,15 @@ describe('every place that prints "Found N items" for a windowed read also says 
   const read = (f: string): string => readFileSync(path.join(SRC, f), 'utf8');
   it.each(WINDOWED)('align import %s calls sayIfCapped for itself, after its Found line', (source) => {
     const src = read(`import/${source}.ts`);
-    const found = src.search(/spinner\.stop\(`Found \$\{items\.length\}/);
+    const found = src.search(/spinner\.stop\(`Found \$\{countOf\(items\.length, '\w+'\)\}/);
     const said = src.indexOf(`sayIfCapped({ source: '${source}'`);
     expect(found, `${source}.ts prints a Found line`).toBeGreaterThan(-1);
     expect(said, `${source}.ts says when capped`).toBeGreaterThan(found);
   });
   it('align setup says it for the source it just read', () => {
     const src = read('setup.ts');
-    expect(src.indexOf('sayIfCapped({ source: source.id')).toBeGreaterThan(src.search(/spinner\.stop\(`Found \$\{items\.length\} items`\)/));
+    const found = src.search(/spinner\.stop\(`Found \$\{countOf\(items\.length, 'item'\)\}`\)/);
+    expect(found, 'setup.ts prints a Found line').toBeGreaterThan(-1);
+    expect(src.indexOf('sayIfCapped({ source: source.id'), 'setup.ts says when capped').toBeGreaterThan(found);
   });
 });

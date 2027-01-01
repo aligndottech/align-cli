@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/human-text.js';
 import type { Command } from 'commander';
 import { subcommandOpts } from '../../lib/command-opts.js';
 import * as p from '@clack/prompts';
@@ -98,7 +99,7 @@ export function registerImportGitHubCommand(importCmd: Command): void {
           ...(repo ? { repo, ...(team ? { scope: 'team' as const } : {}) } : {}),
         });
         const { items } = fetched;
-        spinner.stop(`Found ${items.length} items`);
+        spinner.stop(`Found ${countOf(items.length, 'item')}`);
         sayIfCapped({ source: 'github', read: items.length, limit: parseInt(opts.limit, 10) });
         const importResult: { stored?: number; failedBatches?: number } = {};
         await runPersonalImport(items, client, { result: importResult, label: 'GitHub', approve: opts.approve, appUrl: resolveAppUrl(env), funnel: { env, source: 'github' } });

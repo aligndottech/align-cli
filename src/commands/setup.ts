@@ -1,3 +1,4 @@
+import { countOf } from '../lib/human-text.js';
 import os from 'node:os';
 import { afterGitImport } from '../lib/import-head.js';
 import { resolveEnv } from '../lib/resolve-env.js';
@@ -76,7 +77,7 @@ type ConnectorTier = 'personal' | 'site' | 'workspace';
 const TIER_ORDER: Record<ConnectorTier, number> = { personal: 0, site: 1, workspace: 2 };
 
 /** The capture report's name for what first run reads from a GitHub origin's merged PRs (not a connector id, so not in CAPTURE_SOURCES). */
-const PR_DESCRIPTIONS_SOURCE = { label: 'GitHub', unit: 'PR descriptions' } as const;
+const PR_DESCRIPTIONS_SOURCE = { label: 'GitHub', unit: 'PR descriptions', one: 'PR description' } as const;
 
 // How many connectors import concurrently after auth. Each import is itself
 // batch-parallel (runPersonalImport), so this bounds total gateway load.
@@ -479,7 +480,7 @@ export function writeAgentAlignment(envName: EnvName, agent?: string | null): st
     p.log.success(`Auto-alignment configured: ${written.join(', ')}`);
     p.log.info(
       chalk.dim(
-        '  Hooks check each edit against your decision graph, before it is written and after it lands. ' +
+        'Hooks check each edit against your decision graph, before it is written and after it lands. ' +
         'Claude Code asks once to approve project hooks - accept, or they will not run.',
       ),
     );
@@ -607,7 +608,7 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
   // scan and config key as the launcher, so this IS the launcher's choice (no `align use`).
   // Before initLocalMode on purpose: cancelling here must leave no half-built graph behind.
   // With two or more installed the question is deferred to the files screen below, so it is one screen.
-  const picked = await pickAgent(config, { interactive: Boolean(interactive), approve: opts.approve, defer: !opts.repoOnly });
+  const picked = await pickAgent(config, { interactive: Boolean(interactive), approve: opts.approve, defer: !opts.repoOnly }, { say: (line) => p.log.message(line) });
   if (picked === PICK_CANCELLED) { p.cancel('Cancelled.'); process.exit(0); }
   const deferred = typeof picked === 'object' && picked !== null ? picked.deferred : undefined;
   let agent = deferred ? null : (picked as Exclude<typeof picked, PickDeferred>);
@@ -651,7 +652,7 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
         if (repoKnown) {
           console.log('');
           p.log.info(
-            chalk.dim(`Git: ${gitCount} decisions from ${repo} are already in your graph. \`align connect git --env local\` refreshes them.`),
+            chalk.dim(`Git: ${countOf(gitCount, 'decision')} from ${repo} ${gitCount === 1 ? 'is' : 'are'} already in your graph. \`align connect git --env local\` refreshes them.`),
           );
         }
         docsKnown = knownDb.hasDocsForRepo(repo);
@@ -681,7 +682,7 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
       const gitCs = capture.add(toCaptureSource(gitSource, fetched));
       const { items } = fetched;
       if (items.length) {
-        gitSpinner.stop(`Found ${items.length} commits worth importing`);
+        gitSpinner.stop(`Found ${countOf(items.length, 'commit')} worth importing`);
         // quiet: the found-summary box right below replaces the full table + tip block
         // runPersonalImport prints by default (component 2's whole point) - the one compact
         // line quiet mode DOES print is a fine progress marker while the summary is built.
@@ -776,7 +777,7 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
     const docsCs = capture.add(toCaptureSource(CAPTURE_SOURCES.docs, docs));
     const docsItems = docs.items;
     if (docsItems.length) {
-      localDocsSpinner.stop(`Found ${docsItems.length} item(s) worth importing`);
+      localDocsSpinner.stop(`Found ${countOf(docsItems.length, 'item')} worth importing`);
       await runPersonalImport(docsItems, localClient, { exitOnTotalFailure: false,
         result: docsCs,
         label: 'repo docs',
@@ -1161,7 +1162,7 @@ export async function connectLocalSources(o: ConnectLocalSourcesOptions): Promis
       // there is one rule here rather than a branch that has to stay in step with the reuse.
       config.saveConnectorFields('local', source.id, tokens);
       afterSourceConnected(localEnv.localDbPath, source.id, (id) => config.isConnected('local', id));
-      spinner.stop(`Found ${items.length} items`);
+      spinner.stop(`Found ${countOf(items.length, 'item')}`);
       sayIfCapped({ source: source.id, read: items.length, ...(fetched.report.complete !== undefined ? { complete: fetched.report.complete } : {}) });
       let imported = 0;
       if (items.length) {
@@ -1561,7 +1562,7 @@ async function runCloudSetup(ctx: {
   // with two agents installed hung.
   const interactiveNow = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   // --repo-only: the one agent is the one picked (or already stored), never a guess across all of them.
-  const repoAgent = opts.repoOnly ? await pickAgent(config, { interactive: interactiveNow, approve: opts.approve }) : undefined;
+  const repoAgent = opts.repoOnly ? await pickAgent(config, { interactive: interactiveNow, approve: opts.approve }, { say: (line) => p.log.message(line) }) : undefined;
   if (repoAgent === PICK_CANCELLED) { p.cancel('Cancelled.'); process.exit(0); }
   const { confirmed: writesConfirmed, editors } = await confirmAgentWrites({
     interactive: interactiveNow,
@@ -1601,7 +1602,7 @@ async function runCloudSetup(ctx: {
       // Stop the scan spinner before runPersonalImport - it starts its own
       // progress spinner, and two animated spinners on one line flicker.
       if (items.length) {
-        gitSpinner.stop(`Found ${items.length} commits worth importing`);
+        gitSpinner.stop(`Found ${countOf(items.length, 'commit')} worth importing`);
         const ingested = await runPersonalImport(items, client, { exitOnTotalFailure: false,
           result: gitCs,
           label: 'Git',
@@ -1631,7 +1632,7 @@ async function runCloudSetup(ctx: {
     const docsCs = capture.add(toCaptureSource(CAPTURE_SOURCES.docs, docs));
     const docsItems = docs.items;
     if (docsItems.length) {
-      docsSpinner.stop(`Found ${docsItems.length} item(s) worth importing`);
+      docsSpinner.stop(`Found ${countOf(docsItems.length, 'item')} worth importing`);
       const ingested = await runPersonalImport(docsItems, client, { exitOnTotalFailure: false,
         result: docsCs,
         label: 'repo docs',
@@ -1716,7 +1717,7 @@ async function runCloudSetup(ctx: {
         const fetched = await source.fetch(fresh);
         const cs = capture.add(toCaptureSource(source, fetched, windowLabel(SYNC_WINDOW_DEFAULT_DAYS)));
         const { items } = fetched;
-        retrySpinner.stop(`Found ${items.length} items`);
+        retrySpinner.stop(`Found ${countOf(items.length, 'item')}`);
         if (items.length) ready.push({ source, items, cs });
         else p.log.warn(`No items found in ${source.label}.`);
       } catch (retryErr) {
@@ -1777,7 +1778,7 @@ async function runCloudSetup(ctx: {
 
   // ---- Outro ----
   const decisionsLine = totalDecisions > 0
-    ? `  ${totalDecisions} decisions in your graph`
+    ? `  ${countOf(totalDecisions, 'decision')} in your graph`
     : `  No decisions yet - run ${chalk.bold('align connect')} to load your history`;
   const sourceLine = sourcesImported.length > 0
     ? `\n  Sources: ${sourcesImported.join(', ')}`

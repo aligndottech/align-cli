@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { createConfigStore, defaultGatewayUrlFor, type EnvironmentConfig, hasCredential } from './config.js';
 import { resolveImportEnv } from './resolve-env.js';
+import { isAlignSetUp } from './setup-state.js';
 
 /**
  * The one writer of "a built-in cloud env with no credential": the gateway client refuses
@@ -20,6 +21,15 @@ export function notSetUpMessage(env: EnvironmentConfig, gatewayUrl: string = env
   return name === 'prod'
     ? 'Align is not set up on this machine. Run `align` to set it up, or in a script run `align local start` or `align --repo-only --approve`.'
     : 'Align is not set up for preview on this machine. Run `align login --env preview`.';
+}
+
+/**
+ * Has nobody chosen anything here: no --env, no saved login or local graph, no ALIGN_ENV or
+ * ALIGN_TOKEN, no team joined. Only then is "not set up on this machine" true; otherwise the
+ * env that resolved is just not logged in.
+ */
+export function isUntouchedMachine(envFlag: string | undefined, config: { listTeamDestinationNames(): string[] }): boolean {
+  return !envFlag && config.listTeamDestinationNames().length === 0 && !isAlignSetUp(process.cwd());
 }
 
 /**

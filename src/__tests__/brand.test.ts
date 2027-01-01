@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { theme } from '../lib/agent/tui/theme.js';
-import { banner, BRAND, commandIntro, MARK, TAGLINE_ACCENT, TAGLINE_LINES } from '../lib/brand.js';
+import { banner, BRAND, commandIntro, MARK } from '../lib/brand.js';
 
 const ESC = '\x1b';
 // eslint-disable-next-line no-control-regex -- ESC is the thing under test here
@@ -18,59 +18,76 @@ describe('BRAND palette', () => {
 });
 
 describe('the header', () => {
-  // Tom, 10 Nov: the 7-row block A looked bad next to Claude Code and Codex. The header is
-  // now a blue triangle, the name and version, and the tagline: three rows, no pixel art.
+  // The header draws the Align logo: the peaked A with its counter, the blue bar and the two
+  // feet, in half blocks, with the name and tagline beside it.
   const plain = (o: Partial<Parameters<typeof banner>[0]> = {}) =>
-    strip(banner({ version: '1.2.3', color: false, ...o })).split('\n');
+    strip(banner({ version: '1.2.3', color: false, columns: 80, ...o })).split('\n');
+  const rows = (o: Partial<Parameters<typeof banner>[0]> = {}) =>
+    banner({ version: '1.2.3', color: true, truecolor: true, dark: true, columns: 80, ...o }).split('\n');
+  const WHITE = '38;2;255;255;255';
+  const NAVY = '38;2;2;40;99';
 
-  it('is three rows: mark, name and version, then the two tagline lines', () => {
+  it('is the five-row logo with the name and tagline beside it', () => {
     expect(plain()).toEqual([
-      `${MARK}  Align® v1.2.3`,
-      '   Your AI agents know the code.',
-      "   They don't know the company.",
+      '     ▄█▄',
+      '   ▄█▀ ▀█▄      Align® v1.2.3',
+      '  ▀▀▀▀▀▀▀▀▀     Your company decides.',
+      '▀▀▀▀▀▀▀▀▀▀▀▀▀   Your AI follows.',
+      ' ▀▀▀▀   ▀▀▀▀',
     ]);
   });
 
-  it('indents the tagline three columns, under the name and in line with the prompt rail below', () => {
-    // The setup prompts draw "│  " down the left, so their text starts at column 3.
-    const [first, second] = plain();
-    expect((first as string).indexOf('Align')).toBe(3);
-    expect((second as string).indexOf('Your')).toBe(3);
+  it('paints only the bar blue, and the rest of the logo in the heading colour', () => {
+    const out = rows();
+    expect(out[3]).toContain(`\x1b[${ON_DARK}m▀▀▀▀▀▀▀▀▀▀▀▀▀`);
+    for (const i of [0, 1, 2, 4]) {
+      expect(out[i]).toContain(`\x1b[${WHITE}m`);
+      expect(strip(out[i] as string).slice(0, 13)).toMatch(/[▄█▀]/);
+    }
+    for (const i of [0, 4]) expect(out[i]).not.toContain(ON_DARK);
   });
 
-  it('paints the mark the dark-terminal blue on a dark terminal', () => {
-    const out = banner({ version: '1.2.3', color: true, truecolor: true, dark: true });
-    expect(out.split('\n')[0]).toContain(`\x1b[${ON_DARK}m${MARK}`);
+  it('draws the logo navy with the deeper blue bar on a light terminal', () => {
+    const out = rows({ dark: false });
+    expect(out[0]).toContain(`\x1b[${NAVY}m`);
+    expect(out[3]).toContain(`\x1b[${ON_LIGHT}m▀`);
+    expect(out[0]).not.toContain(WHITE);
   });
 
-  it('paints the mark the light-terminal blue on a light terminal', () => {
-    const out = banner({ version: '1.2.3', color: true, truecolor: true, dark: false });
-    expect(out.split('\n')[0]).toContain(`\x1b[${ON_LIGHT}m${MARK}`);
-  });
-
-  it('leaves the mark plain with colour off', () => {
-    expect(banner({ version: '1.2.3', color: false })).not.toContain(ESC);
+  it('emits no escape codes with colour off', () => {
+    expect(banner({ version: '1.2.3', color: false, columns: 80 })).not.toContain(ESC);
   });
 
   it('uses 256 colours when truecolor is not available', () => {
-    const rows = (dark: boolean) => banner({ version: '1.2.3', color: true, truecolor: false, dark }).split('\n');
-    expect(rows(true)[0]).toContain(`\x1b[38;5;111m${MARK}`);
-    expect(rows(true)[1]).toContain('38;5;231m');
-    expect(rows(false)[0]).toContain(`\x1b[38;5;26m${MARK}`);
-    expect(rows(false)[1]).toContain('38;5;17m');
+    expect(rows({ truecolor: false })[3]).toContain('\x1b[38;5;111m▀');
+    expect(rows({ truecolor: false })[0]).toContain('38;5;231m');
+    expect(rows({ truecolor: false, dark: false })[3]).toContain('\x1b[38;5;26m▀');
+    expect(rows({ truecolor: false, dark: false })[0]).toContain('38;5;17m');
   });
 
   it('sets the name bold and the version dim', () => {
-    const first = banner({ version: '1.2.3', color: true, truecolor: true, dark: true }).split('\n')[0] as string;
-    expect(first).toContain('\x1b[1mAlign®');
-    expect(first).toContain('\x1b[2mv1.2.3');
+    expect(rows()[1]).toContain('\x1b[1mAlign®');
+    expect(rows()[1]).toContain('\x1b[2mv1.2.3');
   });
 
-  it('writes the tagline white on a dark terminal and navy on a light one', () => {
-    const line = (dark: boolean) => banner({ version: '1.2.3', color: true, truecolor: true, dark }).split('\n')[1] as string;
-    expect(line(true)).toContain('38;2;255;255;255');
-    expect(line(true)).not.toContain('38;2;2;40;99');
-    expect(line(false)).toContain('38;2;2;40;99');
+  // The widest row is the logo (13), a gap (3) and 'Your company decides.' (21): 37 columns.
+  it('keeps the full logo at exactly the width it needs', () => {
+    const out = plain({ columns: 37 });
+    expect(out).toHaveLength(5);
+    expect(Math.max(...out.map((l) => l.length))).toBe(37);
+  });
+
+  it('falls back to the one-glyph header one column narrower, so nothing wraps', () => {
+    expect(plain({ columns: 36 })).toEqual([
+      `${MARK}  Align® v1.2.3`,
+      '   Your company decides.',
+      '   Your AI follows.',
+    ]);
+  });
+
+  it('treats a terminal that reports no width as a wide one', () => {
+    // A pty with no size set reports 0 columns; that is "unknown", not "zero wide".
+    expect(plain({ columns: 0 })).toHaveLength(5);
   });
 });
 
@@ -87,41 +104,30 @@ describe('banner', () => {
     expect(strip(banner({ version: '0.25.0', color: false }))).toContain('0.25.0');
   });
 
-  it('carries the LIVE positioning line, not the retired tagline', () => {
-    // 'Collaboration with clarity built in' is retired. The live line is the frontend
-    // hero (align-frontend src/lib/seo.ts), and it is two lines.
+  it('carries the LIVE positioning line, not a retired one', () => {
+    // The live line is the Control headline on align.tech (align-frontend src/lib/seo.ts).
     const out = strip(banner({ version: '0.25.0', color: false }));
-    expect(out).toContain('Your AI agents know the code.');
-    expect(out).toContain("They don't know the company.");
-    expect(out).not.toMatch(/clarity built in/i);
+    expect(out).toContain('Your company decides.');
+    expect(out).toContain('Your AI follows.');
+    expect(out).not.toMatch(/clarity built in|know the company/i);
   });
 });
 
-describe('only the accent phrase of the headline is blue', () => {
-  // The accent is on "don't know the company." only; the rest takes the heading colour.
+describe('only the second headline line is blue', () => {
   const WHITE = '38;2;255;255;255';
   const lineWith = (needle: string) =>
-    banner({ version: '1.2.3', color: true, truecolor: true, dark: true })
+    banner({ version: '1.2.3', color: true, truecolor: true, dark: true, columns: 36 })
       .split('\n')
-      // eslint-disable-next-line no-control-regex -- ESC is the thing under test here
-      .find((l) => l.replace(/\x1b\[[0-9;]*m/g, '').includes(needle)) ?? '';
+      .find((l) => strip(l).includes(needle)) ?? '';
 
   it('renders the first headline line in the heading colour, not the accent', () => {
-    const line = lineWith('know the code');
+    const line = lineWith('Your company decides.');
     expect(line).toContain(WHITE);
-    // The blue mark is on the row above, so blue here could only come from the text.
     expect(line).not.toContain(ON_DARK);
   });
 
-  it('splits the second line, colouring only the accent phrase', () => {
-    const line = lineWith('know the company');
-    expect(line).toContain(WHITE);   // "They "
-    expect(line).toContain(ON_DARK); // "don't know the company."
-  });
-
-  it('starts the accent after "They "', () => {
-    const [lead] = TAGLINE_LINES[1].split(TAGLINE_ACCENT);
-    expect(lead).toBe('They ');
+  it('renders the second line in the accent', () => {
+    expect(lineWith('Your AI follows.')).toContain(`\x1b[${ON_DARK}mYour AI follows.`);
   });
 });
 
@@ -203,8 +209,8 @@ describe('agent screen theme', () => {
   ] as const)('uses the same 256-colour accent as the header on a %s terminal', (_, fgbg, dark, code) => {
     vi.stubEnv('COLORFGBG', fgbg);
     chalk.level = 2;
-    const header = banner({ version: '1.2.3', color: true, truecolor: false, dark }).split('\n')[0];
-    expect(header).toContain(`${ESC}[38;5;${code}m${MARK}`);
+    const header = banner({ version: '1.2.3', color: true, truecolor: false, dark, columns: 80 }).split('\n')[3];
+    expect(header).toContain(`${ESC}[38;5;${code}m▀`);
     for (const style of styles) expect(theme[style]('x')).toContain(`${ESC}[38;5;${code}m`);
   });
 });
