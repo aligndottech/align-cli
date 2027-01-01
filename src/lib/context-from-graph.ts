@@ -193,7 +193,7 @@ function displayRuleTitle(r: ListedDecision): string {
   return text.length > RULE_TITLE_CAP ? `${text.slice(0, RULE_TITLE_CAP).trimEnd()}...` : text;
 }
 /** Bold marks off, code spans left as written: `__init__.py` is a file name, not bold. */
-const stripBold = (text: string): string => text.replace(/(`[^`]*`)|\*\*|__/g, (_m, code: string | undefined) => code ?? '');
+export const stripBold = (text: string): string => text.replace(/(`[^`]*`)|\*\*|__/g, (_m, code: string | undefined) => code ?? '');
 const ENDS_SENTENCE = /[.!?:]["'`)\]*_]*$/;
 const LIST_ITEM = /^(?:[-*+]|\d{1,3}[.)])\s+/;
 

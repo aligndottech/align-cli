@@ -20,8 +20,7 @@ import {
 } from './adr-dir-discovery.js';
 import { discoveryCuts } from './adr-discovery-report.js';
 import { createHash } from 'node:crypto';
-import { type RuleList, splitRuleList } from './docs-rule-list.js';
-import { hiddenMarkdownLines } from '../markdown-hidden.js';
+import { splitRuleList } from './docs-rule-list.js';
 import { entryDate, findDecisionLogFiles, isDecisionLogPath, readLogFile, splitDecisionLog } from './docs-decision-log.js';
 
 /**
@@ -334,70 +333,15 @@ function stripAlignOwnedContent(content: string): string {
 
 /** Split on H2 (`## `) boundaries. Content before the first H2 (an H1 title, an intro
  *  paragraph) is its own headingless section, so a file with no H2s still yields one
- *  chunk instead of zero.
- *  With `chapters`, a `#` heading after the first H2 starts a section too: it is the next chapter, not part of that H2.
- *  One inside a code fence or a comment is an example, not a heading. */
-function splitIntoSections(content: string, o: { chapters?: boolean } = {}): Array<{ heading: string | null; body: string }> {
+ *  chunk instead of zero. */
+function splitIntoSections(content: string): Array<{ heading: string | null; body: string }> {
   const sections: Array<{ heading: string | null; lines: string[] }> = [{ heading: null, lines: [] }];
-  const lines = content.replace(/\r\n?/g, '\n').split('\n');
-  const hidden = o.chapters ? hiddenMarkdownLines(lines) : [];
-  for (const [i, line] of lines.entries()) {
-    const chapter = o.chapters && sections.length > 1 && !hidden[i] ? line.match(/^#\s+(.+)$/) : null;
-    const h = line.match(/^##\s+(.+)$/) ?? chapter;
-    if (h) sections.push({ heading: h[1].trim(), lines: [] });
+  for (const line of content.split('\n')) {
+    const h2 = line.match(/^##\s+(.+)$/);
+    if (h2) sections.push({ heading: h2[1].trim(), lines: [] });
     else sections[sections.length - 1].lines.push(line);
   }
   return sections.map((s) => ({ heading: s.heading, body: s.lines.join('\n').trim() }));
-}
-
-/** One item per rule of a split list. `base` is the section's url, `heading` the section the rules were written under. */
-function ruleRowItems(base: string, heading: string, list: RuleList): PersonalImportItem[] {
-  // One decision per rule. The title is the rule as written (the privacy check for --out needs it verbatim in
-  // the committed file); the section travels in the text as context.
-  // The url is `<section anchor>~<rule key>`: slugify cannot emit `~`, so the parent anchor is recoverable exactly.
-  // The key is the rule's slug plus a hash of its text. Stable: inserting, removing or reordering OTHER rules, and
-  // adding a sibling that shares a prefix. Not stable: REWORDING the rule, which is a new rule (new row, the old
-  // wording stays in the graph; the importer cannot tell a reword from a new rule).
-  const items: PersonalImportItem[] = [];
-  const seenKeys = new Map<string, number>();
-  for (const rule of list.rules) {
-    const slug = slugify(rule.text).slice(0, 60).replace(/-+$/, '');
-    const hash = createHash('sha1').update(rule.text).digest('hex').slice(0, 8);
-    const key = slug ? `${slug}-${hash}` : hash;
-    const n = seenKeys.get(key) ?? 0;
-    seenKeys.set(key, n + 1); // only an exact repeat of the same rule text needs a counter
-    const prefix = rule.group ? `${heading}, ${rule.group}` : heading;
-    items.push({
-      source_url: `${base}~${key}${n > 0 ? `-${n + 1}` : ''}`,
-      platform: 'docs',
-      raw_text: `${rule.full}\n\nFrom the "${prefix}" section.`,
-      title: rule.text,
-    });
-  }
-  if (list.overflow.length > 0) {
-    // Rules past the cap stay in the graph, and so checkable, as one row rather than vanishing. The trailing marker
-    // makes it graph-only: its title is not in the committed file, so listing it in DECISIONS.md would make --out refuse.
-    const title = `Further rules from the ${heading} section`;
-    items.push({
-      source_url: `${base}~further-rules`,
-      platform: 'docs',
-      raw_text: `${title}\n\n${list.overflow.map((t) => `- ${t}`).join('\n')}\n\nFrom the "${heading}" section. (further rules, graph only)`,
-      title,
-    });
-  }
-  return items;
-}
-
-/** The text before the section's first `###` subsection, and one section per subsection after it. */
-function splitSubsections(body: string): { head: string; subsections: Array<{ heading: string; body: string }> } {
-  const lines = body.split('\n');
-  const hidden = hiddenMarkdownLines(lines);
-  const starts = lines.flatMap((l, i) => (!hidden[i] && /^###\s+\S/.test(l) ? [i] : []));
-  const subsections = starts.map((at, k) => ({
-    heading: lines[at]!.replace(/^###\s+/, '').trim(),
-    body: lines.slice(at + 1, starts[k + 1] ?? lines.length).join('\n').trim(),
-  }));
-  return { head: lines.slice(0, starts[0] ?? lines.length).join('\n').trim(), subsections };
 }
 
 function agentRulesItemsForFile(
@@ -438,8 +382,40 @@ function agentRulesItemsForFile(
     }
     const list = section.heading ? splitRuleList(withoutComments(section.body), section.heading) : null;
     if (list) {
+      // One decision per rule. The title is the rule as written (the privacy check for --out needs it verbatim in
+      // the committed file); the section travels in the text as context.
+      // The url is `<section anchor>~<rule key>`: slugify cannot emit `~`, so the parent anchor is recoverable exactly.
+      // The key is the rule's slug plus a hash of its text. Stable: inserting, removing or reordering OTHER rules, and
+      // adding a sibling that shares a prefix. Not stable: REWORDING the rule, which is a new rule (new row, the old
+      // wording stays in the graph; the importer cannot tell a reword from a new rule).
       if (list.overflow.length > 0) droppedRules.push({ section: section.heading!, count: list.overflow.length });
-      items.push(...ruleRowItems(`${buildBlobUrl(remoteUrl, branch, file, localScope)}${anchor}`, section.heading!, list));
+      const seenKeys = new Map<string, number>();
+      const base = `${buildBlobUrl(remoteUrl, branch, file, localScope)}${anchor}`;
+      for (const rule of list.rules) {
+        const slug = slugify(rule.text).slice(0, 60).replace(/-+$/, '');
+        const hash = createHash('sha1').update(rule.text).digest('hex').slice(0, 8);
+        const key = slug ? `${slug}-${hash}` : hash;
+        const n = seenKeys.get(key) ?? 0;
+        seenKeys.set(key, n + 1); // only an exact repeat of the same rule text needs a counter
+        const prefix = rule.group ? `${section.heading}, ${rule.group}` : section.heading!;
+        items.push({
+          source_url: `${base}~${key}${n > 0 ? `-${n + 1}` : ''}`,
+          platform: 'docs',
+          raw_text: `${rule.full}\n\nFrom the "${prefix}" section.`,
+          title: rule.text,
+        });
+      }
+      if (list.overflow.length > 0) {
+        // Rules past the cap stay in the graph, and so checkable, as one row rather than vanishing. The trailing marker
+        // makes it graph-only: its title is not in the committed file, so listing it in DECISIONS.md would make --out refuse.
+        const title = `Further rules from the ${section.heading} section`;
+        items.push({
+          source_url: `${base}~further-rules`,
+          platform: 'docs',
+          raw_text: `${title}\n\n${list.overflow.map((t) => `- ${t}`).join('\n')}\n\nFrom the "${section.heading}" section. (further rules, graph only)`,
+          title,
+        });
+      }
       continue;
     }
     items.push({
@@ -518,39 +494,22 @@ async function conventionItemsForFile(
   let droppedNonRule = 0;
   let droppedShort = 0;
   const seenSlugs = new Map<string, number>();
-  const urlFor = (heading: string): string => {
-    const slug = slugify(heading);
-    const seen = seenSlugs.get(slug) ?? 0;
-    seenSlugs.set(slug, seen + 1);
-    return `${buildBlobUrl(remoteUrl, branch, file, localScope)}#${slug}${seen > 0 ? `-${seen + 1}` : ''}`;
-  };
-  // A changelog cuts its bodies at `#` itself (sectionBody): what follows one there is a release, not a chapter.
-  for (const section of splitIntoSections(stripAlignOwnedContent(raw), { chapters: kind !== 'changelog' })) {
+  for (const section of splitIntoSections(stripAlignOwnedContent(raw))) {
     if (!section.heading) continue;
     const body = sectionBody(kind, section.body).replace(/\n+---+\s*$/, '').trim();
     if (!isRuleSection(kind, section.heading, body)) { droppedNonRule++; continue; }
     if (body.length < MIN_CHUNK_CHARS) { droppedShort++; continue; }
-    const url = urlFor(section.heading);
+    const slug = slugify(section.heading);
+    const seen = seenSlugs.get(slug) ?? 0;
+    seenSlugs.set(slug, seen + 1);
     const rule = await inferCoChangeRule(body, repoRoot);
-    // A list of rules is one row per rule, as in an agent rules file. The list may be the whole body, or sit above the
-    // section's first `###` subsection; each subsection then keeps a row of its own, so its text stays in the graph.
-    // A co-change rule belongs to the section as a whole, so that section stays one row.
-    let list = rule || kind === 'changelog' ? null : splitRuleList(withoutComments(body), section.heading);
-    let subsections: Array<{ heading: string; body: string }> = [];
-    if (!list && !rule && kind !== 'changelog') {
-      const parts = splitSubsections(body);
-      list = parts.subsections.length > 0 ? splitRuleList(withoutComments(parts.head), section.heading) : null;
-      if (list) subsections = parts.subsections;
-    }
-    if (!list) {
-      items.push({ source_url: url, platform: 'docs', raw_text: body, title: section.heading, ...(rule ? { co_change_rule: rule } : {}) });
-      continue;
-    }
-    items.push(...ruleRowItems(url, section.heading, list));
-    for (const sub of subsections) {
-      if (sub.body.length < MIN_CHUNK_CHARS) { droppedShort++; continue; }
-      items.push({ source_url: urlFor(sub.heading), platform: 'docs', raw_text: sub.body, title: sub.heading });
-    }
+    items.push({
+      source_url: `${buildBlobUrl(remoteUrl, branch, file, localScope)}#${slug}${seen > 0 ? `-${seen + 1}` : ''}`,
+      platform: 'docs',
+      raw_text: body,
+      title: section.heading,
+      ...(rule ? { co_change_rule: rule } : {}),
+    });
   }
   return { items, droppedNonRule, droppedShort };
 }

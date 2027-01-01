@@ -3,6 +3,7 @@ import { humanizeFilename } from './fetchers/docs.js';
 import { currentRepoIdentitySync } from './repo-identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { stripBold } from './context-from-graph.js';
 
 /**
  * Keeps the decisions file written by `align context sync` on this machine when the graph behind it is local.
@@ -150,10 +151,11 @@ function titleIsInCommittedFile(repoRoot: string, relPath: string, title: string
     // what has to be in the file. The mark itself is Align's, and the committed text rarely holds it at that point.
     const printed = squash(title.replace(/\s*\.\.\.$/, ''));
     if (!printed) return false;
-    // The printed prose has its emphasis marks stripped, the committed file keeps them. A quoted sentence is printed
-    // joined, without the `>` that starts each of its lines.
-    const plain = committed.replace(/\*\*|__/g, '');
-    return [committed, plain, plain.replace(/^[ \t]*(?:>[ \t]?)+/gm, '')].some((t) => squash(t).includes(printed));
+    // The printed text has its bold marks stripped, the committed file keeps them: all of them, or all but the ones
+    // in code spans (`__init__.py`), which the file printed as written. A quoted sentence is printed joined, without
+    // the `>` that starts each of its lines.
+    const variants = [committed, committed.replace(/\*\*|__/g, ''), committed.split('\n').map(stripBold).join('\n')];
+    return variants.flatMap((t) => [t, t.replace(/^[ \t]*(?:>[ \t]?)+/gm, '')]).some((t) => squash(t).includes(printed));
   } catch { return false; }
 }
 
