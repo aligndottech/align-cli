@@ -46,7 +46,7 @@ export interface CaptureSource {
   failedBatches?: number;
   /** L3: whose items a team-scope read covered, printed as one line under the source. */
   scopeNote?: string;
-  /** See FetchReport: print `scopeNote` as written. */
+  /** See CaptureFetchReport: print `scopeNote` as written. */
   noteStandsAlone?: boolean;
   /** Things the read noticed and did not act on (two ADRs sharing a number), one line each, after the skips. */
   warnings?: string[];
