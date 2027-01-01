@@ -50,7 +50,7 @@ export interface RelinkReport {
   stopped?: string;
 }
 
-interface Row { id: string; title: string; summary: string; platform: string | null; decided_at: string | null }
+interface Row { id: string; title: string; summary: string; platform: string | null; decided_at: string | null; source_url: string | null }
 interface PendingPair { targetId: string; relations: string[]; confidence: number }
 interface Group { sourceId: string; pairs: PendingPair[] }
 
@@ -89,7 +89,7 @@ export function planRelink(dbPath: string): RelinkPlan {
     const judgements = raw.prepare(`SELECT decision_id AS d, counterpart_id AS c, kind FROM local_judgements`).all() as Array<{ d: string; c: string | null; kind: string }>;
     judged = new Set(judgements.filter((j) => j.c !== null).map((j) => pairKey(j.d, j.c!)));
     notDecisions = new Set(judgements.filter((j) => j.kind === 'not_a_decision').map((j) => j.d));
-    rows = new Map((raw.prepare('SELECT id, title, summary, platform, decided_at FROM decisions').all() as unknown as Row[]).map((r) => [r.id, r]));
+    rows = new Map((raw.prepare('SELECT id, title, summary, platform, decided_at, source_url FROM decisions').all() as unknown as Row[]).map((r) => [r.id, r]));
   } finally {
     raw.close();
   }
@@ -138,7 +138,7 @@ export function planRelink(dbPath: string): RelinkPlan {
 }
 
 function subjectOf(r: Row) {
-  return { title: r.title, summary: r.summary, decidedAt: r.decided_at, platform: r.platform };
+  return { title: r.title, summary: r.summary, decidedAt: r.decided_at, platform: r.platform, sourceUrl: r.source_url };
 }
 
 /** Re-review R2: a candidate is RETIRED only when a decision OTHER than this pair's source

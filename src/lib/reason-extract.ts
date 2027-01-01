@@ -6,8 +6,9 @@
  * opens with a bullet list of sub-titles). This picks up to two sentences that SAY why.
  *
  * Rules, all deterministic and offline:
- *  - a sentence qualifies only through a causal marker (because, so that, to avoid, ...) or an
- *    explicit "Why:" / "Reason:" label. Strong markers outrank medium ones.
+ *  - a sentence qualifies only through a causal marker (because, so that, to avoid, ...) or an explicit
+ *    "Why:" / "Reason:" label. Strong markers outrank the rest.
+ *  - an option that was turned down ("We could remove ...", "Alternatively, we could ...") is never a reason.
  *  - the text is the author's own words, only cleaned of markup. Nothing is paraphrased or invented.
  *  - what the importer embeds (Author/Date/Files changed/URL, see formatCommitAsText), commit
  *    trailers, "Fixes #N" lines, dependabot/renovate bodies, release-note dumps, tables, code,
@@ -42,7 +43,31 @@ export function hasImporterMetadata(text: string): boolean {
 
 export const TRAILER = /^\s*(?:co-authored-by|signed-off-by|reviewed-by|reviewed-on|acked-by|tested-by|reported-by|suggested-by|helped-by|change-id|pr-url|cc|bug|jira|issue)\s*:/i;
 const ISSUE_REF = '(?:#\\d+|gh-\\d+|[\\w.-]+\\/[\\w.-]+#\\d+|https?:\\/\\/\\S+)';
-const FIXES_ONLY = new RegExp(`^\\s*(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|see|related to|part of)\\b:?\\s*${ISSUE_REF}(?:[\\s,;&]+(?:and\\s+)?${ISSUE_REF})*\\s*[.]?\\s*$`, 'i');
+// A "Fixes #12" or "see <url>" line: a verb, then references and nothing else.
+const POINTER = /^\s*(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|see|related to|part of)\b:?([\s\S]*)$/i;
+const ONE_REF = new RegExp(`^${ISSUE_REF}$`, 'i');
+
+/** Every word of `text` is a reference. Read word by word: one regex over the whole list backtracked exponentially. */
+function onlyReferences(text: string, ref: RegExp): boolean {
+  const refs = text.trim().replace(/\.$/, '').split(/\s+/)
+    // A link keeps the commas and ampersands inside it ("?a=1&b=2"); anything else is a list.
+    .flatMap((w) => (/^https?:/i.test(w) ? [w.replace(/[,;&]$/, '')] : w.split(/[,;&]+/)))
+    .filter((w) => w !== '' && !/^and$/i.test(w));
+  return refs.length > 0 && refs.every((w) => ref.test(w));
+}
+
+function isPointerLine(line: string): boolean {
+  const m = POINTER.exec(line);
+  return m !== null && onlyReferences(m[1]!, ONE_REF);
+}
+
+// Keys that only ever record who or what. Named one by one: "Group-by: ..." and "cc: fix the linker" are subjects.
+const PROVENANCE_LINE = /^\s*(?:(?:signed-off|co-authored|co-developed|assisted|reviewed|acked|tested|reported|suggested|helped|approved|requested|mentored)-by\s*:\s*\S|(?:change-id|pr-url|claude-session)\s*:\s*\S+\s*$|cc\s*:\s*(?:@[\w-]+\s*$|[^<>]*<[^<>\s]+@[^<>\s]+>))/i;
+
+/** A trailer or a bare pointer: "Signed-off-by: A <a@b>", "Change-Id: I12", "Fixes: <url>". Never a commit's title. */
+export function isProvenanceLine(line: string): boolean {
+  return PROVENANCE_LINE.test(line) || isPointerLine(line);
+}
 
 // Sections that start a dump of someone else's changes.
 export const DUMP_HEADING = /^\s{0,3}(?:#{1,6}\s*)?(?:\*\*)?(?:what'?s changed|release notes?|changelog|full changelog|commits|sourced from|bug fixes|features)\b|^\s{0,3}#{1,6}\s*\[?v?\d+\.\d+/im;
@@ -67,6 +92,9 @@ const WEAK = [/\bsecurity\b/i, /\bperformance\b/i, /\bvulnerab\w*/i, /\bmemory l
 const LABEL = /^(why|reason|rationale|motivation)\s*:\s*/i;
 // A label followed by a placeholder or a pointer says nothing.
 const EMPTY_LABEL_BODY = /^(?:n\/?a|none|see|tbd|todo|-)\b/i;
+// An option that was turned down opens the sentence and proposes a change. The verbs are listed because "could" also
+// reports what happened ("We could see requests timing out because ..."), and that is a reason.
+const OPTION_NOT_TAKEN = /^(?:alternatively,? (?:we|i) (?:could|might)\b|(?:(?:instead|also|or),? )?(?:we|i) (?:could|might) (?:(?:have|also|just|simply|instead) )*(?:remove|drop|delete|add|use|switch|replace|move|keep|rename|disable)\b)/i;
 const NEGATED = /(?:\bnot|\bnever|n't)\s+(?:just\s+|only\s+|simply\s+)?because\b/i;
 const FILE_TOKEN = /\b[\w-]+\.(?:ts|tsx|js|jsx|mjs|md|json|py|rs|go|txt|yml|yaml|css|html|toml|sh)\b/gi;
 
@@ -86,8 +114,8 @@ const PROSE_KEY = /^(?:why|reason|rationale|motivation|note)$/i;
 // Only the pointer is a trailer.
 const REFERENCE_KEY = /^(?:issue|bug)$/i;
 const REFERENCE = `(?:${ISSUE_REF}|[A-Z][A-Z0-9]+-\\d+|\\d+)`;
-const REFERENCES_ONLY = new RegExp(`^${REFERENCE}(?:[\\s,;&]+(?:and\\s+)?${REFERENCE})*\\s*[.]?\\s*$`);
-/** A longer value is a sentence, not a list of references. It also bounds what REFERENCES_ONLY reads. */
+const ONE_TRAILER_REF = new RegExp(`^${REFERENCE}$`);
+/** A longer value is a sentence, not a list of references. */
 const MAX_REFERENCE_VALUE_CHARS = 200;
 
 function isTrailerLine(line: string): boolean {
@@ -97,7 +125,7 @@ function isTrailerLine(line: string): boolean {
   const value = m[2].trim();
   // "fix: retry on 503", "refs: #12": conventional-commit form is a sub-commit subject in a squash body.
   if (PROSE_KEY.test(key) || CONVENTIONAL_PREFIX.test(line.trim())) return false;
-  if (REFERENCE_KEY.test(key)) return value.length <= MAX_REFERENCE_VALUE_CHARS && REFERENCES_ONLY.test(value);
+  if (REFERENCE_KEY.test(key)) return value.length <= MAX_REFERENCE_VALUE_CHARS && onlyReferences(value, ONE_TRAILER_REF);
   return true;
 }
 
@@ -221,7 +249,7 @@ function toUnits(text: string): Array<{ text: string; bullet: boolean }> {
     const line = raw.replace(/^\s*>+\s?/, '');
     if (!line.trim()) { flush(); continue; }
     if (/^\s*#{1,6}\s/.test(line) || /^\s*\|/.test(line) || /^\s*[-=*_|: ]{3,}\s*$/.test(line)) { flush(); continue; }
-    if (TRAILER.test(line) || FIXES_ONLY.test(line) || TASK_ITEM.test(line)) { flush(); continue; }
+    if (TRAILER.test(line) || isPointerLine(line) || TASK_ITEM.test(line)) { flush(); continue; }
     if (/^\s*(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/.test(line)) { flush(); continue; }
     if (BULLET.test(line)) { flush(); curBullet = true; cur.push(line.replace(BULLET, '')); continue; }
     // Short unpunctuated lines are list entries, not a wrapped paragraph: a wrapped line runs to the
@@ -234,7 +262,7 @@ function toUnits(text: string): Array<{ text: string; bullet: boolean }> {
   return units;
 }
 
-const SENTENCE_SPLIT = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs|cf|[Mm]r|[Mm]rs|[Mm]s|[Dd]r|Inc|Ltd|[Jj]r|[Ss]r|St)\.)\s+(?=[A-Z0-9"'(`[])/;
+export const SENTENCE_SPLIT = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs|cf|[Mm]r|[Mm]rs|[Mm]s|[Dd]r|Inc|Ltd|[Jj]r|[Ss]r|St)\.)\s+(?=[A-Z0-9"'(`[])/;
 
 export function extractReason(title: string, body: string | null | undefined): string | null {
   if (!body) return null;
@@ -279,7 +307,7 @@ export function extractReason(title: string, body: string | null | undefined): s
       // Score what the author asserts: not text in quotation marks (someone else's claim), not a
       // file name that happens to contain a marker word, not a negated "because".
       const asserted = s.replace(/"[^"]*"|\u201c[^\u201d]*\u201d/g, ' ').replace(FILE_TOKEN, ' ');
-      if (NEGATED.test(asserted)) continue;
+      if (NEGATED.test(asserted) || OPTION_NOT_TAKEN.test(asserted)) continue;
       const sc = score(asserted, labelled);
       if (sc < 2 || (subjectLike && sc < 3)) continue;
       const shown = fit(s, labelled);

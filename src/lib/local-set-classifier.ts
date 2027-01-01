@@ -30,6 +30,8 @@ export interface SetSubject {
   /** null for a proposed change: nothing has decided it yet, so the resolver refuses supersedes. */
   decidedAt: string | null;
   platform?: string | null;
+  /** Where a docs subject lives: its file type decides how its declared status is read (doc-status.ts). */
+  sourceUrl?: string | null;
 }
 
 export interface SetCandidate {

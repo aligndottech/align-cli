@@ -448,3 +448,36 @@ describe('stripTrailers', () => {
     expect(stripTrailers('Release: cut the 1.2 line\n\nSigned-off-by: A <a@b.test>', 'Release: cut the 1.2 line')).toBe('Release: cut the 1.2 line');
   });
 });
+
+// Found by Seth Gammon (github.com/SethGammon/Citadel): the extractor returned the option that was turned
+// down. Only a sentence that opens by proposing a change is refused; "could" also reports what happened.
+describe('an option that was turned down is not the reason', () => {
+  it.each([
+    'We could remove manual export because most users now have connectivity.',
+    'Alternatively, we could cache the parsed tree because reads dominate writes.',
+    'Instead we could just drop the index because the table is small.',
+  ])('refuses %s', (body) => {
+    expect(extractReason('Keep manual export', body)).toBeNull();
+  });
+  it.each([
+    'We could see requests timing out in production because the pool was too small.',
+    'We could reproduce the leak on every run because the socket was never closed.',
+    'We could not reproduce it locally, because the runner sets CITADEL_RUNTIME for every job.',
+    'We could only enable host matching after the app was built, because the url map did not exist.',
+    'We considered this a security risk because the token was logged in plain text.',
+    'The session token stays unchanged after logout because the cookie is never cleared.',
+    'We added an index so that we could query by tenant without a full scan.',
+  ])('still reads %s', (body) => {
+    expect(extractReason('fix: routing', body)).toBe(body);
+  });
+});
+
+// A ", so ..." or "therefore" sentence was tried and printed notes about the patch as its reason.
+describe('a bare consequence is not a reason', () => {
+  it.each([
+    'I could not reproduce the issue locally, so this patch is untested on Windows.',
+    'The release check never runs for a closed stream. The payload is therefore never released.',
+  ])('reads nothing from %s', (body) => {
+    expect(extractReason('fix: guard', body)).toBeNull();
+  });
+});

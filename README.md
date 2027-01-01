@@ -66,8 +66,9 @@ This reads the repo's commits, pull requests and docs, writes `DECISIONS.md`, an
 `@DECISIONS.md` to your `CLAUDE.md`. With no `CLAUDE.md`, it prints that line for you to add. With no terminal to ask in (a script, an agent's
 shell, CI), it leaves your `CLAUDE.md` alone and prints the line it would add; pass `--approve` to allow the edit.
 Commit both. Run it again whenever you want a new version.
-The file lists the rules written in your docs first, then the commits that state a decision, with
-the reason where one was given. Fixes and chores are left out.
+The file lists the rules written in your docs first, then the commits that state a decision. Fixes
+and chores are left out. A reason is printed only where Align can read one without a model, so many
+decisions have none.
 
 Two protections. It never replaces a file it did not write, and it will not write into
 `CLAUDE.md` or `AGENTS.md`. And `--out` only writes when every decision comes from this repo's

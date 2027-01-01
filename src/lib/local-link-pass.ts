@@ -43,7 +43,7 @@ export async function linkPass(
   // set, which every import and background refresh would otherwise pay once per process for no edge. The version stamps
   // typed edges only, and with nothing to classify there are none.
   const { version, outcomes } = known.length === 0 ? { version: 'v0' as const, outcomes: [] } : await classifyCandidates(
-    { title, summary, decidedAt: self?.decidedAt ?? null, platform: self?.platform ?? null },
+    { title, summary, decidedAt: self?.decidedAt ?? null, platform: self?.platform ?? null, sourceUrl: self?.sourceUrl ?? null },
     known.map(({ c, row }) => ({ id: c.decisionId, title: row.title, summary: row.summary, similarity: c.score, platform: row.platform, decidedAt: row.decidedAt, status: db.isSuperseded(c.decisionId) ? 'superseded' : null })),
     'candidate-first',
   );

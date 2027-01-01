@@ -21,7 +21,9 @@ import { stripLeadingHtmlComments } from './fetchers/strip-leading-comments.js';
 import { isDependencyBumpSubject, isRenovateBump, TITLE_CUT_AT } from './commit-shape.js';
 import { decidedTime, tidyDecisions } from './decisions-tidy.js';
 import { DECISION_SHAPED, MECHANICAL_PREFIX, statedBodyReason, subjectReason, withoutIssuePrefix } from './decision-body.js';
-import { extractReason } from './reason-extract.js';
+import { extractReason, SENTENCE_SPLIT } from './reason-extract.js';
+import { RULE_MARKER as OBLIGATION } from './fetchers/docs-conventions.js';
+import { RULES_HEADING } from './fetchers/docs-rule-list.js';
 import { docStatus, standingOf } from './doc-status.js';
 import { hiddenMarkdownLines } from './markdown-hidden.js';
 import { resolveEnv } from './resolve-env.js';
@@ -151,8 +153,9 @@ function wholeTitle(title: string, summary: string | undefined): string {
 }
 
 /**
- * A docs row that is one rule of a list (fetchers/docs-rule-list.ts) has the rule as its title, and the graph keeps 80
- * characters of that. Its summary starts with the whole rule, so the file prints the rule and not a stump. Only a
+ * A docs row that is one rule of a list (fetchers/docs-rule-list.ts) has the rule's first line as its title, and the
+ * graph keeps 80 characters of that. Its summary starts with the whole rule, so the file prints the rule and not a
+ * stump: the first line, plus the lines it was hard-wrapped onto when it does not end a sentence. Only a
  * rule row is touched: its summary ends with the marker the importer writes, which an ADR or a heading never has.
  */
 const RULE_TITLE_CAP = 300;
@@ -179,26 +182,55 @@ const DOC_TITLE_CAP = 160;
 function displayRuleTitle(r: ListedDecision): string {
   if (!isRuleRow(r)) return displayDocTitle(r);
   // Emphasis markers are for the source file; the generated file is read as plain text.
-  const first = (r.summary ?? '').split('\n')[0]!.replace(/\*\*|__/g, '').trim();
-  return first.length > RULE_TITLE_CAP ? `${first.slice(0, RULE_TITLE_CAP).trimEnd()}...` : first;
+  const lines = (r.summary ?? '').split('\n');
+  let rule = lines[0]!.trim();
+  for (let i = 1; i < lines.length && !ENDS_SENTENCE.test(rule); i++) {
+    const next = lines[i]!.trim();
+    if (!next || LIST_ITEM.test(next) || /^(?:```|~~~|[#|>]|<)/.test(next)) break;
+    rule = `${rule} ${next}`;
+  }
+  const text = stripBold(rule).trim();
+  return text.length > RULE_TITLE_CAP ? `${text.slice(0, RULE_TITLE_CAP).trimEnd()}...` : text;
 }
+/** Bold marks off, code spans left as written: `__init__.py` is a file name, not bold. */
+export const stripBold = (text: string): string => text.replace(/(`[^`]*`)|\*\*|__/g, (_m, code: string | undefined) => code ?? '');
+const ENDS_SENTENCE = /[.!?:]["'`)\]*_]*$/;
+const LIST_ITEM = /^(?:[-*+]|\d{1,3}[.)])\s+/;
 
 /**
  * A docs row that is a whole `##` section (its url ends in the section anchor) has the HEADING as its title. A heading is
  * not a rule: "Commands" and "Testing" told an agent nothing, and the file listed them under "Rules written in this repo"
- * (#721). The file now prints the heading only with the first line of prose under it ("Testing: Run `npm test` before
- * every push."), and leaves out a section with no prose (a code fence, a list of commands, a table), which stays in the
- * graph for `align ask`. A heading that states a rule ("Never commit secrets") is printed as written. A row without a
- * section anchor (an ADR, a whole file) is not a heading row and is never touched.
+ * (#721). The file now prints the heading only with the first whole sentence of prose under it ("Testing: Run `npm test`
+ * before every push."), and leaves out a section with no such sentence (a code fence, a list of commands, a table), which
+ * stays in the graph for `align ask`. A lead-in ("There are a few ground rules:") and a sentence too long to print whole
+ * are read past, never cut. A README or CONTRIBUTING sentence must also state an obligation, unless the heading says the
+ * section is rules: their sections are mostly prose about the project. A heading that states a rule ("Never commit
+ * secrets") is printed as written. A row without a section anchor (an ADR, a whole file) is not a heading row.
  */
 // Only a heading that OPENS with an imperative states a rule: "Must-haves" and "Where things should live" do not.
 const RULE_HEADING = /^(?:never|always|do not|don't|must not|must|only)(?=\s|$)/i;
-const HEADING_ROW_CAP = 200;
+const HEADING_ROW_CAP = 300;
 const isHeadingRow = (r: ListedDecision): boolean => r.platform === 'docs' && !isRuleRow(r) && /#[^#/~]+$/.test(r.source_url ?? '');
-function firstProseLine(title: string, summary: string): string | null {
+/** A file whose sections are mostly about the project, so only a sentence that states an obligation is a rule there. */
+const isProjectPage = (r: ListedDecision): boolean => /\/(?:readme|contributing)\.md$/i.test((r.source_url ?? '').split(/[?#]/)[0]!);
+
+/**
+ * The prose of a section as paragraphs and list items, each with its hard-wrapped lines joined. Code, commands, tables,
+ * tags, images and bare links are not prose. With `chapters`, reading stops at a `#` heading: the next chapter.
+ */
+function proseBlocks(title: string, summary: string, chapters: boolean): string[] {
+  const blocks: string[] = [];
+  let lines: string[] = [];
+  let quoted = false;
+  let skipping = false;
   let fence: { ch: string; len: number } | null = null;
   let commented = false;
   let first = true;
+  const end = (): void => {
+    if (lines.length) blocks.push(lines.join(' '));
+    lines = [];
+    skipping = false;
+  };
   for (const raw of summary.replace(/\r\n?/g, '\n').split('\n')) {
     // A fence closes only with the same character at least as long as the one that opened it.
     const f = /^\s*(`{3,}|~{3,})(.*)$/.exec(raw);
@@ -206,30 +238,63 @@ function firstProseLine(title: string, summary: string): string | null {
       if (f && f[1]![0] === fence.ch && f[1]!.length >= fence.len && f[2]!.trim() === '') fence = null;
       continue;
     }
-    if (f) { fence = { ch: f[1]![0]!, len: f[1]!.length }; continue; }
+    if (f) { end(); fence = { ch: f[1]![0]!, len: f[1]!.length }; continue; }
     // A comment that opens on one line and closes on a later one hides everything between.
     if (commented) { if (raw.includes('-->')) commented = false; continue; }
     if (/^\s*<!--/.test(raw)) { if (!raw.includes('-->')) commented = true; continue; }
+    if (!raw.trim()) { end(); continue; }
     // The summary opens with the whole heading, which the stored title may hold only 80 characters of.
     // Only a line that IS the heading is skipped (a body-only summary may open with prose that starts with the same word);
     // a title cut at the graph's 80 characters is a prefix of the whole heading.
-    if (first && raw.trim()) {
+    if (first) {
       first = false;
       const opening = raw.trim().replace(/^(?:#{1,6}|=)\s+/, '');
       if (opening === title || (title.length >= TITLE_CUT_AT && opening.startsWith(title))) continue;
+    } else if (chapters && /^#\s+\S/.test(raw)) break;
+    const isQuote = /^\s*>/.test(raw);
+    if (isQuote !== quoted) end();
+    quoted = isQuote;
+    let text = raw.trim().replace(/^(?:>\s*)+/, '');
+    if (!text || /^(?:#{1,6}\s|\||<|=+$|-{2,}$)/.test(text)) { end(); continue; }
+    if (LIST_ITEM.test(text)) { end(); text = text.replace(LIST_ITEM, ''); }
+    // A short line with no punctuation is a line of its own, not a sentence wrapped at the margin.
+    const last = lines.at(-1);
+    if (last !== undefined && last.length < 60 && !/[.!?:;,]$/.test(last) && /^[\p{Lu}]/u.test(text)) end();
+    if (lines.length === 0) {
+      // The line after a skipped one that carries on mid-sentence belongs to it.
+      if (skipping && /^\p{Ll}/u.test(text)) continue;
+      skipping = /^[`$#|<[\]!]/.test(text.replace(/^(?:\*\*|__)/, '')) || /^\s{4}/.test(raw);
+      if (skipping) continue;
     }
-    const text = raw.trim().replace(/^(?:>\s*)+/, '').replace(/^(?:[-*+]|\d{1,3}[.)])\s+/, '').replace(/\*\*|__/g, '').trim();
-    // Code, commands, tables, headings, tags and bare links are not text; anything else with a letter or digit is.
-    if (!text || text === title || /^[`$#|<[\]!]/.test(text) || /^\s{4}/.test(raw) || !/[\p{L}\p{N}]/u.test(text)) continue;
-    return text.length > HEADING_ROW_CAP ? `${text.slice(0, HEADING_ROW_CAP).trimEnd()}...` : text;
+    lines.push(text);
   }
-  return null;
+  end();
+  return blocks;
 }
-/** The title the file prints for a heading row, or null when the section holds no text. */
+
+/** A paragraph wholly in italics: a letter after the opening mark, sentence punctuation before the closing one. */
+const ITALIC_PARAGRAPH = /^([*_])(?=\p{L})(.*[.!?:])\1$/u;
+
+/** OBLIGATION without "every", which also opens plain descriptions ("Every version has its own branch"). */
+const FIRM_OBLIGATION = /\b(?:must|never|always|do not|don't|required?|ensure|make sure|should)\b/i;
+
+/** The first whole sentence of a section's prose that can stand as its rule, or null. */
+function ruleSentence(r: ListedDecision, heading: string): string | null {
+  const projectPage = isProjectPage(r);
+  const needsObligation = projectPage && !RULES_HEADING.test(heading);
+  const sentences = proseBlocks(r.title, stripLeadingHtmlComments(r.summary ?? ''), projectPage)
+    // Emphasis marks go first: a sentence that opens in bold would not look like the start of one.
+    .flatMap((block) => stripBold(block.replace(ITALIC_PARAGRAPH, '$2')).split(SENTENCE_SPLIT))
+    .map((s) => s.trim())
+    .filter((s) => /[\p{L}\p{N}]/u.test(s) && s !== r.title && !s.endsWith(':') && s.length <= HEADING_ROW_CAP);
+  if (!needsObligation) return sentences[0] ?? null;
+  return sentences.find((s) => FIRM_OBLIGATION.test(s)) ?? sentences.find((s) => OBLIGATION.test(s)) ?? null;
+}
+/** The title the file prints for a heading row, or null when the section holds no rule. */
 function headingRowTitle(r: ListedDecision): { title: string; proof?: string } | null {
   // The same recovery as any docs title (displayDocTitle): comment header, `#` or AsciiDoc `=`, whole word on a cut.
   const heading = displayDocTitle(r);
-  const line = firstProseLine(r.title, stripLeadingHtmlComments(r.summary ?? ''));
+  const line = ruleSentence(r, heading);
   if (line) return { title: `${heading}: ${line}`, proof: line };
   return RULE_HEADING.test(heading) ? { title: heading } : null;
 }
@@ -318,7 +383,7 @@ export function selectForFile(rows: ListedDecision[], limit: number): { decision
   }
   // A doc's declared status (doc-status.ts): a rejected, deprecated or superseded one governs nothing and is left out (it
   // stays in the graph); a draft or a proposal is listed apart with its status, never as a rule.
-  const statusOf = new Map(docs.map((r) => [r, docStatus(r.summary ?? '')] as const));
+  const statusOf = new Map(docs.map((r) => [r, docStatus(r.summary ?? '', r.source_url)] as const));
   const retired = new Set(docs.filter((r) => ['retired', 'rejected'].includes(standingOf(statusOf.get(r)!))));
   const pendingStatus = (r: ListedDecision): string | undefined => (standingOf(statusOf.get(r)!) === 'pending' ? statusOf.get(r)! : undefined);
   const listed = docs.filter((r) => !stale.includes(r) && !retired.has(r) && headingTitle.get(r) !== null);
@@ -370,6 +435,10 @@ export function selectForFile(rows: ListedDecision[], limit: number): { decision
     // The source rows of what is written, so a caller can judge those and not the ones left out.
     // A heading row printed with prose is also listed with that prose as its title, so the committed-file check judges
     // the text the file prints and not only the heading it was stored under.
-    selected: [...keptRules.flatMap((r) => { const proof = headingTitle.get(r)?.proof; return proof ? [r, { ...r, title: proof }] : [r]; }), ...keptChoices.map((t) => sourceOf.get(t.orig!)!)],
+    selected: [...keptRules.flatMap((r) => {
+      // The printed text of a wrapped rule is longer than the stored title, so the check has to see it too.
+      const proof = headingTitle.get(r)?.proof ?? (isRuleRow(r) ? displayRuleTitle(r) : undefined);
+      return proof && proof !== r.title ? [r, { ...r, title: proof }] : [r];
+    }), ...keptChoices.map((t) => sourceOf.get(t.orig!)!)],
   };
 }

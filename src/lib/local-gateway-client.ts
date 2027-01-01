@@ -1118,7 +1118,7 @@ export function createLocalGatewayClient(
           return v ? Math.max(cosineSimilarity(embedding, v), changedEmbedding ? cosineSimilarity(changedEmbedding, v) : -1) : 0;
         };
         // A rejected, retired or draft document governs nothing (doc-status.ts), the same rule `align up` applies to the file.
-        const rules = db.listDecisions({ ...dbFilter, platform: 'docs' }).filter(r => !hidden.has(r.id) && !db.isSuperseded(r.id) && docStanding(r.platform, r.summary) === 'standing');
+        const rules = db.listDecisions({ ...dbFilter, platform: 'docs' }).filter(r => !hidden.has(r.id) && !db.isSuperseded(r.id) && docStanding(r.platform, r.summary, r.sourceUrl) === 'standing');
         return pickRules(diff, rules, dense);
       })();
       const ruleIds = new Set(rulePick.picked.map(p => p.rule.id));

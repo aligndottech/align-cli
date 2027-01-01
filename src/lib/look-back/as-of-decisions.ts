@@ -163,7 +163,7 @@ export function decisionsAsOf(pr: PastPr, ctx: AsOfContext): DatedDecision[] {
     if (e === undefined || e === 'never' || e === 'unknown' || !before(e.at, pr.mergedAt)) return [];
     if (replaced.has(d.id)) return [];
     if (d.deciderKind === 'agent' && !d.ratifiedAt) return [];
-    if (docStanding(d.platform, d.summary) !== 'standing') return [];
+    if (docStanding(d.platform, d.summary, d.sourceUrl) !== 'standing') return [];
     return [{ ...d, at: e.at }];
   });
   // The same decision imported twice is one decision, dated from its earliest copy.

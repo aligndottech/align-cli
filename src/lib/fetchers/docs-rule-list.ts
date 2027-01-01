@@ -43,7 +43,7 @@ const MODAL = /\b(?:never|always|must|do not|don't|dont|should|avoid|prefer|only
  * A heading that declares its list to be rules: it must END in the rules word ("Core principles", "Agent rules").
  * "Rules engine", "Standard library" and "Privacy policy" name something else and never match.
  */
-const RULES_HEADING = /(?:^|\s)(?:principles|rules|guidelines|conventions|constraints|guardrails|policies|standards|tenets)\s*$/i;
+export const RULES_HEADING = /(?:^|\s)(?:principles|rules|guidelines|conventions|constraints|guardrails|policies|standards|tenets)\s*$/i;
 /** Under a rules heading every item must read as a sentence, so a list of tools or libraries stays whole. */
 const MIN_RULE_WORDS = 3;
 /** An item that is only a link, or a `Label: command` line: never a rule, whatever the heading says. */
