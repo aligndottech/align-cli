@@ -284,7 +284,6 @@ const GIT_COMMENT = /^#(?:\s|$)/;
  * excluded by isDecisionCommit exactly as before. A trailer or a "Fixes <url>" line is
  * never a title: it is read past, and the next real line is judged in its place.
  */
-
 function resolveCommitShape(subject: string, body: string): { subject: string; body: string } {
   if (!/^merge\b/i.test(subject.trim())) return { subject, body };
   const lines = body.split('\n');
