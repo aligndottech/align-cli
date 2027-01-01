@@ -6,6 +6,7 @@ import { maybeShowTelemetryNotice, storeEnvOptOut } from './telemetry-consent.js
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { alignConfigDir } from './private-files.js';
+import { stripBom } from './bom.js';
 import pkg from '../../package.json' with { type: 'json' };
 
 /**
@@ -610,7 +611,7 @@ function storedAnswerAllowsDemoCount(): boolean {
     return (err as { code?: string }).code === 'ENOENT';
   }
   try {
-    const parsed: unknown = JSON.parse(text);
+    const parsed: unknown = JSON.parse(stripBom(text));
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
     const v = (parsed as Record<string, unknown>)['telemetryConsent'];
     if (v === undefined) return true;

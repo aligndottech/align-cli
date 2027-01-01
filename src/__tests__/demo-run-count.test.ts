@@ -12,7 +12,7 @@
  *  - the `demo` command wires it: one send per run, after runDemo, with runDemo's own exit code kept
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Command } from 'commander';
@@ -31,6 +31,7 @@ vi.mock('../lib/demo/run.js', () => ({ runDemo: (...a: unknown[]) => runDemo(...
 import pkg from '../../package.json' with { type: 'json' };
 import { beginInvocationTelemetry, recordDemoRun, TELEMETRY_TIMEOUT_MS } from '../lib/usage-telemetry.js';
 import { registerDemoCommand } from '../commands/demo.js';
+import { alignConfigDir } from '../lib/private-files.js';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -102,6 +103,28 @@ describe('the demo run count: when it is not sent', () => {
     vi.stubEnv('GITHUB_ACTIONS', undefined);
     await recordDemoRun({ success: true, durationMs: 1000 });
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+// align-cli#764: a config.json saved with a byte-order mark could not be parsed, and this read fails closed.
+describe('the demo run count: a config file that starts with a byte-order mark', () => {
+  const write = (consent: string) => {
+    const dir = alignConfigDir();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'config.json'), `\uFEFF${JSON.stringify({ telemetryConsent: consent })}`);
+  };
+  beforeEach(() => { for (const k of ['DO_NOT_TRACK', 'ALIGN_TELEMETRY', 'CI', 'GITHUB_ACTIONS']) vi.stubEnv(k, undefined); });
+
+  it('is read: a granted answer sends', async () => {
+    write('granted');
+    await recordDemoRun({ success: true, durationMs: 1000 });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is read: an off answer still does not send', async () => {
+    write('off');
+    await recordDemoRun({ success: true, durationMs: 1000 });
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 });
 
