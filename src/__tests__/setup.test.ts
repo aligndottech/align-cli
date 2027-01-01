@@ -1457,7 +1457,7 @@ describe('align setup', () => {
         try {
           await makeProgram().parseAsync(['node', 'align', '--local']);
           const printed = logSpy.mock.calls.map((c) => String(c[0])).join('\n');
-          expect(printed).toMatch(/GitHub: \d+ PR descriptions? kept of 40 scanned/);
+          expect(printed).toMatch(/GitHub: 1 PR description kept of 40 scanned/);
           expect(printed).toMatch(/39 merged PRs whose description states no reason, not imported/);
         } finally {
           mockLocalDb.getStats = () => ({ decisions: 0 });
@@ -3152,7 +3152,7 @@ describe('align setup', () => {
       expect('scope' in cloudCall).toBe(false);
       const reports = reportsPrinted();
       expect(reports).toHaveLength(1);
-      expect(reports[0]).toContain('Git: 1 commit');
+      expect(reports[0]).toMatch(/Git: 1 commit\b/);
       expect(reports[0]).toContain('GitHub: imported 1 PR or issue from the last 180 days');
       // L3: a windowed read states its window; the ceiling is a bound, not a target to fall short of.
       expect(reports[0]).toContain('Linear: imported 1 issue from the last 180 days');
@@ -3164,7 +3164,7 @@ describe('align setup', () => {
       await makeProgram().parseAsync(['node', 'align', '--local']);
       const reports = reportsPrinted();
       expect(reports).toHaveLength(1);
-      expect(reports[0]).toContain('Git: 1 commit');
+      expect(reports[0]).toMatch(/Git: 1 commit\b/);
       expect(reports[0]).toContain('Repo docs: 0 ADRs and sections');
       // One commit scanned against setup's cap of 500: the repo ran out, not the cap.
       expect(reports[0]).not.toContain('of up to 500');

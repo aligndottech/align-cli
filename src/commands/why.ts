@@ -408,7 +408,8 @@ export function registerAskCommand(program: Command): void {
             }
             for (const d of shown) {
               console.log(sourceLine(d));
-              const link = sourceLink(d, opts.all);
+              // No scope means several repos were searched (--all, a widened search, or no repo here).
+              const link = sourceLink(d, !results.scope);
               if (link) console.log(link);
             }
             printGapHints(shown, isConnected, false);
@@ -552,7 +553,7 @@ export function registerAskCommand(program: Command): void {
           // navigableSourceUrl drops a synthetic align://claimed/... identity
           // - it is not a place anyone can open, so nothing should print it as one.
           const sourceUrl = navigableSourceUrl(d.source_url);
-          if (sourceUrl) console.log(chalk.dim(`  ${sourceLabel(sourceUrl, { showRepo: opts.all })}`));
+          if (sourceUrl) console.log(chalk.dim(`  ${sourceLabel(sourceUrl, { showRepo: !results.scope })}`));
           // Who to talk to.
           if (d.author?.name) console.log(chalk.cyan(`  talk to: ${d.author.name}`));
           console.log('');

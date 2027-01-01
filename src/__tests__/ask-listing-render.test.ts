@@ -327,3 +327,29 @@ describe('a commit trailer whose key is on no list, in the printed list', () => 
     expect(out).not.toContain('Claude-Session');
   });
 });
+
+describe('two repos with no remote', () => {
+  const pair = (scope: string | null) => searchDecisions.mockResolvedValue({
+    results: ['0a1b2c', '3d4e5f'].map((repo, i) => ({ ...hit(i + 1, 0.6, `s${i}`), source_url: `git://blob/local-${repo}/main/docs/adr/0001-db.md` })),
+    count: 2, strategy: 'semantic', scope,
+  });
+
+  // No --all: a search that widened, or ran outside a repository, still holds several repos.
+  it.each([['listed', NO_PROVIDER], ['answered', { ok: true, text: 'Because of jsonb.' }]])(
+    'says which repo each source is in when the whole graph was searched (%s)', async (_n, synthesis) => {
+      synthesiseDetailed.mockResolvedValue(synthesis);
+      pair(null);
+      const out = await ask();
+      expect(out).toContain('local repo 0a1b2c');
+      expect(out).toContain('local repo 3d4e5f');
+    });
+
+  it.each([['listed', NO_PROVIDER], ['answered', { ok: true, text: 'Because of jsonb.' }]])(
+    'shows the path alone when one repo was searched (%s)', async (_n, synthesis) => {
+      synthesiseDetailed.mockResolvedValue(synthesis);
+      pair('api');
+      const out = await ask();
+      expect(out).toContain('docs/adr/0001-db.md');
+      expect(out).not.toContain('local repo');
+    });
+});

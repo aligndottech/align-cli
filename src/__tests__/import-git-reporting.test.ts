@@ -156,7 +156,7 @@ describe('align import git - scanned/kept/dropped reporting', () => {
       expect(asked.keep).toBe(2_000);
       expect(asked.from).toBeUndefined();
       const printed = logSpy.mock.calls.flat().join('\n');
-      expect(printed).toContain('Git: 1 commit');
+      expect(printed).toMatch(/Git: 1 commit\b/);
       expect(printed).not.toMatch(/from the last/);
     });
 

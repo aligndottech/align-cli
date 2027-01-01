@@ -93,6 +93,8 @@ describe('every place that prints "Found N items" for a windowed read also says 
   });
   it('align setup says it for the source it just read', () => {
     const src = read('setup.ts');
-    expect(src.indexOf('sayIfCapped({ source: source.id')).toBeGreaterThan(src.search(/spinner\.stop\(`Found \$\{countOf\(items\.length, 'item'\)\} items`\)/));
+    const found = src.search(/spinner\.stop\(`Found \$\{countOf\(items\.length, 'item'\)\}`\)/);
+    expect(found, 'setup.ts prints a Found line').toBeGreaterThan(-1);
+    expect(src.indexOf('sayIfCapped({ source: source.id'), 'setup.ts says when capped').toBeGreaterThan(found);
   });
 });
