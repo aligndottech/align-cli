@@ -448,3 +448,51 @@ describe('stripTrailers', () => {
     expect(stripTrailers('Release: cut the 1.2 line\n\nSigned-off-by: A <a@b.test>', 'Release: cut the 1.2 line')).toBe('Release: cut the 1.2 line');
   });
 });
+
+// ALI-2138, found by Seth Gammon (github.com/SethGammon/Citadel): the extractor returned the option that was turned
+// down, and read nothing from a problem stated as "..., so <what failed>".
+describe('an option that was turned down is not the reason', () => {
+  it.each([
+    'We could remove manual export because most users now have connectivity.',
+    'Alternatively, we could cache the parsed tree because reads dominate writes.',
+    'We also considered a background job because the request path is hot.',
+  ])('refuses %s', (body) => {
+    expect(extractReason('Keep manual export', body)).toBeNull();
+  });
+  it.each([
+    'We could not reproduce it locally, because the runner sets CITADEL_RUNTIME for every job.',
+    'We could only enable host matching after the app was built, because the url map did not exist.',
+    'Previously you could set the flag late, which broke routing because rules were already compiled.',
+    'We added an index so that we could query by tenant without a full scan.',
+  ])('still reads %s', (body) => {
+    expect(extractReason('fix: routing', body)).toBe(body);
+  });
+});
+
+describe('a consequence that names a failure is a reason', () => {
+  it.each([
+    'Plan mode writes under the home directory, and the guard blocked that write, so plan mode could not save its plan.',
+    'Each rule token sits in the gate source, so every turn ended with the same errors.',
+    'The release check never runs for a closed stream. The payload is therefore never released.',
+  ])('reads %s', (body) => {
+    expect(extractReason('fix: guard', body)).not.toBeNull();
+  });
+  it('does not read a consequence with no failure in it', () => {
+    expect(extractReason('feat: options', 'The option is passed through to the parser, so callers can set it per route.')).toBeNull();
+    expect(extractReason('feat: options', 'The option is therefore passed through to the parser on every route.')).toBeNull();
+  });
+});
+
+describe('a note that something is unchanged is not a reason', () => {
+  it.each([
+    'The error-handler path is unchanged, so error responses are not affected.',
+    'HTTP/1.1 is not affected because Node.js rejects unknown methods with a 400.',
+    'The public types stay unchanged because only the internal reader moved.',
+  ])('refuses %s', (body) => {
+    expect(extractReason('fix: router', body)).toBeNull();
+  });
+  it('still reads a past failure to be affected', () => {
+    const body = 'Users saw stale pages because the edge cache was not affected by a purge.';
+    expect(extractReason('fix: purge', body)).toBe(body);
+  });
+});
