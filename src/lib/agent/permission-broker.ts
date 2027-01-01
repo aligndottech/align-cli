@@ -32,6 +32,7 @@ function stopMessage(outcome: Extract<GateOutcome, { kind: 'ask' }>): string {
   const lead = {
     conflict: 'Align: the person stopped this edit. It conflicts with a recorded decision:',
     'rewrites-decided-lines': 'Align: the person stopped this edit. It changes lines written by a recorded decision:',
+    'possible-clash': 'Align: the person stopped this edit. It may clash with a recorded rule:',
     unchecked: 'Align: the person stopped this edit. Align could not read it to check it against the decisions.',
   }[outcome.reason];
   return [lead, ...outcome.cards.map(decisionLine), 'Do not retry this edit. Ask the person how they want to proceed.'].join('\n');

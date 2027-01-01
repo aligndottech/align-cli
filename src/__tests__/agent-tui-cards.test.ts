@@ -10,7 +10,7 @@ const plain = (lines: string[]) => stripVTControlCharacters(lines.join('\n'));
 const RULE = { id: 'd-7089', title: 'Error handler keeps only status codes 400-599', why: 'Codes below 400 fall back to 500', url: 'https://github.com/fastify/fastify/pull/7089', via: 'verdict' as const };
 const OLD = { id: 'd-601', title: 'Do not allow a status code lower than 400', why: 'Since 2018', url: 'https://github.com/fastify/fastify/pull/601', via: 'blame' as const };
 const ask: ToolAsk = { id: 'e1', tool: 'Edit', kind: 'edit' };
-const gateQ = (reason: 'conflict' | 'rewrites-decided-lines', cards = [RULE]): Extract<HumanQuestion, { kind: 'gate' }> =>
+const gateQ = (reason: 'conflict' | 'rewrites-decided-lines' | 'possible-clash', cards = [RULE]): Extract<HumanQuestion, { kind: 'gate' }> =>
   ({ kind: 'gate', outcome: { kind: 'ask', reason, cards }, ask });
 
 describe('gate card', () => {
@@ -95,5 +95,13 @@ describe('tool line', () => {
     expect(text).toContain('failed');
     expect(text).toContain('Exit code 1');
     expect(text).toContain('Cannot find module avvio');
+  });
+});
+
+describe('gateCard for a rule that asks', () => {
+  it('says Ask, and does not call it a conflict', () => {
+    const text = plain(gateCard(gateQ('possible-clash')));
+    expect(text).toContain('Ask: this edit may clash with a rule');
+    expect(text).not.toContain('conflicts with');
   });
 });

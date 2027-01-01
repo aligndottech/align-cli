@@ -175,6 +175,10 @@ describe('recordAgentUse', () => {
 describe('mcpVerdictClass', () => {
   it.each([
     ['align_check_alignment', { status: 'aligned' }, 'aligned'],
+    ['align_check_alignment', { status: 'aligned', possible_clash: [{ decision_id: 'r-1' }] }, 'related'],
+    ['align_check_alignment', { status: 'aligned', possible_clash: [] }, 'aligned'],
+    ['align_check_alignment', { status: 'aligned', deterministic: true }, 'unknown'],
+    ['align_check_alignment', { status: 'conflicting', deterministic: true }, 'conflicting'],
     ['align_check_alignment', { status: 'conflicting' }, 'conflicting'],
     ['align_check_alignment', { status: 'retrieved' }, 'related'],
     ['align_check_alignment', { status: 'no-context' }, 'no_context'],

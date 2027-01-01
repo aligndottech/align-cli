@@ -226,3 +226,32 @@ describe('gateEdit: blame does not finish, retrieval does', () => {
     expect(out.cards.map((c) => c.id)).toEqual([NEARBY.id]);
   });
 });
+
+describe('gateEdit: an aligned verdict that is not a clean pass', () => {
+  const ASK_MESSAGE = 'Possible clash with "Do not allow a status code lower than 400". Its owner\'s yes is needed first. Nothing is stopped. Ask Priya before relying on this.';
+  const askReply = { status: 'aligned', relevant_decisions: [NEARBY], possible_clash: [{ decision_id: NEARBY.id, title: NEARBY.title, owner: 'Priya', approval: true }], message: ASK_MESSAGE };
+  const verdictOf = (full: unknown): GateClient => ({
+    checkAlignment: async (_t, _c, o) => (o.depth === 'related' ? { status: 'retrieved', relevant_decisions: [NEARBY] } : full) as never,
+  });
+  const run = (full: unknown) => gateEdit(editAsk(), deps(verdictOf(full), { canAdjudicate: () => true }));
+
+  it('asks the person when a rule may be broken, naming it and what the gateway said', async () => {
+    expect(await run(askReply)).toEqual({
+      kind: 'ask', reason: 'possible-clash',
+      cards: [{ id: NEARBY.id, title: NEARBY.title, why: ASK_MESSAGE, url: undefined, via: 'verdict' }],
+    });
+  });
+  it('asks on a non-verdict that carries a rule to ask about', async () => {
+    expect(await run({ ...askReply, status: 'unknown' })).toMatchObject({ kind: 'ask', reason: 'possible-clash' });
+  });
+  it('says a refused ask must not be done', async () => {
+    const out = await run({ ...askReply, ownerVerdict: { verdict: 'still_holds' } });
+    expect(out.cards[0]?.why).toContain('Do not do this.');
+  });
+  it('an empty possible_clash asks nothing', async () => {
+    expect(await run({ status: 'aligned', relevant_decisions: [NEARBY], possible_clash: [] })).toMatchObject({ kind: 'allow' });
+  });
+  it('marks a set-value match as not checked', async () => {
+    expect(await run({ status: 'aligned', deterministic: true, relevant_decisions: [NEARBY] })).toMatchObject({ kind: 'allow', note: 'not-checked' });
+  });
+});

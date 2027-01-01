@@ -307,6 +307,17 @@ export interface AlignmentResult {
     /** Local only: decisions that replace ONE rule in this row (not the whole row, which is why `status` stays unset). */
     partly_replaced_by?: Array<{ id: string; title: string }>;
   }>;
+  /**
+   * Confirmed rules this change may break that nothing stops: a model's view, or a rule that needs its owner's yes
+   * (`approval`). An Ask, whatever `status` says. `title` is null for a rule this caller cannot see.
+   */
+  possible_clash?: Array<{ decision_id: string; title: string | null; owner: string | null; approval?: true }>;
+  /** How many confirmed rules were judged. */
+  rules_checked?: number;
+  /** A program matched a set value and no model judged: on an `aligned` result, no other rule was checked. */
+  deterministic?: boolean;
+  /** An owner's answer for this exact action. Only `allow_once` and `not_a_conflict` are a yes. */
+  ownerVerdict?: { verdict?: string } | null;
   conflicts?: Array<{
     decision_id: string;
     title: string;

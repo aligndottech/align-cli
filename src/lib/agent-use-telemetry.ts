@@ -96,9 +96,11 @@ export async function recordAgentUse(
  * tool with no verdict to report (capture, impact, timelines). Never reads decision text.
  */
 export function mcpVerdictClass(tool: string, result: unknown): AgentUse['verdict'] {
-  const r = (result ?? {}) as { status?: unknown; results?: unknown };
+  const r = (result ?? {}) as { status?: unknown; results?: unknown; possible_clash?: unknown; deterministic?: unknown };
   if (tool === 'align_check_alignment') {
-    if (r.status === 'aligned') return 'aligned';
+    // An aligned reply that asks is not a clean check, and a set-value match judged no other rule.
+    if (r.status === 'aligned' && Array.isArray(r.possible_clash) && r.possible_clash.length > 0) return 'related';
+    if (r.status === 'aligned') return r.deterministic === true ? 'unknown' : 'aligned';
     if (r.status === 'conflicting') return 'conflicting';
     if (r.status === 'question') return 'related'; // a model's question, not a refusal and not a flag
     if (r.status === 'retrieved') return 'related';
