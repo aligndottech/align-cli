@@ -48,7 +48,7 @@ describe('align up', () => {
   });
 
   it('names the file --out asked for when writing it fails, not the default file', async () => {
-    const r = recorder({ 'context sync --env local --out DECISIONS.md': 1 });
+    const r = recorder({ 'context sync --env local --out DECISIONS.md --from-up': 1 });
     expect(await runUp({ out: 'DECISIONS.md' }, r.deps)).toBe(1);
     expect(r.out.join('\n')).toMatch(/align up: writing DECISIONS\.md failed \(exit 1\)/);
     const plain = recorder({ 'context sync --env local': 1 });
@@ -107,7 +107,7 @@ describe('align up', () => {
       'connect git --approve --env local',
       'connect docs --approve --env local',
       'sync',
-      'context sync --env local --limit 40 --out DECISIONS.md',
+      'context sync --env local --limit 40 --out DECISIONS.md --from-up',
     ]);
   });
 
