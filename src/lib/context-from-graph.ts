@@ -189,9 +189,11 @@ function displayRuleTitle(r: ListedDecision): string {
     if (!next || LIST_ITEM.test(next) || /^(?:```|~~~|[#|>]|<)/.test(next)) break;
     rule = `${rule} ${next}`;
   }
-  const text = rule.replace(/\*\*|__/g, '').trim();
+  const text = stripBold(rule).trim();
   return text.length > RULE_TITLE_CAP ? `${text.slice(0, RULE_TITLE_CAP).trimEnd()}...` : text;
 }
+/** Bold marks off, code spans left as written: `__init__.py` is a file name, not bold. */
+const stripBold = (text: string): string => text.replace(/(`[^`]*`)|\*\*|__/g, (_m, code: string | undefined) => code ?? '');
 const ENDS_SENTENCE = /[.!?:]["'`)\]*_]*$/;
 const LIST_ITEM = /^(?:[-*+]|\d{1,3}[.)])\s+/;
 
@@ -270,7 +272,10 @@ function proseBlocks(title: string, summary: string, chapters: boolean): string[
   return blocks;
 }
 
-/** RULE_MARKER without "every", which also opens plain descriptions ("Every version has its own branch"). */
+/** A paragraph wholly in italics: a letter after the opening mark, sentence punctuation before the closing one. */
+const ITALIC_PARAGRAPH = /^([*_])(?=\p{L})(.*[.!?:])\1$/u;
+
+/** OBLIGATION without "every", which also opens plain descriptions ("Every version has its own branch"). */
 const FIRM_OBLIGATION = /\b(?:must|never|always|do not|don't|required?|ensure|make sure|should)\b/i;
 
 /** The first whole sentence of a section's prose that can stand as its rule, or null. */
@@ -279,7 +284,7 @@ function ruleSentence(r: ListedDecision, heading: string): string | null {
   const needsObligation = projectPage && !RULES_HEADING.test(heading);
   const sentences = proseBlocks(r.title, stripLeadingHtmlComments(r.summary ?? ''), projectPage)
     // Emphasis marks go first: a sentence that opens in bold would not look like the start of one.
-    .flatMap((block) => block.replace(/\*\*|__/g, '').split(SENTENCE_SPLIT))
+    .flatMap((block) => stripBold(block.replace(ITALIC_PARAGRAPH, '$2')).split(SENTENCE_SPLIT))
     .map((s) => s.trim())
     .filter((s) => /[\p{L}\p{N}]/u.test(s) && s !== r.title && !s.endsWith(':') && s.length <= HEADING_ROW_CAP);
   if (!needsObligation) return sentences[0] ?? null;

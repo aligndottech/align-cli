@@ -12,6 +12,7 @@
  * 6. pair: a README or CONTRIBUTING section whose wrapped prose states a rule is printed as that whole sentence
  * 7. pair: one whose prose states no rule is not printed, and a sentence too long to print whole is not printed
  * 8. a section that states a "same PR" co-change rule stays one row, so the rule is not attached twice
+ * 9. a paragraph wholly in italics is printed without its closing mark, and an identifier keeps its underscores
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -150,6 +151,24 @@ describe('CONTRIBUTING rules in the decisions file', () => {
       row('welcome', 'Welcome', 'This is an experiment and feedback is welcome!'),
       row('long', 'Long', long),
     ])).toEqual([]);
+  });
+
+  it('drops the marks of a paragraph wholly in italics, and keeps the ones in an identifier', () => {
+    expect(printed([
+      row('shells', 'Shells', '_Note: on Windows the shell differs. You should run the build from an elevated shell._'),
+      row('names', 'Names', 'Private helpers must be named with a leading underscore, like `_load_`.'),
+      row('packages', 'Packages', 'You must export public names from `__init__.py` only.'),
+    ])).toEqual([
+      'Shells: You should run the build from an elevated shell.',
+      'Names: Private helpers must be named with a leading underscore, like `_load_`.',
+      'Packages: You must export public names from `__init__.py` only.',
+    ]);
+  });
+
+  it('keeps a dunder file name in a one-line rule row, and still drops bold marks', () => {
+    expect(printed([
+      row('python~exports', 'Always export', '**Always** export public names from `__init__.py` only.\n\nFrom the "Python" section.', 'https://github.com/o/r/blob/main/CLAUDE.md'),
+    ])).toEqual(['Always export public names from `__init__.py` only.']);
   });
 
   it('keeps a section with a same-PR co-change rule as one row', async () => {
