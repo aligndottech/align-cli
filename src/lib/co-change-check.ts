@@ -14,7 +14,7 @@ function argsFor(source: ChangeSource): string[] {
   // --no-renames: a rename is a delete plus an add, so the OLD path counts as touched too. With rename
   // detection on, `--name-only` prints only the new name and a moved changelog would hide the move.
   // -z: no path quoting, so a name with a space or a non-ASCII character comes back verbatim.
-  const base = ['diff', '--name-only', '--no-renames', '-z'];
+  const base = ['-c', 'diff.relative=false', 'diff', '--name-only', '--no-renames', '-z'];
   if (source.kind === 'base') return [...base, `${source.ref}...HEAD`];
   if (source.kind === 'staged') return [...base, '--staged'];
   return [...base, 'HEAD'];
@@ -79,7 +79,7 @@ export function mergeCoChange(llm: AlignmentResult | null, llmError: unknown, vi
  * Throws when rules exist and the file list cannot be read: a rule that could not be evaluated must
  * not read as one that was satisfied.
  */
-export async function coChangeViolations(env: { mode: string; localDbPath?: string }, source: ChangeSource): Promise<CoChangeViolation[]> {
+export async function coChangeViolations(env: { mode: string; localDbPath?: string }, source: ChangeSource, notJudged: string[] = []): Promise<CoChangeViolation[]> {
   if (env.mode !== 'local-embedded') return [];
   const [{ listCoChangeRules }, { evaluateCoChange }, { getLocalDbPath }, { currentRepoIdentity }] = await Promise.all([
     import('./co-change-store.js'), import('./co-change.js'), import('./local-mode.js'), import('./repo-identity.js'),
@@ -88,7 +88,8 @@ export async function coChangeViolations(env: { mode: string; localDbPath?: stri
   // graph must not make a rule from repo A fire in repo B.
   const rules = listCoChangeRules(env.localDbPath ?? getLocalDbPath(), { repo: await currentRepoIdentity() });
   if (rules.length === 0) return [];
-  return evaluateCoChange(rules, await changedFiles(source));
+  // Setup's own edits neither trigger a rule nor satisfy one.
+  return evaluateCoChange(rules, (await changedFiles(source)).filter((file) => !notJudged.includes(file)));
 }
 
 /** Run the judge, then fold in the violations. With none, the judge's answer or failure passes through untouched. */

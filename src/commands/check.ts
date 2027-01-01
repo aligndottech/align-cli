@@ -57,6 +57,8 @@ import { importedHead, staleGraphLine } from '../lib/import-head.js';
 import { runLocalRefresh, startLocalRefresh } from '../lib/local-refresh.js';
 import { conflictBullet, deferredEligible, deferredEnabled, earlierVerdictNote } from '../lib/hook-deferred.js';
 import { hostedProviderConfigured, localModelReachable, onlyModelsOnThisMachine } from '../lib/local-llm.js';
+import { dropAlignOwnEdits } from '../lib/align-own-edits.js';
+import { writeStdoutFully } from '../lib/write-stdout.js';
 
 // The hook budget on EVERY host is <=10s (Claude Code HOOK_TIMEOUT_SECONDS, and the 10s
 // execFile timeout in the pi and OpenCode shims). Adjudication measured ~11s whenever
@@ -332,6 +334,12 @@ export function registerCheckCommand(program: Command): void {
         console.log(chalk.dim(`No staged or uncommitted changes - reviewing this branch against ${autoBase}.`));
       }
 
+      // Setup's edits to the agent files are Align's, not the person's change (align-own-edits.ts).
+      // Not in --ci, where the change may be someone else's: nothing is skipped there.
+      const own = opts.ci ? { diff, dropped: [] } : await dropAlignOwnEdits(diff, changeSource);
+      diff = own.diff;
+      if (own.dropped.length > 0 && !opts.hook) console.log(chalk.dim(`Not checked, Align's own setup edits: ${own.dropped.join(', ')}`));
+
       if (!diff.trim()) {
         if (!opts.hook && !opts.ci) console.log(chalk.dim('No changes to check.'));
         process.exit(0);
@@ -350,7 +358,7 @@ export function registerCheckCommand(program: Command): void {
         const envConfig = config.getEnvironment(envName);
         if (envConfig.mode === 'local-embedded') {
           try {
-            violations = await (await import('../lib/co-change-check.js')).coChangeViolations(envConfig, changeSource);
+            violations = await (await import('../lib/co-change-check.js')).coChangeViolations(envConfig, changeSource, own.dropped);
           } catch (err) {
             const message = `Could not evaluate co-change rules: ${(err as Error).message}`;
             if (opts.ci) {
@@ -380,7 +388,7 @@ export function registerCheckCommand(program: Command): void {
           const result = await judge();
           // LM: stdout is the machine contract (notes ride in the JSON); a person reading the CI log sees them on stderr.
           for (const note of result.notes ?? []) process.stderr.write(`${note}\n`);
-          process.stdout.write(`${JSON.stringify(result)}\n`);
+          await writeStdoutFully(`${JSON.stringify(result)}\n`);
           const ask = askOf(result);
           const notChecked = notCheckedLine(result);
           if (ask) process.stderr.write(`Ask: ${ask.text}\n`);
