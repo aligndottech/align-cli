@@ -9,8 +9,7 @@ import {
 /**
  * The local server's instructions and the hosted server's (align-stack
  * connectors/mcp-align/src/mcpServer.ts) were two texts for one contract, and they had
- * drifted - the local one never told an agent to search the graph BEFORE reading the code,
- * and never said a matched decision whose own status is conflicted is a stop. One shared
+ * drifted - the local one never told an agent to search the graph BEFORE reading the code. One shared
  * text now, rendered per server through a tool-name table; mcp-instructions-parity.test.ts
  * pins that the shared file is byte-identical across the two repositories.
  */
@@ -50,10 +49,26 @@ describe('renderMcpInstructions', () => {
 });
 
 describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local server', () => {
-  it('says only an ownerVerdict clears a conflict, once, for that exact action', () => {
-    const conflictLine = ALIGN_MCP_INSTRUCTIONS.split('\n').find((l) => l.includes('STOP and confirm'));
-    expect(conflictLine).toContain('Only an ownerVerdict in the result clears it, once, for that exact action.');
-    expect(conflictLine).toContain('review_url');
+  // The four answers, each on its own line so another line's words cannot satisfy it.
+  it.each([
+    ['- Stop', ['"conflicting"', 'Do not do it']],
+    ['- Ask', ['"question"', 'possible_clash', 'never blocks', 'cannot be undone', 'ask the user in this session']],
+    ['- Not checked', ['"unknown"', '"no-context"', '"retrieved"', 'NOT a pass']],
+    ['- Clear', ['"aligned"', 'no possible_clash']],
+  ])('tells the agent what the %s answer means', (start, words) => {
+    const line = ALIGN_MCP_INSTRUCTIONS.split('\n').find((l) => l.startsWith(start));
+    expect(line).toBeDefined();
+    for (const word of words) expect(line).toContain(word);
+  });
+
+  it('no longer tells the agent that a conflicted match opposes the change', () => {
+    expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).not.toContain('conflicted');
+  });
+
+  it('says only an ownerVerdict clears a Stop, once, for that exact action', () => {
+    const stopLine = ALIGN_MCP_INSTRUCTIONS.split('\n').find((l) => l.startsWith('- Stop'));
+    expect(stopLine).toContain('Only an ownerVerdict in the result clears it, once, for that exact action.');
+    expect(stopLine).toContain('review_url');
   });
 
   it('dropped the two phrases that paid for the ownerVerdict sentence', () => {
@@ -64,7 +79,6 @@ describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local serve
 
   it('carries the directives the local text used to lack', () => {
     expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).toMatch(/search the graph before reading the code/);
-    expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).toMatch(/own status|itself conflicted/);
     expect(ALIGN_MCP_INSTRUCTIONS.toLowerCase()).toMatch(/never the chore|not the chore/);
   });
 
