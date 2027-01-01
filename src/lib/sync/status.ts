@@ -39,6 +39,8 @@ export interface SourceStatus {
   /** A read a ceiling cut in date order: how far back it got. Older history is still to come. */
   reached_back_to?: string;
   running?: 'sync' | 'backfill';
+  /** Skipped in this repo by choice: never behind, and nothing to run. */
+  skipped?: true;
   /** Scopes this source was read under before, kept in the graph and not read now. Absent when there are none. */
   older_scopes?: number;
   /** The command or note the person needs, when there is one. */
@@ -59,6 +61,10 @@ export interface StatusDeps {
   pendingScope?(id: string): string | undefined;
   /** Why a source reads nothing until the person acts, or undefined (Confluence with no spaces chosen). */
   blockedScope?(id: string): string | undefined;
+  /** The person chose to skip this source in this repo, so `align sync` reads nothing of it here. */
+  skipped?(id: string): boolean;
+  /** How long one read waits on a locked graph. Absent: the sync's own 30 s. */
+  busyMs?: number;
 }
 
 export const TEAMS_NOTE = 'Teams: refresh manually with `align connect teams` (its token lasts about an hour). Only yours until then.';
@@ -107,7 +113,12 @@ function skipCounts(rows: readonly SyncRow[]): Record<string, number> {
 }
 
 export function collectStatus(d: StatusDeps): { sources: SourceStatus[]; rows_awaiting_relink: number } {
-  const all = readRows(d.dbPath);
+  return { sources: collectSources(d), rows_awaiting_relink: unfinishedCount(d.dbPath, EMBEDDING_MODEL_ID) };
+}
+
+/** The per-source half of `collectStatus`, without the count over every stored item. */
+export function collectSources(d: StatusDeps): SourceStatus[] {
+  const all = readRows(d.dbPath, undefined, d.busyMs);
   const sources: SourceStatus[] = BACKFILL_SOURCES.map((id): SourceStatus => {
     const connected = d.isConnected(id);
     const everyScope = all.filter((r) => r.source_id === id);
@@ -145,7 +156,8 @@ export function collectStatus(d: StatusDeps): { sources: SourceStatus[]; rows_aw
       ...(pending !== undefined ? { reached_back_to: pending } : {}),
       ...(connected && d.syncRunning(id) ? { running: 'sync' as const } : bf && d.backfillAlive(bf) ? { running: 'backfill' as const } : {}),
     };
-    if (id === 'github' && connected) s.discussion_pending = pendingDetailCount(d.dbPath, 'github');
+    if (id === 'github' && connected) s.discussion_pending = pendingDetailCount(d.dbPath, 'github', d.busyMs);
+    if (d.skipped?.(id)) return { ...s, skipped: true };
     if (!connected) s.next_step = `Not connected. Ask the person to run: align connect ${id}`;
     else if (s.status === 'needs_reauth') s.next_step = `The provider refused the saved token. Ask the person to run: align connect ${id}`;
     else if (s.status === 'blocked') s.next_step = d.blockedScope!(id)!;
@@ -158,7 +170,7 @@ export function collectStatus(d: StatusDeps): { sources: SourceStatus[]; rows_aw
     if (waiting !== undefined) s.next_step = `Team scope for ${id} is waiting for you to confirm (${waiting}): run \`align sync ${id}\` (it will show what it reads)`;
     return s;
   });
-  return { sources, rows_awaiting_relink: unfinishedCount(d.dbPath, EMBEDDING_MODEL_ID) };
+  return sources;
 }
 
 /** What stopped and what to run, for a source that `align sync` can move on. A hole the sync no longer waits for is not one. */
@@ -190,7 +202,7 @@ function behind(s: SourceStatus): string | undefined {
  */
 export function sessionSyncNote(r: { sources: SourceStatus[] }): string | null {
   const notes = r.sources
-    .filter((s) => s.connected && s.id !== 'teams' && !s.running)
+    .filter((s) => s.connected && s.id !== 'teams' && !s.running && !s.skipped)
     .flatMap((s) => { const why = behind(s); return why === undefined ? [] : [`${s.label}: ${why}.`]; });
   if (notes.length === 0) return null;
   return `Align sync is behind. ${notes.join(' ')} If the user asks what Align knows or whether it is up to date, say this in one line. `
@@ -205,6 +217,7 @@ export function renderStatus(r: { sources: SourceStatus[]; rows_awaiting_relink:
   for (const s of connected) {
     const bits: string[] = [];
     bits.push(s.status === 'never' ? 'not synced yet' : s.status);
+    if (s.skipped) bits.push('skipped in this repo');
     if (s.running) bits.push(s.running === 'sync' ? 'syncing now' : 'a backfill is running');
     const when = (iso: string): string => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
     if (s.last_success_at) bits.push(`last complete sync ${when(s.last_success_at)}`);

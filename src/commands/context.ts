@@ -118,10 +118,10 @@ export function outFileProblem(repoRoot: string, rel: string): string | null {
 }
 
 /** Loaded only here, so the other `context` commands do not pull the sync's sources in. Fails open, as a hook must. */
-async function syncNote(): Promise<string | null> {
+async function syncNote(repoDir: string): Promise<string | null> {
   try {
     const { localSessionSyncNote } = await import('../lib/sync/session-note.js');
-    return localSessionSyncNote();
+    return localSessionSyncNote(undefined, repoDir);
   } catch {
     return null;
   }
@@ -321,7 +321,7 @@ export function registerContextCommand(program: Command): void {
       // contradict the "raw file content" claim in the test and docs above.
       const decisions = raw === null ? '' : raw.trimEnd();
       // A user-level hook (every host but claude) runs in any repo, so it speaks about the sync only beside decisions.
-      const note = decisions || format === 'claude' ? await syncNote() : null;
+      const note = decisions || format === 'claude' ? await syncNote(root) : null;
       // The note goes first: a host may cut a long context at the end.
       const content = [note, decisions].filter(Boolean).join('\n\n');
       if (!content) return;

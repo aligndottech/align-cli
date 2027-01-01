@@ -308,6 +308,39 @@ describe('sessionSyncNote', () => {
   });
 });
 
+describe('a source the person skips in this repo', () => {
+  // `align sync <source>` answers "skipped in this repo", so telling anyone to run it would repeat for ever.
+  const skipped = (id: string): boolean => id === 'github' || id === 'jira';
+
+  it.each([
+    ['failed', () => run('error')],
+    ['read only part', () => run('partial')],
+    ['never ran', () => undefined],
+    ['has discussions waiting', () => { run('ok'); pendingGithub(); }],
+  ])('a skipped source that %s has no next step and no behind note', (_state, seed) => {
+    seed();
+    const r = collectStatus(deps(['github'], { skipped }));
+    expect(r.sources.find((s) => s.id === 'github')!.next_step).toBeUndefined();
+    expect(sessionSyncNote(r)).toBeNull();
+  });
+
+  it('a refused token on a skipped source asks for nothing either', () => {
+    markNeedsReauth(dbPath, { source: 'jira', scopeKey: 'yours', scope: 'yours' }, null, '2026-10-10T11:00:00.000Z');
+    const r = collectStatus(deps(['jira'], { skipped }));
+    expect(r.sources.find((s) => s.id === 'jira')!.next_step).toBeUndefined();
+    expect(sessionSyncNote(r)).toBeNull();
+  });
+
+  it('status says it is skipped, and a source that is not skipped is still behind', () => {
+    run('error');
+    run('error', { source: 'slack', scopeKey: 'yours', scope: 'yours' });
+    const r = collectStatus(deps(['github', 'slack'], { skipped }));
+    expect(renderStatus(r)).toMatch(/^GitHub \([^)]*\): .*skipped in this repo/m);
+    expect(sessionSyncNote(r)).toContain('Slack: the last sync failed');
+    expect(sessionSyncNote(r)).not.toContain('GitHub');
+  });
+});
+
 describe('journey 5: a status call inside the agent', () => {
   it('over a 2,000-row graph with 1,000 rows pending and 500 unfinished, the p95 of 20 calls is under 500 ms', () => {
     const x = new DatabaseSync(dbPath);

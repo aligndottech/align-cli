@@ -45,11 +45,11 @@ export interface SyncRow {
 
 export interface ScopeKey { source: string; scopeKey: string; scope: 'yours' | 'team' }
 
-function withDb<T>(dbPath: string, fn: (db: DatabaseSync) => T): T {
+function withDb<T>(dbPath: string, fn: (db: DatabaseSync) => T, busyMs = 30000): T {
   tightenGraphFiles(dbPath); // owner-only on every open (private-files.ts)
   const db = new DatabaseSync(dbPath);
   try {
-    db.exec('PRAGMA busy_timeout = 30000');
+    db.exec(`PRAGMA busy_timeout = ${busyMs}`);
     // A newer CLI's file is not ours to read or write: the same refusal migrate() makes.
     assertSchemaSupported((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, db);
     return fn(db);
@@ -59,7 +59,7 @@ function withDb<T>(dbPath: string, fn: (db: DatabaseSync) => T): T {
 }
 
 /** A reader must never create the graph it was asked to look at: opening a missing path makes an empty file. */
-function readDb<T>(dbPath: string, fallback: T, fn: (db: DatabaseSync) => T): T {
+function readDb<T>(dbPath: string, fallback: T, fn: (db: DatabaseSync) => T, busyMs?: number): T {
   if (!fs.existsSync(dbPath)) return fallback;
   return withDb(dbPath, (db) => {
     try {
@@ -68,14 +68,14 @@ function readDb<T>(dbPath: string, fallback: T, fn: (db: DatabaseSync) => T): T 
       if (/no such (table|column)/i.test((e as Error).message)) return fallback;
       throw e;
     }
-  });
+  }, busyMs);
 }
 
 /** Rows of one source (every scope), or of all sources. A file that has no `source_sync` yet reads as empty. */
-export function readRows(dbPath: string, source?: string): SyncRow[] {
+export function readRows(dbPath: string, source?: string, busyMs?: number): SyncRow[] {
   return readDb<SyncRow[]>(dbPath, [], (db) => (source === undefined
     ? db.prepare('SELECT * FROM source_sync ORDER BY source_id, scope_key').all()
-    : db.prepare('SELECT * FROM source_sync WHERE source_id = ? ORDER BY scope_key').all(source)) as unknown as SyncRow[]);
+    : db.prepare('SELECT * FROM source_sync WHERE source_id = ? ORDER BY scope_key').all(source)) as unknown as SyncRow[], busyMs);
 }
 
 /**
@@ -224,8 +224,8 @@ export function threadRows(dbPath: string, platform: string): Array<{ source_url
 }
 
 /** Rows of this platform still waiting for their discussion (GitHub items-first). */
-export function pendingDetailCount(dbPath: string, platform: string): number {
-  return readDb(dbPath, 0, (db) => (db.prepare('SELECT COUNT(*) AS n FROM decisions WHERE platform = ? AND detail_pending = 1').get(platform) as { n: number }).n);
+export function pendingDetailCount(dbPath: string, platform: string, busyMs?: number): number {
+  return readDb(dbPath, 0, (db) => (db.prepare('SELECT COUNT(*) AS n FROM decisions WHERE platform = ? AND detail_pending = 1').get(platform) as { n: number }).n, busyMs);
 }
 
 /** Rows whose link pass has not finished and that a re-link can finish (see unfinishedRows). */
