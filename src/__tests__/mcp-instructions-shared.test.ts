@@ -62,7 +62,7 @@ describe('ALIGN_MCP_INSTRUCTIONS is the shared text rendered for the local serve
   });
 
   it('uses the old words only where it says which answer a status is', () => {
-    const rest = ALIGN_MCP_INSTRUCTIONS.split('\n').filter((l) => !l.startsWith('- By status: ')).join('\n');
+    const rest = ALIGN_MCP_INSTRUCTIONS.split('\n').filter((l) => !l.startsWith('- Follow result and do')).join('\n');
     expect(rest).not.toMatch(/conflict|unknown/i);
   });
 
@@ -137,7 +137,7 @@ describe('how the local server names the four answers', () => {
 
   // A check on most doors still answers with a status word, not one of the four. Every status it can carry maps to an answer.
   const byStatus = (text: string) =>
-    (text.split('\n').find((l) => l.startsWith('- By status: ')) ?? '').replace(/^- By status: |\.$/g, '').split('; ');
+    (text.split('\n').find((l) => l.startsWith('- Follow result and do')) ?? '').replace(/^.*?by status: |\.$/g, '').split('; ');
   const answersFor = (text: string, status: string) =>
     byStatus(text).filter((clause) => clause.includes(status)).map((clause) => clause.slice(clause.lastIndexOf(' is ') + 4));
 
@@ -153,6 +153,14 @@ describe('how the local server names the four answers', () => {
     ['aligned', ['Ask', 'Clear']],
   ])('maps the %s status', (status, answers) => {
     for (const text of served) expect(answersFor(text, status)).toEqual(answers);
+  });
+
+  // A newer server names the answer itself, and its instruction beats the Ask line: an owner's no arrives as an Ask.
+  it('puts the reply\'s own result and do ahead of its status', () => {
+    for (const text of served) {
+      expect(text).toContain('\n- Follow result and do when given. Else by status: ');
+      expect(text).toContain('- Ask: never a refusal unless do says so.');
+    }
   });
 
   it('reads a possible_clash on an aligned result as Ask, never Clear', () => {
