@@ -35,16 +35,25 @@ beforeEach(() => {
 });
 afterEach(() => { process.chdir(from); rmSync(repo, { recursive: true, force: true }); });
 
-it('judges the code change without the import line setup added', async () => {
+async function sentFor(...args: string[]): Promise<string> {
   const program = new Command();
   registerCheckCommand(program);
   const exit = vi.spyOn(process, 'exit').mockImplementation(((): never => { throw new Error('__exit__'); }));
   const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-  await program.parseAsync(['node', 'align', 'check', '--ci']).catch(() => {});
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await program.parseAsync(['node', 'align', 'check', ...args]).catch(() => {});
   exit.mockRestore();
   write.mockRestore();
+  log.mockRestore();
+  return String(checkAlignment.mock.calls[0]?.[0]);
+}
 
-  const sent = String(checkAlignment.mock.calls[0]?.[0]);
+it('judges the code change without the import line setup added', async () => {
+  const sent = await sentFor();
   expect(sent).toContain('app.ts');
   expect(sent).not.toContain('CLAUDE.md');
+});
+
+it('judges every file under --ci, where the change may be someone else\'s', async () => {
+  expect(await sentFor('--ci')).toContain('CLAUDE.md');
 });

@@ -469,13 +469,16 @@ export function formatCommitAsText(commit: GitCommit, commitUrl?: string): strin
   return parts.join('\n\n');
 }
 
+// Paths from the repo root even when the person set diff.relative, or a subdirectory's file is read as the root's.
+const ROOT_PATHS = ['-c', 'diff.relative=false'];
+
 export async function getStagedDiff(): Promise<string> {
-  const result = await execa('git', ['diff', ...PLAIN_DIFF_ARGS, '--staged']);
+  const result = await execa('git', [...ROOT_PATHS, 'diff', ...PLAIN_DIFF_ARGS, '--staged']);
   return result.stdout;
 }
 
 export async function getHeadDiff(): Promise<string> {
-  const result = await execa('git', ['diff', ...PLAIN_DIFF_ARGS, 'HEAD']);
+  const result = await execa('git', [...ROOT_PATHS, 'diff', ...PLAIN_DIFF_ARGS, 'HEAD']);
   return result.stdout;
 }
 
@@ -492,7 +495,7 @@ export async function getHeadDiff(): Promise<string> {
  * conflict this branch did not cause fail it.
  */
 export async function getBaseDiff(baseRef: string): Promise<string> {
-  const result = await execa('git', ['diff', ...PLAIN_DIFF_ARGS, `${baseRef}...HEAD`]);
+  const result = await execa('git', [...ROOT_PATHS, 'diff', ...PLAIN_DIFF_ARGS, `${baseRef}...HEAD`]);
   return result.stdout;
 }
 

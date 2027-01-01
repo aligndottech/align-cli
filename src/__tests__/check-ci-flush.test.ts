@@ -24,4 +24,12 @@ describe('writeStdoutFully', () => {
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     await expect(writeStdoutFully('x')).resolves.toBeUndefined();
   });
+
+  // A reader that stops early (`| head`) must not turn the check's exit code into the crash handler's.
+  it('resolves when the pipe closes instead of draining', async () => {
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => false);
+    const pending = writeStdoutFully('x');
+    process.stdout.emit('error', Object.assign(new Error('EPIPE'), { code: 'EPIPE' }));
+    await expect(pending).resolves.toBeUndefined();
+  });
 });

@@ -1,51 +1,68 @@
 /**
  * Leaves Align's own setup edits out of the change `align check` judges.
  *
- * Only a file whose whole change is Align's is left out: both versions are compared with the managed block, the
- * `@.align/` import line and the `.align/` ignore lines removed. One edit of the person's own keeps the file.
+ * This is a gate, so it only skips text it can account for: the block exactly as setup writes it today, the one
+ * `@.align/` import line and the `.align/` ignore lines. Anything else keeps the whole file. Never for a diff
+ * against a base branch: that may be someone else's pull request.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execa } from 'execa';
+import { managedNudgeBlocks } from './agent-rules.js';
+import { ALIGN_IMPORT_LINE } from './decisions-context.js';
 
 export type EditSource = { kind: 'staged' } | { kind: 'head' } | { kind: 'base'; ref: string };
 
 const AGENT_FILES = new Set(['CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.gitignore']);
 
-function withoutAlign(file: string, text: string): string {
-  const kept: string[] = [];
-  let inBlock = false;
-  for (const raw of text.split('\n')) {
-    const line = raw.trimEnd();
-    if (line.startsWith('<!-- align:start')) inBlock = true;
-    const own = inBlock
-      || (file === '.gitignore' ? line.startsWith('.align/') : /^@\.align\/\S+\.md$/.test(line));
-    if (line === '<!-- align:end -->') inBlock = false;
-    if (!own && line !== '') kept.push(line);
+const IGNORE_LINES = new Set(['.align/', '.align/decisions.md']);
+const ANY_BLOCK = /^<!-- align:start[\s\S]*?^<!-- align:end -->/m;
+
+/** The lines of the person's own: Align's import or ignore lines and blank lines are not counted. */
+function ownLines(file: string, text: string): string {
+  return text.split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '' && !(file === '.gitignore' ? IGNORE_LINES.has(line) : line === ALIGN_IMPORT_LINE))
+    .join('\n');
+}
+
+function isOnlyAlign(file: string, before: string, after: string): boolean {
+  let was = before.replace(/\r\n/g, '\n');
+  let is = after.replace(/\r\n/g, '\n');
+  // The old block is ignored only when the new one is setup's own text, whatever version wrote the old one.
+  const current = file === '.gitignore' ? undefined : managedNudgeBlocks().find((block) => is.includes(block));
+  if (current) {
+    is = is.replace(current, '');
+    was = was.replace(ANY_BLOCK, '');
   }
-  // A block with no end marker is not one Align wrote whole: judge the file as it is.
-  return inBlock ? text : kept.join('\n');
+  return ownLines(file, was) === ownLines(file, is);
 }
 
 export async function dropAlignOwnEdits(diff: string, source: EditSource, cwd = process.cwd()): Promise<{ diff: string; dropped: string[] }> {
-  const sections = diff.split(/^(?=diff --git )/m);
+  if (source.kind === 'base') return { diff, dropped: [] };
+  // Only `\n` ends a line: a source line holding U+2028 or a lone CR must not start a fake file section.
+  const sections = diff.split(/(?<=\n)(?=diff --git )/);
   const dropped: string[] = [];
   const kept: string[] = [];
-  let git: { top: string; before: string } | undefined;
-  const show = async (spec: string) => (await execa('git', ['show', spec], { cwd, reject: false, stripFinalNewline: false })).stdout;
+  let top: string | undefined;
+  /** The file's text, or undefined when git cannot show it. */
+  const show = async (spec: string) => {
+    const r = await execa('git', ['show', spec], { cwd, reject: false, stripFinalNewline: false });
+    return r.exitCode === 0 ? r.stdout : undefined;
+  };
   for (const section of sections) {
-    const file = /^diff --git a\/(.+) b\/\1$/m.exec(section.split('\n', 1)[0] ?? '')?.[1];
-    if (file === undefined || !AGENT_FILES.has(path.posix.basename(file))) { kept.push(section); continue; }
-    git ??= {
-      top: (await execa('git', ['rev-parse', '--show-toplevel'], { cwd })).stdout,
-      before: source.kind === 'base' ? (await execa('git', ['merge-base', source.ref, 'HEAD'], { cwd })).stdout : 'HEAD',
-    };
-    const name = path.posix.basename(file);
-    const before = await show(`${git.before}:${file}`);
-    const after = source.kind === 'staged' ? await show(`:${file}`)
-      : source.kind === 'base' ? await show(`HEAD:${file}`)
-      : await readFile(path.join(git.top, file), 'utf8').catch(() => '');
-    if (withoutAlign(name, before) === withoutAlign(name, after)) dropped.push(file);
+    const file = /^diff --git a\/(.+) b\/\1$/.exec(section.split('\n', 1)[0] ?? '')?.[1];
+    // A mode change is a change of its own, whatever the text says.
+    if (file === undefined || !AGENT_FILES.has(path.posix.basename(file)) || /^old mode /m.test(section)) {
+      kept.push(section);
+      continue;
+    }
+    top ??= (await execa('git', ['rev-parse', '--show-toplevel'], { cwd })).stdout;
+    const before = /^new file mode /m.test(section) ? '' : await show(`HEAD:${file}`);
+    const after = /^deleted file mode /m.test(section) ? ''
+      : source.kind === 'staged' ? await show(`:${file}`)
+      : await readFile(path.join(top, file), 'utf8').catch(() => undefined);
+    if (before !== undefined && after !== undefined && isOnlyAlign(path.posix.basename(file), before, after)) dropped.push(file);
     else kept.push(section);
   }
   return { diff: kept.join(''), dropped };

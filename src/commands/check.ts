@@ -335,9 +335,10 @@ export function registerCheckCommand(program: Command): void {
       }
 
       // Setup's edits to the agent files are Align's, not the person's change (align-own-edits.ts).
-      const own = await dropAlignOwnEdits(diff, changeSource);
+      // Not in --ci, where the change may be someone else's: nothing is skipped there.
+      const own = opts.ci ? { diff, dropped: [] } : await dropAlignOwnEdits(diff, changeSource);
       diff = own.diff;
-      if (own.dropped.length > 0 && !opts.hook && !opts.ci) console.log(chalk.dim(`Not checked, Align's own setup edits: ${own.dropped.join(', ')}`));
+      if (own.dropped.length > 0 && !opts.hook) console.log(chalk.dim(`Not checked, Align's own setup edits: ${own.dropped.join(', ')}`));
 
       if (!diff.trim()) {
         if (!opts.hook && !opts.ci) console.log(chalk.dim('No changes to check.'));

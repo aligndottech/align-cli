@@ -187,6 +187,11 @@ function managedNudgeBlock(opts: { claudeHooks: boolean }): string {
   ].join('\n');
 }
 
+/** Every block setup writes today (CLAUDE.md's and AGENTS.md's), for telling its edits from the person's. */
+export function managedNudgeBlocks(): string[] {
+  return [managedNudgeBlock({ claudeHooks: true }), managedNudgeBlock({ claudeHooks: false })];
+}
+
 // Append (or replace) a marker-delimited Align block in a project markdown file. Only the
 // content between the markers is managed; everything else the user wrote is preserved.
 function writeMarkerNudge(file: string, block: string, cwd: string): boolean {
