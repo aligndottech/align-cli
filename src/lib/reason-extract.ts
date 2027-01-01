@@ -44,6 +44,14 @@ export const TRAILER = /^\s*(?:co-authored-by|signed-off-by|reviewed-by|reviewed
 const ISSUE_REF = '(?:#\\d+|gh-\\d+|[\\w.-]+\\/[\\w.-]+#\\d+|https?:\\/\\/\\S+)';
 const FIXES_ONLY = new RegExp(`^\\s*(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|see|related to|part of)\\b:?\\s*${ISSUE_REF}(?:[\\s,;&]+(?:and\\s+)?${ISSUE_REF})*\\s*[.]?\\s*$`, 'i');
 
+// A key that only ever records who or what, so it can never be a title. "fix: ..." and "RFC: ..." are not on it.
+const PROVENANCE_KEY = /^\s*(?:[a-z]+(?:-[a-z]+)*-by|change-id|pr-url|claude-session|cc)\s*:\s*\S/i;
+
+/** A trailer or a bare pointer: "Signed-off-by: A <a@b>", "Change-Id: I12", "Fixes: <url>". Never a commit's title. */
+export function isProvenanceLine(line: string): boolean {
+  return PROVENANCE_KEY.test(line) || FIXES_ONLY.test(line);
+}
+
 // Sections that start a dump of someone else's changes.
 export const DUMP_HEADING = /^\s{0,3}(?:#{1,6}\s*)?(?:\*\*)?(?:what'?s changed|release notes?|changelog|full changelog|commits|sourced from|bug fixes|features)\b|^\s{0,3}#{1,6}\s*\[?v?\d+\.\d+/im;
 export const BUMP_BODY = /^\s*(?:bumps?|updates?|upgrades?)\s+(?:\[?`?[\w@/.-]+`?\]?(?:\([^)]*\))?\s+)?(?:from|to)\b|this pr contains the following updates|^\s*dependabot will resolve/im;

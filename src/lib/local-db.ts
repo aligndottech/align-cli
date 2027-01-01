@@ -13,6 +13,7 @@ import { linkByReference } from './local-ref-links.js';
 import { linkPartialSupersessions, partialSupersessorsOf } from './local-partial-supersession.js';
 import { discussionStart } from './github-text.js';
 import { connectorItemKey, KEYED_PLATFORMS } from './source-key.js';
+import { isProvenanceLine } from './reason-extract.js';
 import { alignConfigDir, ensurePrivateDir, precreatePrivateFile, tightenGraphFiles } from './private-files.js';
 
 export interface DecisionRow {
@@ -497,6 +498,20 @@ export function createLocalDb(dbPath: string) {
      * callers that want an exact match (repo resolution, tests) rather than the retrieval
      * default.
      */
+    /**
+     * ALI-2302: removes the rows an older CLI stored for a merge commit under its first trailer line
+     * ("Signed-off-by: ..."). The importer now skips those commits, so a re-import would leave them
+     * behind for good. A ratified or confirmed row is a person's word and stays.
+     */
+    removeTrailerTitledMerges(): number {
+      const rows = db.prepare(
+        `SELECT id, title, summary FROM decisions WHERE platform = 'git' AND ratified_at IS NULL AND confirmed_at IS NULL`,
+      ).all() as Array<{ id: string; title: string; summary: string }>;
+      const junk = rows.filter((r) => isProvenanceLine(r.title) && /^merge (?:pull request|branch|remote-tracking)\b/im.test(r.summary));
+      for (const { id } of junk) deleteDecisionWithDependents(db, id);
+      return junk.length;
+    },
+
     listDecisions(filter: { repo?: string; includeUnattributed?: boolean; unratified?: boolean; scopeRestrict?: ScopeRestrict; platform?: string } = {}): DecisionRow[] {
       let sql = `SELECT ${DECISION_COLUMNS} FROM decisions`;
       const where: string[] = [];
