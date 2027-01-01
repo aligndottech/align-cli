@@ -1,5 +1,5 @@
 /**
- * ALI-2092: retrieval embeds the raw new text, and `let cache = {}` scores far under the relates threshold
+ * Retrieval embeds the raw new text, and `let cache = {}` scores far under the relates threshold
  * against a rule like "Never add module-level state outside the store" (measured with the real model: 0.10 to
  * 0.24, threshold 0.30), while a sentence about the same change scores about 0.5. So an edit that ADDS
  * module-level mutable state also asks retrieval that sentence. No model call.
@@ -80,6 +80,10 @@ describe('structureIntentQuery: module-level mutable state', () => {
 
   it.each([['src/cache.test.ts'], ['src/__tests__/cache.ts'], ['src/cache.py'], ['src/Cache.svelte']])('%s -> nothing', (file) => {
     expect(write('let cache = {};\n', file)).toBeNull();
+  });
+
+  it('a Windows path into a test folder is still a test file', () => {
+    expect(structureIntentQuery({ file_path: 'C:\\repo\\src\\__tests__\\cache.ts', content: 'let cache = {};\n' }, dir)).toBeNull();
   });
 
   it('a batch of files is read file by file, over the qualified files only', () => {

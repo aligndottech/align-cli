@@ -171,7 +171,7 @@ afterEach(() => {
 });
 
 describe('the hook asks retrieval in plain words too', () => {
-  // ALI-2092: module-level state is a shape, and a rule about it is a sentence.
+  // module-level state is a shape, and a rule about it is a sentence.
   it('an edit that adds a module-level let also searches for that sentence', async () => {
     mockReadHookPayload.mockResolvedValue({ ...PRE_PAYLOAD, tool_input: { file_path: 'src/cache.ts', content: 'let cache = {};\n' } });
 

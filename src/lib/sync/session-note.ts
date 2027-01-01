@@ -1,5 +1,5 @@
 /**
- * ALI-2135: the note an agent session starts with when a connected source is behind, so a stalled sync is
+ * The note an agent session starts with when a connected source is behind, so a stalled sync is
  * not something the person has to go looking for. Reads the local graph, the lock files and the config file
  * only: no network, and never a token. It shares a ten second hook with the decisions, which matter more.
  * Null for anything else (a hosted graph, no graph, up to date, unreadable), because a hook fails open.

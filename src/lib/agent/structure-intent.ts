@@ -6,7 +6,7 @@ import { maskNonCode } from './code-mask.js';
 import { beforeAfter } from './dependency-intent.js';
 
 /**
- * A plain-words description of what an edit does to the shape of a file, for the advisory hook's retrieval (ALI-2092).
+ * A plain-words description of what an edit does to the shape of a file, for the advisory hook's retrieval.
  *
  * Retrieval embeds the raw new text, and `let cache = {}` scores far under the relates threshold against a rule like
  * "Never add module-level state outside the store": 0.10 to 0.24 with the real embedding model, threshold 0.30. The
@@ -101,7 +101,7 @@ export function structureIntentQuery(input: HookToolInput | undefined, cwd: stri
     const allowed = allowedPaths?.length ? new Set(allowedPaths.map((p) => path.resolve(cwd, p))) : null;
     for (const { file, texts } of changesOf(input, cwd)) {
       if (allowed && !allowed.has(file)) continue;
-      if (!MODULE_EXT.has(path.extname(file)) || TEST_PATH.test(file)) continue;
+      if (!MODULE_EXT.has(path.extname(file)) || TEST_PATH.test(file.replaceAll('\\', '/'))) continue;
       const read = texts();
       if (read && addsState(read)) return STATE_SENTENCE;
     }

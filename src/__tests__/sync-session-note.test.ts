@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createConfigStore } from '../lib/config.js';
-import { configScopeStore } from '../lib/scope-real.js';
+import { configScopeStore, scopeRepoKey } from '../lib/scope-real.js';
 import { createTokenVault, selectBackend, type TokenVault } from '../lib/token-store.js';
 import { fakeTool, type FakeTool } from './helpers/fake-os-secret-tools.js';
 import { createLocalDb } from '../lib/local-db.js';
@@ -14,7 +14,7 @@ import { beginRun, saveRun } from '../lib/sync/sync-state.js';
 import type { StatusDeps } from '../lib/sync/status.js';
 
 /**
- * ALI-2135 Test List (the session note's reach):
+ * Test List (the session note's reach):
  * - Given a local graph with a partial source, the note names it.
  * - Given a hosted graph, no note: the local sync is not what that agent reads.
  * - Given no graph file, no note, and none is created.
@@ -130,7 +130,7 @@ describe('the note the hook really builds', () => {
     };
     const skipping = repo('skipping');
     const other = repo('other');
-    configScopeStore(open(), () => skipping).saveScope('github', { kind: 'skip' });
+    configScopeStore(open(), () => scopeRepoKey({}, skipping)).saveScope('github', { kind: 'skip' });
 
     expect(noteFor(skipping)).toBeNull();
     expect(noteFor(other)).toContain('GitHub: the last sync read only part');

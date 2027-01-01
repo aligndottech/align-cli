@@ -217,7 +217,7 @@ describe('renderStatus', () => {
 });
 
 /**
- * ALI-2135 Test List (a stalled sync is visible, and says what to run):
+ * Test List (a stalled sync is visible, and says what to run):
  * - Given a partial, failed or never-run source, its next step names `align sync <source>`.
  * - Given only a discussion backlog, the next step counts it and names the command.
  * - Given a sync running now, or a hole the sync no longer waits for, no "run it again".

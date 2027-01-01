@@ -30,7 +30,7 @@ import path from 'node:path';
 // null by default, which is "no local graph", so every case below that predates the fallback keeps its meaning.
 const fromGraph = vi.hoisted(() => vi.fn());
 vi.mock('../lib/context-from-graph.js', () => ({ decisionsFromLocalGraph: fromGraph }));
-// ALI-2135: the sync note reads this machine's graph too, so it is mocked for the same reason. Null: nothing is behind.
+// The sync note reads this machine's graph too, so it is mocked for the same reason. Null: nothing is behind.
 const syncNote = vi.hoisted(() => vi.fn());
 vi.mock('../lib/sync/session-note.js', () => ({ localSessionSyncNote: syncNote }));
 import { registerContextCommand } from '../commands/context.js';
@@ -383,7 +383,7 @@ describe('align context inject --format <host>', () => {
 });
 
 /**
- * ALI-2135: a stalled sync was invisible in the session.
+ * A stalled sync was invisible in the session.
  * - Given decisions and a source that is behind, the note comes first, then the file as it is.
  * - Given no decisions in Claude's project hook, the note is printed alone.
  * - Given no decisions in a user-level hook (it runs in any repo), nothing is printed.
