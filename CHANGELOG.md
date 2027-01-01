@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.100.0](https://github.com/aligndottech/align-cli/compare/cli-v0.99.1...cli-v0.100.0) (2027-01-01)
+
+
+### Features
+
+* **check:** show Ask and Not checked, and ask at every door ([#830](https://github.com/aligndottech/align-cli/issues/830)) ([ae9f964](https://github.com/aligndottech/align-cli/commit/ae9f964ce679972dde11380f768a1d6cc6754255))
+* **cli:** new logo and plainer first-run screens ([#825](https://github.com/aligndottech/align-cli/issues/825)) ([e238003](https://github.com/aligndottech/align-cli/commit/e23800357cfa93e8efb450336dc565b37a1bc075))
+* **telemetry:** count the decisions file that align up --out writes ([#827](https://github.com/aligndottech/align-cli/issues/827)) ([684c251](https://github.com/aligndottech/align-cli/commit/684c2516023745d86d6ecce63ac13a7fdd5c4f65))
+
+
+### Bug Fixes
+
+* **check:** say each model warning once ([#826](https://github.com/aligndottech/align-cli/issues/826)) ([c087e64](https://github.com/aligndottech/align-cli/commit/c087e644fcbc8adf32dbecb387ec634abdf67d08))
+* **check:** say what was not checked and when sync is behind ([#822](https://github.com/aligndottech/align-cli/issues/822)) ([f515123](https://github.com/aligndottech/align-cli/commit/f515123893fa4ba1fec49562a6282b68a0780fae)), closes [#719](https://github.com/aligndottech/align-cli/issues/719)
+* **cli:** make the import report and the status gap lines read as English ([#829](https://github.com/aligndottech/align-cli/issues/829)) ([a570fa7](https://github.com/aligndottech/align-cli/commit/a570fa7a8638de4566ed6758d1b7222e77d54eb5))
+* **context:** keep rules and decision titles honest ([#821](https://github.com/aligndottech/align-cli/issues/821)) ([8335fee](https://github.com/aligndottech/align-cli/commit/8335fee20e8f22c330c8eb7f9ba5da59dcd6499e))
+* **deps:** move hono and its node server to patched versions ([#823](https://github.com/aligndottech/align-cli/issues/823)) ([d5c6ffa](https://github.com/aligndottech/align-cli/commit/d5c6ffa06d0658fcc371e31a251969dc61477835))
+* **windows:** long model paths, BOM configs and a false Claude Code connection ([#820](https://github.com/aligndottech/align-cli/issues/820)) ([d867b6a](https://github.com/aligndottech/align-cli/commit/d867b6a1b8c31a2ca3ea40e8c486c994675f6c77)), closes [#764](https://github.com/aligndottech/align-cli/issues/764)
+
 ## [0.99.1](https://github.com/aligndottech/align-cli/compare/cli-v0.99.0...cli-v0.99.1) (2026-12-31)
 
 
