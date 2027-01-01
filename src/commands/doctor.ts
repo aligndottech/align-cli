@@ -5,6 +5,7 @@ import type { Command } from 'commander';
 import { alignDistribution } from '../lib/distribution.js';
 import { createConfigStore, type EnvName, hasCredential } from '../lib/config.js';
 import { resolveEnv } from '../lib/resolve-env.js';
+import { notSetUpMessage } from '../lib/not-set-up.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { resolveTrustedAlignBin } from '../lib/trusted-align-bin.js';
 import { askViaMcp, LOCAL_ASK_TIMEOUT_MS } from '../lib/doctor-mcp.js';
@@ -53,6 +54,7 @@ export function registerDoctorCommand(program: Command): void {
 
       const deps: DoctorDeps = {
         nodeVersion: process.versions.node,
+        notSetUp: !opts.env && notSetUpMessage(env) !== null,
         envName,
         mode: env.mode,
         gatewayUrl: env.gatewayUrl,
@@ -77,7 +79,7 @@ export function registerDoctorCommand(program: Command): void {
       };
 
       const checks = await runDoctor(deps);
-      console.log(`\nalign doctor (${envName})\n\n${renderDoctor(checks)}\n`);
+      console.log(`\nalign doctor${deps.notSetUp ? '' : ` (${envName})`}\n\n${renderDoctor(checks)}\n`);
       if (!doctorPassed(checks)) process.exitCode = 1;
       // A timed-out request is abandoned, not aborted, and would hold the terminal for minutes after the verdict. Unref'd: a clean run exits on its own first.
       setTimeout(() => process.exit(), 500).unref();

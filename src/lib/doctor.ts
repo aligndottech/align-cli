@@ -16,7 +16,7 @@ import type { EnvironmentConfig } from './config.js';
 export const MIN_NODE = '22.19.0';
 
 export type CheckStatus = 'pass' | 'fail' | 'skip';
-export type CheckId = 'node' | 'path' | 'gateway' | 'whoami' | 'embeddings' | 'tokens' | 'ask';
+export type CheckId = 'node' | 'path' | 'setup' | 'gateway' | 'whoami' | 'embeddings' | 'tokens' | 'ask';
 
 export interface DoctorCheck {
   id: CheckId;
@@ -29,6 +29,8 @@ export interface DoctorCheck {
 
 export interface DoctorDeps {
   nodeVersion: string;
+  /** No graph and no account on this machine, and no --env asked for one: there is nothing further to probe. */
+  notSetUp?: boolean;
   envName: string;
   mode: EnvironmentConfig['mode'];
   gatewayUrl: string;
@@ -134,6 +136,17 @@ export async function runDoctor(d: DoctorDeps): Promise<DoctorCheck[]> {
           next: 'Run: npm install -g @aligndottech/cli  then open a new terminal (PATH is read when a terminal opens) and run: align doctor',
         },
   );
+
+  if (d.notSetUp) {
+    checks.push({
+      id: 'setup',
+      label: 'Set up',
+      status: 'fail',
+      detail: 'Align is not set up on this machine',
+      next: 'Run: align  (a graph on this machine, no account), or for a team graph: align login',
+    });
+    return checks;
+  }
 
   const local = d.mode === 'local-embedded';
 

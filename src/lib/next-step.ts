@@ -1,4 +1,5 @@
 import { claudeWindowsStep } from './claude-windows.js';
+import { countOf } from './human-text.js';
 import type { EnvName } from './config.js';
 import { isCutTitle, isHousekeepingTitle } from './commit-shape.js';
 import { envFlag } from './destination-name.js';
@@ -276,12 +277,12 @@ export function cardLabel(label: string): string {
 function valueLine(v: CardValue): string {
   if (v.mode === 'cloud') {
     const reuse = v.reuseRate === null ? 'n/a' : `${Math.round(v.reuseRate * 100)}%`;
-    return `${cardLabel('This week')}${v.conflictsCaught} conflicts caught, reuse rate ${reuse}`;
+    return `${cardLabel('This week')}${countOf(v.conflictsCaught, 'conflict')} caught, reuse rate ${reuse}`;
   }
   // No conflict count locally. Local conflict links are unconfirmed labels from the person's own
   // model, and a count is a review queue: the agent raises one only when the work touches it, in
   // that answer. Conflicts a person adjudicates across a team are the team product.
-  return `${cardLabel('So far')}${v.decisions} decisions in your graph`;
+  return `${cardLabel('So far')}${countOf(v.decisions, 'decision')} in your graph`;
 }
 
 /**

@@ -276,3 +276,19 @@ describe('where connector tokens are stored', () => {
     expect((await runDoctor(deps())).some((c) => c.id === 'tokens')).toBe(false);
   });
 });
+
+describe('a machine Align was never set up on', () => {
+  it('says so and names the next step, instead of asking for a cloud login', async () => {
+    const whoami = vi.fn();
+    const probeGateway = vi.fn();
+    const checks = await runDoctor(deps({ notSetUp: true, hasToken: false, whoami, probeGateway }));
+
+    expect(checks.map((c) => c.id)).toEqual(['node', 'path', 'setup']);
+    const c = byId(checks, 'setup');
+    expect(c.status).toBe('fail');
+    expect(c.detail).toBe('Align is not set up on this machine');
+    expect(c.next).toMatch(/Run: align .*align login/);
+    expect(whoami).not.toHaveBeenCalled();
+    expect(probeGateway).not.toHaveBeenCalled();
+  });
+});

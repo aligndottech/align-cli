@@ -1,3 +1,4 @@
+import type * as ConfigModule from '../lib/config.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { registerStatusCommand } from '../commands/status.js';
@@ -29,7 +30,8 @@ const { getEnvironmentMock, localDb, createLocalDbMock, getConnectorFieldsMock }
   };
 });
 
-vi.mock('../lib/config.js', () => ({
+vi.mock('../lib/config.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof ConfigModule>()),
   createConfigStore: vi.fn(() => ({ getEnvironment: getEnvironmentMock, getConnectorFields: getConnectorFieldsMock, isConnected: (e: string, id: string) => getConnectorFieldsMock(e, id) !== null, listTeamDestinationNames: () => [], getShareDestination: () => null, getDetector: () => undefined })),
 }));
 vi.mock('../lib/resolve-env.js', () => ({ resolveEnv: vi.fn((e: string) => e ?? 'prod') }));
@@ -69,6 +71,36 @@ describe('align status (cloud value readout)', () => {
     await program.parseAsync(['node', 'align', 'status']);
 
     expect(vi.mocked(resolveEnv)).toHaveBeenCalledWith(undefined, { preferLocalEmbedded: true });
+  });
+});
+
+describe('align status before any setup', () => {
+  it('says Align is not set up, and prints no zero readout', async () => {
+    getEnvironmentMock.mockReturnValue({ gatewayUrl: 'https://api.align.tech', mode: 'auth' });
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...a) => { errors.push(a.join(' ')); });
+    const program = new Command();
+    registerStatusCommand(program);
+    await program.parseAsync(['node', 'align', 'status']);
+
+    expect(errors.join('\n')).toContain('Align is not set up on this machine. Run `align`');
+    expect(plain()).toBe('');
+    expect(client.getStats).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+  });
+});
+
+describe('align status and the detector line', () => {
+  it('says nothing about the detector when it is the default', async () => {
+    vi.stubEnv('ALIGN_DETECTOR', undefined);
+    const program = new Command();
+    registerStatusCommand(program);
+    await program.parseAsync(['node', 'align', 'status']);
+
+    expect(plain()).toMatch(/142 decisions/);
+    expect(plain()).not.toContain('Detector');
+    vi.unstubAllEnvs();
   });
 });
 

@@ -1,5 +1,7 @@
 import type { Command } from 'commander';
+import chalk from 'chalk';
 import ora from 'ora';
+import { notSetUpMessage } from '../lib/not-set-up.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import { createConfigStore, type EnvName } from '../lib/config.js';
 import { destinationLines } from '../lib/destination-summary.js';
@@ -19,6 +21,13 @@ export function registerStatusCommand(program: Command): void {
       const config = createConfigStore();
       const envName = resolveEnv(opts.env, { preferLocalEmbedded: true });
       const env = config.getEnvironment(envName);
+      // Nothing set up: say so. A readout of zeros would read as "Align found nothing".
+      const notSetUp = notSetUpMessage(env);
+      if (notSetUp) {
+        console.error(chalk.red(notSetUp));
+        process.exitCode = 1;
+        return;
+      }
 
       // The local read is a SQLite file and needs no spinner; the cloud read is five requests.
       // Which graph is read, and how, lives in readValueRollup - shared with bare `align`'s
@@ -28,11 +37,14 @@ export function registerStatusCommand(program: Command): void {
         const { mode, rollup } = await readValueRollup(config, envName);
         spinner?.stop();
         console.log(`\n${renderValueReadout(rollup, { mode })}\n`);
-        // Which relationship detector runs, and how to change it: the one place a user learns the
-        // setting exists (align config detector), so it is printed rather than left in the docs.
+        // Which relationship detector runs, only when someone changed it: on the default it is
+        // internal wording in the middle of the value readout.
         const detector = resolveDetectorVersion(process.env, config.getDetector());
-        const other = detector === 'v0' ? 'v1' : 'v0';
-        console.log(`Detector: ${detector} (${detectorSource(process.env, config.getDetector())}). Change it: align config detector ${other}\n`);
+        const source = detectorSource(process.env, config.getDetector());
+        if (source !== 'default') {
+          const other = detector === 'v0' ? 'v1' : 'v0';
+          console.log(`Detector: ${detector} (${source}). Change it: align config detector ${other}\n`);
+        }
         const destinations = destinationLines(config);
         if (destinations.length > 0) console.log(`Team destinations:\n${destinations.join('\n')}\n`);
       } catch (err) {

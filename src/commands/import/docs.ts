@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/human-text.js';
 import type { Command } from 'commander';
 import { subcommandOpts } from '../../lib/command-opts.js';
 import * as p from '@clack/prompts';
@@ -54,7 +55,7 @@ export function registerImportDocsCommand(importCmd: Command): void {
         return;
       }
       const { items } = fetched;
-      spinner.stop(`Found ${items.length} item(s) worth importing`);
+      spinner.stop(`Found ${countOf(items.length, 'item')} worth importing`);
       // Before the import, so a run that finds nothing (or is declined) still fails strict on a partial read.
       if (docsStrictExitCode(fetched.truncated, opts.strict === true) !== 0) {
         for (const line of fetched.truncated) p.log.error(`--strict: ${line}`);

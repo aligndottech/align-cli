@@ -85,7 +85,7 @@ describe('align import git - scanned/kept/dropped reporting', () => {
     });
     await run(['connect', 'git']);
     const message = stopMock.mock.calls.at(-1)?.[0] as string;
-    expect(message).toBe('Found 1 commits worth importing');
+    expect(message).toBe('Found 1 commit worth importing');
   });
 
   it('the capture report names both drop reasons separately, never as one number', async () => {

@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/human-text.js';
 import type { Command } from 'commander';
 import { subcommandOpts } from '../../lib/command-opts.js';
 import * as p from '@clack/prompts';
@@ -78,8 +79,8 @@ export function registerImportGitCommand(importCmd: Command): void {
       // includes the PRE-EXISTING subject-shape rejections (chore/wip/merge/too-short), which
       // never reached this gate at all and are not "no stated reason" (Copilot review, PR #223).
       spinner.stop(rejectedByRationale > 0
-        ? `Scanned ${scanned} commits, kept ${commits.length} as likely decisions (${rejectedByRationale} skipped for stating no reason)`
-        : `Found ${commits.length} commits worth importing`);
+        ? `Scanned ${countOf(scanned, 'commit')}, kept ${commits.length} as likely decisions (${rejectedByRationale} skipped for stating no reason)`
+        : `Found ${countOf(commits.length, 'commit')} worth importing`);
 
       if (remoteUrl) {
         const remote = remoteUrl.includes('github.com') ? 'GitHub'

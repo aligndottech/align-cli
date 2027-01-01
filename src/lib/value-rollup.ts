@@ -5,6 +5,7 @@
  * missing /decisions/reuse-rate must not blank the whole readout.
  */
 
+import { countOf } from './human-text.js';
 import { statusGapLine, type UnresolvedGap, unresolvedGaps } from './connect-prompt.js';
 import { inviteNudgeLine } from './invite-prompt.js';
 
@@ -97,7 +98,7 @@ export function renderValueReadout(r: ValueRollup, opts: { mode: 'cloud' | 'loca
   // Offline, nothing can write a conflict link, so "N conflicts caught" was either
   // fabricated from cosine similarity or a permanent zero that reads as a broken counter.
   // Report what the local graph genuinely knows instead.
-  const lines = [`  ${r.decisions} decisions in your graph`];
+  const lines = [`  ${countOf(r.decisions, 'decision')} in your graph`];
   if (opts.mode === 'local') {
     // Offline, nothing writes a similarity, duplicate or supersession link on a
     // first run, so all three are structurally zero and a row of them reads as a broken
@@ -105,15 +106,15 @@ export function renderValueReadout(r: ValueRollup, opts: { mode: 'cloud' | 'loca
     // localValueRollup still counts the real relations (the positive control), so a
     // genuine one appears the moment it exists. Deleting the line would make that
     // impossible and would look identical from here.
-    if (r.similarDecisions > 0) lines.push(`  ${r.similarDecisions} similar decisions found`);
-    if (r.duplicates > 0) lines.push(`  ${r.duplicates} duplicates found`);
-    if (r.supersessions > 0) lines.push(`  ${r.supersessions} decisions superseded`);
+    if (r.similarDecisions > 0) lines.push(`  ${countOf(r.similarDecisions, 'similar decision')} found`);
+    if (r.duplicates > 0) lines.push(`  ${countOf(r.duplicates, 'duplicate')} found`);
+    if (r.supersessions > 0) lines.push(`  ${countOf(r.supersessions, 'decision')} superseded`);
   } else {
     // Cloud can write every one of these, so a zero there is a measurement rather than a
     // gap, and the no-vanity-collapse rule keeps the labels visible.
-    lines.push(`  ${r.conflictsCaught} conflicts caught`);
-    lines.push(`  ${r.duplicates} duplicates found`);
-    lines.push(`  ${r.supersessions} decisions superseded`);
+    lines.push(`  ${countOf(r.conflictsCaught, 'conflict')} caught`);
+    lines.push(`  ${countOf(r.duplicates, 'duplicate')} found`);
+    lines.push(`  ${countOf(r.supersessions, 'decision')} superseded`);
   }
   lines.push(`  reuse rate: ${reuse}`);
   if (r.healthGrade) {
