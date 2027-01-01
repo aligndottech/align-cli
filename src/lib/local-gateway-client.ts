@@ -692,8 +692,6 @@ export function createLocalGatewayClient(
       // A connector import (classify: false) can be re-run, so it trades the per-commit sync for
       // speed (see withRelaxedSync). A capture a person made by hand keeps the default.
       const run = <T>(fn: () => Promise<T>) => (opts.classify === false ? db.withRelaxedSync(fn) : fn());
-      // A git import is the moment to drop what an older one stored wrongly: its commits are no longer sent.
-      if (opts.keyed && items.some((i) => i.platform === 'git')) db.removeTrailerTitledMerges();
       const snapshots = await run(async () => {
         const out = [];
         let refreshLexical = false;

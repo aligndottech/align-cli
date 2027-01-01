@@ -271,6 +271,9 @@ export async function getCommitHistory(opts: Parameters<typeof getCommitHistoryD
   return (await getCommitHistoryDetailed(opts)).commits;
 }
 
+// A line git itself writes into a merge message ("# Conflicts:", "#<tab>path").
+const GIT_COMMENT = /^#(?:\s|$)/;
+
 /**
  * A merge commit's boilerplate subject hides the decision its body carries: on GitHub's
  * default merge flow the PR title and description live in the BODY ("Merge pull request
@@ -278,16 +281,20 @@ export async function getCommitHistory(opts: Parameters<typeof getCommitHistoryD
  * line to the subject when it would pass the decision filter on its own, and keep the
  * original merge subject in the body so the #N PR ref survives into the ingested text.
  * A merge whose body has nothing decision-shaped keeps its boilerplate subject and is
- * excluded by isDecisionCommit exactly as before. A first line that is a trailer (a
- * sign-off with no description above it) is not a title, so that merge stays excluded too.
+ * excluded by isDecisionCommit exactly as before. A trailer or a "Fixes <url>" line is
+ * never a title: it is read past, and the next real line is judged in its place.
  */
+
 function resolveCommitShape(subject: string, body: string): { subject: string; body: string } {
   if (!/^merge\b/i.test(subject.trim())) return { subject, body };
   const lines = body.split('\n');
-  const firstIdx = lines.findIndex(l => l.trim());
-  const first = firstIdx === -1 ? '' : lines[firstIdx].trim();
-  if (!isDecisionCommit(first) || isProvenanceLine(first)) return { subject, body };
-  const rest = lines.slice(firstIdx + 1).join('\n').trim();
+  let at = lines.findIndex(l => l.trim());
+  if (at !== -1 && isProvenanceLine(lines[at].trim())) {
+    at = lines.findIndex((l, i) => i > at && l.trim() !== '' && !isProvenanceLine(l.trim()) && !GIT_COMMENT.test(l.trim()));
+  }
+  const first = at === -1 ? '' : lines[at].trim();
+  if (!isDecisionCommit(first)) return { subject, body };
+  const rest = lines.filter((_, i) => i !== at).join('\n').trim();
   return { subject: first, body: [subject, rest].filter(Boolean).join('\n') };
 }
 

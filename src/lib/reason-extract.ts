@@ -43,14 +43,30 @@ export function hasImporterMetadata(text: string): boolean {
 
 export const TRAILER = /^\s*(?:co-authored-by|signed-off-by|reviewed-by|reviewed-on|acked-by|tested-by|reported-by|suggested-by|helped-by|change-id|pr-url|cc|bug|jira|issue)\s*:/i;
 const ISSUE_REF = '(?:#\\d+|gh-\\d+|[\\w.-]+\\/[\\w.-]+#\\d+|https?:\\/\\/\\S+)';
-const FIXES_ONLY = new RegExp(`^\\s*(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|see|related to|part of)\\b:?\\s*${ISSUE_REF}(?:[\\s,;&]+(?:and\\s+)?${ISSUE_REF})*\\s*[.]?\\s*$`, 'i');
+// A "Fixes #12" or "see <url>" line: a verb, then references and nothing else.
+const POINTER = /^\s*(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|see|related to|part of)\b:?([\s\S]*)$/i;
+const ONE_REF = new RegExp(`^${ISSUE_REF}$`, 'i');
 
-// A key that only ever records who or what, so it can never be a title. "fix: ..." and "RFC: ..." are not on it.
-const PROVENANCE_KEY = /^\s*(?:[a-z]+(?:-[a-z]+)*-by|change-id|pr-url|claude-session|cc)\s*:\s*\S/i;
+/** Every word of `text` is a reference. Read word by word: one regex over the whole list backtracked exponentially. */
+function onlyReferences(text: string, ref: RegExp): boolean {
+  const refs = text.trim().replace(/\.$/, '').split(/\s+/)
+    // A link keeps the commas and ampersands inside it ("?a=1&b=2"); anything else is a list.
+    .flatMap((w) => (/^https?:/i.test(w) ? [w.replace(/[,;&]$/, '')] : w.split(/[,;&]+/)))
+    .filter((w) => w !== '' && !/^and$/i.test(w));
+  return refs.length > 0 && refs.every((w) => ref.test(w));
+}
+
+function isPointerLine(line: string): boolean {
+  const m = POINTER.exec(line);
+  return m !== null && onlyReferences(m[1]!, ONE_REF);
+}
+
+// Keys that only ever record who or what. Named one by one: "Group-by: ..." and "cc: fix the linker" are subjects.
+const PROVENANCE_LINE = /^\s*(?:(?:signed-off|co-authored|co-developed|assisted|reviewed|acked|tested|reported|suggested|helped|approved|requested|mentored)-by\s*:\s*\S|(?:change-id|pr-url|claude-session)\s*:\s*\S+\s*$|cc\s*:\s*(?:@[\w-]+\s*$|[^<>]*<[^<>\s]+@[^<>\s]+>))/i;
 
 /** A trailer or a bare pointer: "Signed-off-by: A <a@b>", "Change-Id: I12", "Fixes: <url>". Never a commit's title. */
 export function isProvenanceLine(line: string): boolean {
-  return PROVENANCE_KEY.test(line) || FIXES_ONLY.test(line);
+  return PROVENANCE_LINE.test(line) || isPointerLine(line);
 }
 
 // Sections that start a dump of someone else's changes.
@@ -104,8 +120,8 @@ const PROSE_KEY = /^(?:why|reason|rationale|motivation|note)$/i;
 // Only the pointer is a trailer.
 const REFERENCE_KEY = /^(?:issue|bug)$/i;
 const REFERENCE = `(?:${ISSUE_REF}|[A-Z][A-Z0-9]+-\\d+|\\d+)`;
-const REFERENCES_ONLY = new RegExp(`^${REFERENCE}(?:[\\s,;&]+(?:and\\s+)?${REFERENCE})*\\s*[.]?\\s*$`);
-/** A longer value is a sentence, not a list of references. It also bounds what REFERENCES_ONLY reads. */
+const ONE_TRAILER_REF = new RegExp(`^${REFERENCE}$`);
+/** A longer value is a sentence, not a list of references. */
 const MAX_REFERENCE_VALUE_CHARS = 200;
 
 function isTrailerLine(line: string): boolean {
@@ -115,7 +131,7 @@ function isTrailerLine(line: string): boolean {
   const value = m[2].trim();
   // "fix: retry on 503", "refs: #12": conventional-commit form is a sub-commit subject in a squash body.
   if (PROSE_KEY.test(key) || CONVENTIONAL_PREFIX.test(line.trim())) return false;
-  if (REFERENCE_KEY.test(key)) return value.length <= MAX_REFERENCE_VALUE_CHARS && REFERENCES_ONLY.test(value);
+  if (REFERENCE_KEY.test(key)) return value.length <= MAX_REFERENCE_VALUE_CHARS && onlyReferences(value, ONE_TRAILER_REF);
   return true;
 }
 
@@ -240,7 +256,7 @@ function toUnits(text: string): Array<{ text: string; bullet: boolean }> {
     const line = raw.replace(/^\s*>+\s?/, '');
     if (!line.trim()) { flush(); continue; }
     if (/^\s*#{1,6}\s/.test(line) || /^\s*\|/.test(line) || /^\s*[-=*_|: ]{3,}\s*$/.test(line)) { flush(); continue; }
-    if (TRAILER.test(line) || FIXES_ONLY.test(line) || TASK_ITEM.test(line)) { flush(); continue; }
+    if (TRAILER.test(line) || isPointerLine(line) || TASK_ITEM.test(line)) { flush(); continue; }
     if (/^\s*(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/.test(line)) { flush(); continue; }
     if (BULLET.test(line)) { flush(); curBullet = true; cur.push(line.replace(BULLET, '')); continue; }
     // Short unpunctuated lines are list entries, not a wrapped paragraph: a wrapped line runs to the

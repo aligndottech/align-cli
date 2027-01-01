@@ -3,12 +3,14 @@
  * decision titled "Signed-off-by: ...". Real git, with the message shape of fastify/fastify 4a3530f.
  *
  * Test List:
- * 1. the 4a3530f shape (Signed-off-by, then git's "# Conflicts:" block) is not returned
- * 2. second example: a merge that opens with a "Fixes: <url>" or "Co-authored-by:" line is not returned
- * 3. pair: a merge whose first line is a real conventional title is still promoted under it
- * 4. pair: a title written as "Word: ..." that is not a trailer is still promoted
- * 5. a graph that already holds such a row loses it on the next git import
- * 6. pair: a ratified one, an ordinary commit and a hand capture all stay
+ * 1. the 4a3530f shape (Signed-off-by, then git's "# Conflicts:" block) is not returned: nothing real follows
+ * 2. second example: a merge that holds only a "Fixes: <url>" or "Co-authored-by:" line is not returned
+ * 3. a trailer or "Fixes <url>" line above a real title is read past, the title is promoted, and the line stays in the body
+ * 4. pair: a merge whose first line is a real conventional title is still promoted under it
+ * 5. pair: a subject written as "Word-by: ..." or "cc: ..." that is not a trailer is still a title
+ * 6. pair: "Cc: Name <address>" is a trailer
+ * 7. an import never deletes a row the graph already holds
+ * 8. a long line of links after "see" is judged at once, and real pointer lines still are pointer lines
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execa } from 'execa';
@@ -27,6 +29,7 @@ vi.mock('../lib/local-embeddings.js', () => ({
 import { getCommitHistoryDetailed } from '../lib/git.js';
 import { createLocalDb } from '../lib/local-db.js';
 import { createLocalGatewayClient } from '../lib/local-gateway-client.js';
+import { isProvenanceLine } from '../lib/reason-extract.js';
 
 vi.setConfig({ testTimeout: process.platform === 'win32' ? 60_000 : 30_000 });
 
@@ -70,6 +73,17 @@ describe('a merge commit never takes a trailer as its title', () => {
     expect(await subjects()).toEqual([]);
   });
 
+  it.each([SIGNED, 'Fixes: https://github.com/fastify/fastify/issues/5012', 'Fixes #5012'])(
+    'reads past "%s" to the title under it, and keeps the line in the body',
+    async (first) => {
+      await merge('Merge pull request #11 from x/e', first, 'feat: route error statusCode through one shared helper');
+      const [commit] = (await getCommitHistoryDetailed({ limit: 100, cwd: repo })).commits;
+      expect(commit!.subject).toBe('feat: route error statusCode through one shared helper');
+      expect(commit!.body).toContain(first);
+      expect(commit!.body).toContain('Merge pull request #11 from x/e');
+    },
+  );
+
   it('still promotes a conventional title that has a sign-off under it', async () => {
     await merge('Merge pull request #8 from x/b', 'feat: route error statusCode through one shared helper', SIGNED);
     expect(await subjects()).toEqual(['feat: route error statusCode through one shared helper']);
@@ -81,7 +95,7 @@ describe('a merge commit never takes a trailer as its title', () => {
   });
 });
 
-describe('a graph that already holds a trailer-titled merge row', () => {
+describe('a git import into a graph that holds a trailer-titled merge row', () => {
   let dir: string;
   let dbPath: string;
   const url = (c: string) => `https://github.com/fastify/fastify/commit/${c.repeat(40)}`;
@@ -118,14 +132,28 @@ describe('a graph that already holds a trailer-titled merge row', () => {
     } finally { client.close(); }
   };
 
-  it('drops the unratified git row on the next git import and keeps the rest', async () => {
+  it('deletes none of the rows it already held', async () => {
     const seeded = seed();
-    expect(ids().has(seeded.junk)).toBe(true);
     await importOneCommit();
     const left = ids();
-    expect(left.has(seeded.junk)).toBe(false);
-    expect(left.has(seeded.ratified)).toBe(true);
-    expect(left.has(seeded.captured)).toBe(true);
-    expect(left.has(seeded.plain)).toBe(true);
+    for (const id of Object.values(seeded)) expect(left.has(id)).toBe(true);
+    expect(left.size).toBe(5);
+  });
+});
+
+describe('which lines are provenance, never a title', () => {
+  it.each(['Group-by: support more than one key in the report', 'cc: link against libatomic on arm builders', 'cc: @types/node is required to build', 'Sorted-by: date is now the default order'])(
+    'reads "%s" as a subject',
+    (line) => expect(isProvenanceLine(line)).toBe(false),
+  );
+  it.each([SIGNED, 'Co-authored-by: Matteo Collina <hello@matteocollina.com>', 'Cc: Ada Lovelace <ada@example.com>', 'cc: @mcollina', 'Change-Id: I8473b95934b5732ac55d26311a706c9c2bde9940', 'Fixes #12, #13 and #14.', 'Fixes #4192\r', 'Assisted-by: OpenAI:gpt-5.4', 'Closes https://example.com/a?b=1&c=2', 'Refs: fastify/fastify#5012'])(
+    'reads "%s" as provenance',
+    (line) => expect(isProvenanceLine(line)).toBe(true),
+  );
+  it('judges a long line of links at once', () => {
+    const line = `see ${'http://x,'.repeat(24)} y`;
+    const started = Date.now();
+    expect(isProvenanceLine(line)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 });
