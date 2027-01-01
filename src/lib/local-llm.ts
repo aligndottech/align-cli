@@ -793,6 +793,8 @@ export interface ResolvedWindow { tokens: number; source: string; }
  */
 export const OLLAMA_CONTEXT_FLOOR = 4_096;
 
+const announcedWindows = new Set<string>();
+
 /**
  * POST /api/show and read model_info's <arch>.context_length - discovered by suffix match,
  * not derived from `details.family`, so an architecture we have never seen still resolves.
@@ -852,7 +854,12 @@ export async function resolveOllamaWindow(host: string, model: string, transport
     }
   }
 
-  console.error(`align: using a context window of ${tokens} tokens for ${model} (${source}).`);
+  // One command asks the model many times; the same line each time is noise.
+  const line = `align: using a context window of ${tokens} tokens for ${model} (${source}).`;
+  if (!announcedWindows.has(line)) {
+    announcedWindows.add(line);
+    console.error(line);
+  }
   return { tokens, source };
 }
 

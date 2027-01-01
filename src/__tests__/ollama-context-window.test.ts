@@ -50,6 +50,20 @@ describe('resolveOllamaWindow via tryOllama', () => {
     vi.unstubAllEnvs();
   });
 
+  // `align check` asks the model once per candidate, and each call resolved and announced the same window again.
+  it('announces a window once, however many calls resolve it, and again when it changes', async () => {
+    const lines = () => errorSpy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('context window of'));
+    ollamaWith({ ok: true, body: { model_info: { 'llama.context_length': 5000 } } });
+    await callChatDetailed('sys', 'usr');
+    await callChatDetailed('sys', 'usr');
+    expect(lines()).toHaveLength(1);
+
+    ollamaWith({ ok: true, body: { model_info: { 'llama.context_length': 6000 } } });
+    await callChatDetailed('sys', 'usr');
+    expect(lines()).toHaveLength(2);
+    expect(lines()[1]).toContain('6000');
+  });
+
   it('sends the reported context_length as num_ctx', async () => {
     ollamaWith({ ok: true, body: { model_info: { 'llama.context_length': 8192 } } });
 
