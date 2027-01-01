@@ -200,7 +200,9 @@ command, the explicitly offline group.
 Milestone pings, one of `setup_started`, `import_completed`, `mcp_wired`,
 `first_capture` (once per install, the first time you capture a decision with `align capture`; it
 carries the command name and nothing about what was captured), `first_useful_decision` (once per install, the first non-empty answer, from `align ask` or
-from an agent over MCP, or from Align's own agent), `teammate_requested`, and the four session-import stages:
+from an agent over MCP, or from Align's own agent, or the first time `align up --out` writes a decisions file
+holding at least one decision; that one carries the command name `context sync`, the step that writes the file,
+and nothing about the file or the decisions), `teammate_requested`, and the four session-import stages:
 `sessions_scanned`, `candidates_found`, `candidates_confirmed` and `decisions_ratified`, and
 `agent_launched` (bare `align` opened your coding agent) and `agent_active` (your agent used an
 Align tool, at most once a day).

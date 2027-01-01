@@ -20,7 +20,7 @@
  * in a hook or a CI step, which is where an unguarded prompt hangs (the
  * setup --local lesson, #118).
  */
-import type { Command } from 'commander';
+import { type Command, Option } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
 import fs from 'node:fs';
@@ -29,6 +29,7 @@ import path from 'node:path';
 import { createConfigStore } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { resolveEnv } from '../lib/resolve-env.js';
+import { recordFunnelStage } from '../lib/usage-telemetry.js';
 import { readSessionStartCwd } from '../lib/hook-payload.js';
 import { committableFromRepo, ensureGitignored, ignoringRule, isTrackedByGit, needsHostedRemote, removeGitignoreLine } from '../lib/context-local-only.js';
 import { contextDecisionOf, decisionsFromLocalGraph, LOCAL_FILE_CAP, LOCAL_SCAN, selectForFile } from '../lib/context-from-graph.js';
@@ -139,7 +140,8 @@ export function registerContextCommand(program: Command): void {
     .option('--limit <n>', 'Max decisions in the file (default: 30 for a local graph, 200 for a team graph)')
     .option('--out <file>', `Write to this markdown file in the repo (e.g. DECISIONS.md) instead of ${ALIGN_CONTEXT_PATH}; only when every decision comes from this repo`)
     .option('--approve', 'Allow adding the import line to CLAUDE.md when there is no terminal to ask in')
-    .action(async (opts: { env: EnvName; limit?: string; out?: string; approve?: boolean }) => {
+    .addOption(new Option('--from-up').hideHelp())
+    .action(async (opts: { env: EnvName; limit?: string; out?: string; approve?: boolean; fromUp?: boolean }) => {
       // A named file in the repo is one \`git add\` from public, so it is checked before anything is fetched or written.
       const outRel = opts.out === undefined ? undefined : repoRelativeMarkdown(process.cwd(), opts.out);
       if (outRel === null) {
@@ -274,6 +276,11 @@ export function registerContextCommand(program: Command): void {
         ));
       }
       console.log(chalk.dim(`Bring it up to date after new decisions land: align up${outRel ? ` --out ${outRel}` : ''}`));
+      // Someone who commits the file never runs `ask`, so the funnel counts the export `align up --out` made. Stage and
+      // command name only; the opt-outs and the once-per-install guard are recordFunnelStage's.
+      if (opts.fromUp && outRel !== undefined && decisions.length > 0) {
+        await recordFunnelStage(syncEnv, 'first_useful_decision', 'context sync');
+      }
     });
 
   context

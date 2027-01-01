@@ -65,7 +65,8 @@ export async function runUp(
     // Only the step that writes the file takes the file's options.
     if (step.argv[0] === 'context') {
       if (o.limit) argv.push('--limit', o.limit);
-      if (o.out) argv.push('--out', o.out);
+      // --from-up marks an export made by `align up`, the one the activation funnel counts.
+      if (o.out) argv.push('--out', o.out, '--from-up');
       if (o.approve) argv.push('--approve');
     }
     const code = await d.run(argv);
