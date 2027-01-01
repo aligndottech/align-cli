@@ -42,6 +42,7 @@ describe('the header', () => {
     expect(out[3]).toContain(`\x1b[${ACCENT}m▀▀▀▀▀▀▀▀▀▀▀▀▀`);
     for (const i of [0, 4]) expect(colourCodes(out[i] as string)).toEqual([]);
     expect(colourCodes(out[1] as string)).toEqual([]);
+    expect(colourCodes(out[2] as string)).toEqual([]);
   });
 
   // A terminal that says it is light, or dark, or nothing, gets the same bytes: there is one logo.
@@ -156,7 +157,7 @@ describe('commandIntro', () => {
 
   it('is white on the brand blue, which reads on any terminal', () => {
     expect(commandIntro('align setup', { color: true, truecolor: true }))
-      .toBe(`\x1b[48;2;75;123;255m\x1b[38;2;255;255;255m align setup \x1b[0m`);
+      .toBe(`\x1b[1m\x1b[48;2;75;123;255m\x1b[38;2;255;255;255m align setup \x1b[0m`);
   });
 });
 
@@ -176,7 +177,7 @@ describe('agent screen theme', () => {
     expect(theme[style]('x')).toContain(ACCENT);
   });
 
-  // chalk would turn a light accent into bright white here, which is no accent at all.
+  // A 16-colour terminal has its own blue; bright white would be no accent at all.
   it('keeps a blue accent in a 16-colour terminal', () => {
     chalk.level = 1;
     for (const style of styles) expect(theme[style]('x')).toContain(`${ESC}[94m`);

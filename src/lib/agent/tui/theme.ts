@@ -1,13 +1,8 @@
 import chalk, { type ChalkInstance } from 'chalk';
-import { accent256, accentHex } from '../../brand.js';
+import { BRAND } from '../../brand.js';
 
-/** The accent at the terminal's colour depth. */
-function accent(): ChalkInstance {
-  // 16 colours: chalk turns the lighter accent into bright white, so name a blue.
-  if (chalk.level === 1) return chalk.blueBright;
-  if (chalk.level === 2) return chalk.ansi256(accent256());
-  return chalk.hex(accentHex());
-}
+/** The accent; chalk fits it to the terminal's colour depth. */
+const accent = (): ChalkInstance => chalk.hex(BRAND.blue);
 
 /** Align's colours for the agent screen. Pure string styling, so cards stay testable as text. */
 export const theme = {

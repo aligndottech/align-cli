@@ -63,16 +63,6 @@ function resolveTruecolor(o: RenderOptions): boolean {
   return ct === 'truecolor' || ct === '24bit';
 }
 
-/** The accent as a hex string, for callers that style with chalk. */
-export function accentHex(): string {
-  return BRAND.blue;
-}
-
-/** The accent as a 256-colour code, chosen by hand rather than by chalk's nearest match. */
-export function accent256(): number {
-  return BLUE_256;
-}
-
 function fg(rgb: [number, number, number], c256: number, truecolor: boolean): string {
   return truecolor ? `\x1b[38;2;${rgb[0]};${rgb[1]};${rgb[2]}m` : `\x1b[38;5;${c256}m`;
 }
@@ -126,7 +116,8 @@ export function commandIntro(label: string, opts: RenderOptions = {}): string {
   const color = resolveColor(opts);
   if (!color) return ` ${label} `;
   const truecolor = resolveTruecolor(opts);
-  return `${bg(BLUE_RGB, BLUE_256, truecolor)}${fg(WHITE_RGB, WHITE_256, truecolor)} ${label} ${RESET}`;
+  // Bold: white on this blue is 3.8:1, enough for bold text.
+  return `\x1b[1m${bg(BLUE_RGB, BLUE_256, truecolor)}${fg(WHITE_RGB, WHITE_256, truecolor)} ${label} ${RESET}`;
 }
 
 /**
