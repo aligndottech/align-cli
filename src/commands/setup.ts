@@ -77,7 +77,7 @@ type ConnectorTier = 'personal' | 'site' | 'workspace';
 const TIER_ORDER: Record<ConnectorTier, number> = { personal: 0, site: 1, workspace: 2 };
 
 /** The capture report's name for what first run reads from a GitHub origin's merged PRs (not a connector id, so not in CAPTURE_SOURCES). */
-const PR_DESCRIPTIONS_SOURCE = { label: 'GitHub', unit: 'PR descriptions' } as const;
+const PR_DESCRIPTIONS_SOURCE = { label: 'GitHub', unit: 'PR descriptions', one: 'PR description' } as const;
 
 // How many connectors import concurrently after auth. Each import is itself
 // batch-parallel (runPersonalImport), so this bounds total gateway load.
@@ -480,7 +480,7 @@ export function writeAgentAlignment(envName: EnvName, agent?: string | null): st
     p.log.success(`Auto-alignment configured: ${written.join(', ')}`);
     p.log.info(
       chalk.dim(
-        '  Hooks check each edit against your decision graph, before it is written and after it lands. ' +
+        'Hooks check each edit against your decision graph, before it is written and after it lands. ' +
         'Claude Code asks once to approve project hooks - accept, or they will not run.',
       ),
     );
@@ -608,7 +608,7 @@ async function runLocalValuePhase(opts: { approve?: boolean; reset?: boolean; la
   // scan and config key as the launcher, so this IS the launcher's choice (no `align use`).
   // Before initLocalMode on purpose: cancelling here must leave no half-built graph behind.
   // With two or more installed the question is deferred to the files screen below, so it is one screen.
-  const picked = await pickAgent(config, { interactive: Boolean(interactive), approve: opts.approve, defer: !opts.repoOnly });
+  const picked = await pickAgent(config, { interactive: Boolean(interactive), approve: opts.approve, defer: !opts.repoOnly }, { say: (line) => p.log.message(line) });
   if (picked === PICK_CANCELLED) { p.cancel('Cancelled.'); process.exit(0); }
   const deferred = typeof picked === 'object' && picked !== null ? picked.deferred : undefined;
   let agent = deferred ? null : (picked as Exclude<typeof picked, PickDeferred>);
@@ -1562,7 +1562,7 @@ async function runCloudSetup(ctx: {
   // with two agents installed hung.
   const interactiveNow = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   // --repo-only: the one agent is the one picked (or already stored), never a guess across all of them.
-  const repoAgent = opts.repoOnly ? await pickAgent(config, { interactive: interactiveNow, approve: opts.approve }) : undefined;
+  const repoAgent = opts.repoOnly ? await pickAgent(config, { interactive: interactiveNow, approve: opts.approve }, { say: (line) => p.log.message(line) }) : undefined;
   if (repoAgent === PICK_CANCELLED) { p.cancel('Cancelled.'); process.exit(0); }
   const { confirmed: writesConfirmed, editors } = await confirmAgentWrites({
     interactive: interactiveNow,

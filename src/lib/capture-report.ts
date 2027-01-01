@@ -22,6 +22,8 @@ export interface CaptureSource {
   /** What one item IS here: 'threads', 'commits', 'pages'. A count with no noun is a
    *  number nobody can check. */
   unit: string;
+  /** The same noun for a count of one. */
+  one?: string;
   fetched: number;
   /** Source objects examined before any filter (CaptureFetchReport.scanned), when the
    *  caller has it. Optional so an older or hand-built CaptureSource still renders
@@ -66,9 +68,14 @@ function storedNote(s: CaptureSource): { count: string; failed: string } {
   };
 }
 
+/** "1 commit", "2 commits". A partial count ("1 of 2") is about the many, so it stays plural. */
+function noun(s: CaptureSource, count: string): string {
+  return count === '1' ? (s.one ?? s.unit) : s.unit;
+}
+
 function windowedLine(s: CaptureSource, window: string): string {
   const { count, failed } = storedNote(s);
-  const head = `${s.label}: imported ${count} ${s.unit}${failed}`;
+  const head = `${s.label}: imported ${count} ${noun(s, count)}${failed}`;
   // Said as a count, and promising nothing: the items the request budget did not reach stay thin
   // until `align sync` finishes them. Until the background refresh exists (L6) the person runs it.
   const tail = s.discussionPending !== undefined && s.discussionPending > 0 && s.discussionTotal !== undefined
@@ -127,7 +134,7 @@ export function renderCaptureReport(sources: CaptureSource[]): string {
         : ` (0 kept of ${s.scanned} scanned)`;
     }
     const stored = storedNote(s);
-    lines.push(`    ${s.window !== undefined ? windowedLine(s, s.window) : `${s.label}: ${stored.count} ${s.unit}${stored.failed}${shortfall}${scannedNote}`}`);
+    lines.push(`    ${s.window !== undefined ? windowedLine(s, s.window) : `${s.label}: ${stored.count} ${noun(s, stored.count)}${stored.failed}${shortfall}${scannedNote}`}`);
     if (s.scopeNote !== undefined) lines.push(`      reads ${s.scopeNote}`);
     for (const skip of s.skips) lines.push(`      ${skip.count} ${skip.detail}`);
     for (const w of s.warnings ?? []) lines.push(`      warning: ${w}`);
@@ -138,7 +145,7 @@ export function renderCaptureReport(sources: CaptureSource[]): string {
 /** The report line's inputs, from one wrapper result. `fetched` is what came BACK, not
  *  what was scanned: the user is counting decisions in their graph, not API rows. */
 export function toCaptureSource(
-  source: { label: string; unit: string },
+  source: { label: string; unit: string; one?: string },
   result: CaptureFetchResult,
   window?: string,
   imported?: { stored?: number; failedBatches?: number },
@@ -146,6 +153,7 @@ export function toCaptureSource(
   return {
     label: source.label,
     unit: source.unit,
+    ...(source.one !== undefined ? { one: source.one } : {}),
     fetched: result.items.length,
     scanned: result.report.scanned,
     ...(result.report.requested !== undefined ? { requested: result.report.requested } : {}),

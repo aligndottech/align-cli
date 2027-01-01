@@ -1457,7 +1457,7 @@ describe('align setup', () => {
         try {
           await makeProgram().parseAsync(['node', 'align', '--local']);
           const printed = logSpy.mock.calls.map((c) => String(c[0])).join('\n');
-          expect(printed).toMatch(/GitHub: \d+ PR descriptions kept of 40 scanned/);
+          expect(printed).toMatch(/GitHub: \d+ PR descriptions? kept of 40 scanned/);
           expect(printed).toMatch(/39 merged PRs whose description states no reason, not imported/);
         } finally {
           mockLocalDb.getStats = () => ({ decisions: 0 });
@@ -1748,13 +1748,13 @@ describe('align setup', () => {
           expect(pickedAt).toBeDefined();
           expect(pickedAt).toBeLessThan(builtAt!);
           expect(pickedAt).toBeLessThan(importedAt!);
-          expect(mockPickAgent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ interactive: true }));
+          expect(mockPickAgent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ interactive: true }), expect.objectContaining({ say: expect.any(Function) }));
         });
 
         it('--approve asks the pick to choose without a prompt', async () => {
           await mockNoLogin();
           await makeProgram().parseAsync(['node', 'align', '--approve']);
-          expect(mockPickAgent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ approve: true }));
+          expect(mockPickAgent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ approve: true }), expect.objectContaining({ say: expect.any(Function) }));
         });
 
         it('a cancelled picker cancels the wizard: exit 0 and no local graph is created', async () => {
@@ -3152,10 +3152,10 @@ describe('align setup', () => {
       expect('scope' in cloudCall).toBe(false);
       const reports = reportsPrinted();
       expect(reports).toHaveLength(1);
-      expect(reports[0]).toContain('Git: 1 commits');
-      expect(reports[0]).toContain('GitHub: imported 1 PRs and issues from the last 180 days');
+      expect(reports[0]).toContain('Git: 1 commit');
+      expect(reports[0]).toContain('GitHub: imported 1 PR or issue from the last 180 days');
       // L3: a windowed read states its window; the ceiling is a bound, not a target to fall short of.
-      expect(reports[0]).toContain('Linear: imported 1 issues from the last 180 days');
+      expect(reports[0]).toContain('Linear: imported 1 issue from the last 180 days');
       // A source that fetched nothing still gets its line (R4a): that zero IS the answer.
       expect(reports[0]).toContain('Repo docs: 0 ADRs and sections');
     });
@@ -3164,7 +3164,7 @@ describe('align setup', () => {
       await makeProgram().parseAsync(['node', 'align', '--local']);
       const reports = reportsPrinted();
       expect(reports).toHaveLength(1);
-      expect(reports[0]).toContain('Git: 1 commits');
+      expect(reports[0]).toContain('Git: 1 commit');
       expect(reports[0]).toContain('Repo docs: 0 ADRs and sections');
       // One commit scanned against setup's cap of 500: the repo ran out, not the cap.
       expect(reports[0]).not.toContain('of up to 500');

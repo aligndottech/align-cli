@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countOf, keepEnd, sourceLabel } from '../lib/human-text.js';
+import { countOf, keepEnd, noticeLine, sourceLabel } from '../lib/human-text.js';
 
 describe('countOf: a count and its noun agree', () => {
   it.each([[0, '0 decisions'], [1, '1 decision'], [2, '2 decisions']] as const)('%i', (n, out) => {
@@ -43,5 +43,14 @@ describe('keepEnd: a column keeps the part that tells rows apart', () => {
     expect(cut).toHaveLength(24);
     expect(cut.startsWith('…')).toBe(true);
     expect(cut.endsWith('0001-use-postgres.md')).toBe(true);
+  });
+});
+
+describe('noticeLine: a note printed while a spinner is running', () => {
+  it('clears the spinner line first on a terminal, so the note starts on its own line', () => {
+    expect(noticeLine('Downloading...', true)).toBe('\r\x1b[KDownloading...\n');
+  });
+  it('writes a plain line to a pipe or a log', () => {
+    expect(noticeLine('Downloading...', false)).toBe('Downloading...\n');
   });
 });

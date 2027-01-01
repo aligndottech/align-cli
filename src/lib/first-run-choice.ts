@@ -74,7 +74,7 @@ export async function resolveRunChoice(d: ChoiceDeps): Promise<ChoiceResult> {
   if (!d.tty) {
     // Nobody to ask, and changing an agent's config needs a yes: take the suggestion, write and remember nothing.
     if (d.suggestion.mode === 'own') return { action: 'own' };
-    d.say(`No terminal to ask in, so Align suggests keeping ${label}. Run align in a terminal to set it up.`);
+    d.say(`No terminal to ask in, so Align suggests keeping ${label}. Run align in a terminal to choose.`);
     return { action: 'keep', wired: false };
   }
 

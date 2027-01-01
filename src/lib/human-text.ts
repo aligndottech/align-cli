@@ -26,3 +26,12 @@ export function sourceLabel(url: string): string {
 export function keepEnd(value: string, max: number): string {
   return value.length <= max ? value : `…${value.slice(1 - max)}`;
 }
+
+/**
+ * A line for stderr that may land while a spinner is drawing. On a terminal it clears the
+ * spinner's line first, so the note is not glued to "Importing 0/1 batch..."; the spinner
+ * redraws on its next frame.
+ */
+export function noticeLine(message: string, isTTY: boolean): string {
+  return `${isTTY ? '\r\x1b[K' : ''}${message}\n`;
+}
