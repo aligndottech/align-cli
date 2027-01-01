@@ -1,5 +1,5 @@
 /**
- * ALI-2302: a merge commit whose body opens with a trailer was promoted under that trailer, so the graph held a
+ * A merge commit whose body opens with a trailer was promoted under that trailer, so the graph held a
  * decision titled "Signed-off-by: ...". Real git, with the message shape of fastify/fastify 4a3530f.
  *
  * Test List:

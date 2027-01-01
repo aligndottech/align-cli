@@ -178,7 +178,7 @@ describe('9. review gaps, third round: AsciiDoc comments are not the status', ()
   });
 });
 
-describe('10. "//" is a comment in AsciiDoc only (ALI-2503)', () => {
+describe('10. "//" is a comment in AsciiDoc only', () => {
   const MD = 'https://github.com/o/r/blob/main/docs/adr/0002-graphql.md';
   it('a Markdown status value that starts with "//" is read', () => {
     expect(docStatus('# GraphQL\n\n## Status\n\n// Draft\n\n## Decision\n', MD)).toBe('Draft');
@@ -197,7 +197,7 @@ describe('10. "//" is a comment in AsciiDoc only (ALI-2503)', () => {
   });
 });
 
-describe('11. YAML front matter (ALI-2503)', () => {
+describe('11. YAML front matter', () => {
   it('a "---" that is never closed is a divider, and the document is read as Markdown', () => {
     expect(docStatus('---\n\n# GraphQL\n\n## Status\n\nDraft\n')).toBe('Draft');
     expect(docStatus('---\n# GraphQL\n\n**Status:** Draft\n')).toBe('Draft');

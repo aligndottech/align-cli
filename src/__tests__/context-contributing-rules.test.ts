@@ -1,5 +1,5 @@
 /**
- * ALI-2301: "Rules written in this repo" printed CONTRIBUTING lead-ins cut mid-sentence. The fixture is the shape of
+ * "Rules written in this repo" printed CONTRIBUTING lead-ins cut mid-sentence. The fixture is the shape of
  * fastify/fastify CONTRIBUTING.md (hard-wrapped, a numbered list under "## Rules" with a subsection after it, and a
  * second `#` chapter inside the last `##` section).
  *

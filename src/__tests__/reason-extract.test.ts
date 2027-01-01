@@ -449,7 +449,7 @@ describe('stripTrailers', () => {
   });
 });
 
-// ALI-2138, found by Seth Gammon (github.com/SethGammon/Citadel): the extractor returned the option that was turned
+// Found by Seth Gammon (github.com/SethGammon/Citadel): the extractor returned the option that was turned
 // down. Only a sentence that opens by proposing a change is refused; "could" also reports what happened.
 describe('an option that was turned down is not the reason', () => {
   it.each([
