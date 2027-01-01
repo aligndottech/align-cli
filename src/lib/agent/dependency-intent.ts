@@ -41,7 +41,7 @@ function readOrNull(file: string): string | null {
 }
 
 /** The file before and after the edit. The hook may run before the edit lands (disk is "before") or after it (disk is "after"). */
-function beforeAfter(disk: string | null, input: HookToolInput): { before: string; after: string } | null {
+export function beforeAfter(disk: string | null, input: HookToolInput): { before: string; after: string } | null {
   if (typeof input.content === 'string') return { before: disk ?? '', after: input.content };
   const edits = editsOf(input);
   if (disk === null || !edits.length) return null;

@@ -278,9 +278,19 @@ host hook  ->  align check --advisory --format <host>  ->  host-shaped JSON on s
 - **Dependencies** - an edit that adds an npm dependency (a new key in `package.json`, or an import of a
   package the nearest `package.json` does not list) is also checked as the sentence "Add dependency X to
   package.json", so a rule about new dependencies surfaces. Other manifests are not covered yet.
-- **Module-level state** - an edit to a JS or TS file that adds a top-level `let`, `var` or empty or new
-  container `const` is also searched as the sentence "Adds module-level mutable state, a global variable",
-  so a rule about shared state surfaces. Test files and other languages are not covered.
+- **Module-level state** - an edit to a JS or TS file that adds a top-level `let`, `var`, or a `const`
+  that starts as an empty container (`{}`, `[]`, `new Map()`, `new Set()`) is also searched as the
+  sentence "Adds module-level mutable state, a global variable", so a rule about shared state surfaces.
+  The hook searches it only when it can compare the whole file before and after:
+  - an edit whose replaced text is in the file, before or after it lands;
+  - a whole-file write, before it lands. A write that already landed has no earlier text to compare,
+    so Cursor, Copilot CLI and Gemini CLI, which hear the hook only after the edit, never get this
+    search for a whole-file write;
+  - an `apply_patch` (Codex, OpenCode) that adds a file, or updates one with context lines that match it.
+
+  Test files and other languages are not covered. The raw text of every edit is still searched.
+  A sentence search that finds nothing is not an all-clear: if the search on the raw text does not
+  answer, the hook says the change is unverified.
 
 Adding a host is a payload case, an output case, and a writer. It is not a change to the
 check.

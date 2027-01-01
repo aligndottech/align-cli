@@ -40,6 +40,52 @@ export function patchTargetPaths(patch: string): string[] {
   return out;
 }
 
+/** One file of an apply_patch blob: where it was, where it goes, and what changes in it. */
+export interface PatchChange {
+  from: string;
+  to: string;
+  /** The whole text of an added file. */
+  added?: string;
+  /** Each hunk of an updated file as the text it replaces and the text it leaves. */
+  hunks: Array<{ old_string: string; new_string: string }>;
+}
+
+/** The per-file changes of an apply_patch blob. Deleted files are left out. */
+export function patchChanges(patch: string): PatchChange[] {
+  const out: PatchChange[] = [];
+  let file: PatchChange | null = null;
+  let adding = false;
+  let before: string[] = [];
+  let after: string[] = [];
+  const endHunk = (): void => {
+    if (file && adding) file.added = after.map((l) => `${l}\n`).join('');
+    else if (file && (before.length || after.length)) file.hunks.push({ old_string: before.join('\n'), new_string: after.join('\n') });
+    before = [];
+    after = [];
+  };
+  for (const line of patch.split(/\r?\n/)) {
+    const header = PATCH_FILE_LINE.exec(line);
+    const move = PATCH_MOVE_LINE.exec(line);
+    if (move) {
+      if (file) file.to = headerPath(move[1]!);
+    } else if (header || line.startsWith('@@') || line.startsWith('***')) {
+      endHunk();
+      if (header) {
+        const at = headerPath(header[2]!);
+        adding = header[1] === 'Add';
+        file = header[1] === 'Delete' ? null : { from: at, to: at, hunks: [] };
+        if (file) out.push(file);
+      } else if (line.startsWith('*** End Patch')) file = null;
+    } else if (file) {
+      const mark = line[0] ?? ' ';
+      if (mark === ' ' || mark === '-') before.push(line.slice(1));
+      if (mark === ' ' || mark === '+') after.push(line.slice(1));
+    }
+  }
+  endHunk();
+  return out;
+}
+
 /**
  * Every distinct target file path an edit tool input names, in order:
  *  - apply_patch: all patch target headers (unless the host explicitly sent a different file_path);
