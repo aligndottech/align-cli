@@ -30,7 +30,7 @@ import { createConfigStore } from '../lib/config.js';
 import { createGatewayClient } from '../lib/gateway-client.js';
 import { resolveEnv } from '../lib/resolve-env.js';
 import { readSessionStartCwd } from '../lib/hook-payload.js';
-import { committableFromRepo, ensureGitignored, ignoringRule, isTrackedByGit, removeGitignoreLine } from '../lib/context-local-only.js';
+import { committableFromRepo, ensureGitignored, ignoringRule, isTrackedByGit, needsHostedRemote, removeGitignoreLine } from '../lib/context-local-only.js';
 import { contextDecisionOf, decisionsFromLocalGraph, LOCAL_FILE_CAP, LOCAL_SCAN, selectForFile } from '../lib/context-from-graph.js';
 import {
   ALIGN_CONTEXT_PATH,
@@ -194,10 +194,14 @@ export function registerContextCommand(program: Command): void {
       // A local graph built only from this repo holds nothing a clone does not: its file can be committed.
       const committable = local && committableFromRepo(sources, repoRoot);
       if (outRel !== undefined && !committable) {
-        console.error(
-          `align context sync: not writing ${outRel}: some decisions in this graph are not from this repo (a chat, a ticket, another repo, ` +
-          `or a doc that is not committed), and a file you name in the repo is one git add from public. Nothing was written. ` +
-          `Run without --out to write the private ${ALIGN_CONTEXT_PATH} instead.`,
+        console.error(needsHostedRemote(sources, repoRoot)
+          ? `align context sync: not writing ${outRel}: this repo has no github.com or gitlab.com remote named origin, so Align cannot prove ` +
+            `that the documents in this graph (for example ADRs or AGENTS.md) came from this repo. Nothing was written. ` +
+            `Add that remote, commit the documents, then run \`align up --out ${outRel}\` again. ` +
+            `Or run without --out to write the private ${ALIGN_CONTEXT_PATH} instead.`
+          : `align context sync: not writing ${outRel}: some decisions in this graph are not from this repo (a chat, a ticket, another repo, ` +
+            `or a doc that is not committed), and a file you name in the repo is one git add from public. Nothing was written. ` +
+            `Run without --out to write the private ${ALIGN_CONTEXT_PATH} instead.`,
         );
         process.exitCode = 1;
         return;
