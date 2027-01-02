@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.101.0](https://github.com/aligndottech/align-cli/compare/cli-v0.100.0...cli-v0.101.0) (2027-01-01)
+
+
+### Features
+
+* the check instructions speak Stop, Ask, Clear and Not checked ([#831](https://github.com/aligndottech/align-cli/issues/831)) ([5d480f2](https://github.com/aligndottech/align-cli/commit/5d480f28ab6dd76f5cae082b9c4bee3a859cf424))
+
+
+### Bug Fixes
+
+* **check:** judge your change without setup's own edits, and deliver all the JSON ([#833](https://github.com/aligndottech/align-cli/issues/833)) ([718ced7](https://github.com/aligndottech/align-cli/commit/718ced77bbdaa018f5e5c6687e6c78f0cc6ed1db))
+* **cli:** one logo that reads on any terminal background ([#834](https://github.com/aligndottech/align-cli/issues/834)) ([d7e1295](https://github.com/aligndottech/align-cli/commit/d7e129586879f965c4264890b33527e231d8ee30))
+
 ## [0.100.0](https://github.com/aligndottech/align-cli/compare/cli-v0.99.1...cli-v0.100.0) (2027-01-01)
 
 
